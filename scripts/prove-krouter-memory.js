@@ -67,6 +67,7 @@ async function run(root, krouter) {
       theirs: await ask(port, T.amy, { route: 'search', query: '底价是多少' }),
       company: await ask(port, T.eve, { route: 'search', query: '样品寄送流程' }),
       off: await ask(port, T.amy, { route: 'search', query: '火星上的天气怎么样' }),
+      upkeep: await ask(port, T.eve, { route: 'search', query: '夜间维护记录' }),
       // company-krouter-hooks-v1: KRouter's own hooks, run for a desk.
       start: await ask(port, T.eve, { route: 'hook', hook: 'start', session: 's1' }),
       prompt1: await ask(port, T.eve, { route: 'hook', hook: 'prompt', text: '样品寄送流程怎么走', session: 's1' }),
@@ -96,6 +97,9 @@ async function run(root, krouter) {
   put(company, '_shared/_memory/02-methods/经验卡/经验｜报价前先逐项重算.md', card);
   put(company, 'content/emp-eve/_memory/02-methods/经验卡/经验｜报价前先逐项重算.md', card);
   put(company, '_shared/_memory/90-system/自动化/下意识触发词.psv', '# rel|words\n02-methods/样品寄送.md|样品寄送流程;样品审批\n');
+  // company-kb-no-system-pages-v1: the memory's own upkeep pages name every topic; they are not answers.
+  put(company, '_shared/_memory/90-system/自动化/下意识.md', '---\ntitle: 下意识\nstatus: generated\n---\n\n# 下意识\n\n- 样品寄送流程／寄样：先填寄样单，主管批了再寄〔02-methods/样品寄送.md〕\n- 夜间维护记录\n');
+  put(company, '_shared/_memory/90-system/自动化/夜间维护.md', '---\ntitle: 夜间维护\nstatus: generated\n---\n\n# 夜间维护\n\n夜间维护记录：样品寄送流程一页已整理，别名候选两条。\n');
 
   const on = await run(root, true);
   assert.ok(on.status.krouter && /^[0-9a-f]{7}$/.test(on.status.krouter.version), 'status names the pinned KRouter: ' + JSON.stringify(on.status.krouter));
@@ -108,6 +112,9 @@ async function run(root, krouter) {
   }
   assert.ok(on.company.hits.some((h) => h.via === 'krouter' && /_shared\/_memory\/02-methods\/样品寄送\.md$/.test(h.path)), 'company memory reaches everyone: ' + JSON.stringify(on.company.hits));
   assert.ok(!on.off.hits.some((h) => h.via === 'krouter'), 'an off-topic question got KRouter hits: ' + JSON.stringify(on.off.hits));
+  for (const r of [on.mine, on.theirs, on.company, on.off, on.upkeep]) {
+    assert.ok(!r.hits.some((h) => /90-system/.test(h.path)), 'an upkeep page came back as an answer: ' + JSON.stringify(r.hits));
+  }
 
   // Session start: the company memory's experience digest and standing index, opened on a desk with company_knowledge.
   const st = on.start.text || '';
