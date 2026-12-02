@@ -4,16 +4,16 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
-## 2026.12.02.5
+## 2026.12.02.6
 
-**底座里不再有任何一家客户的东西：ERP 说明、聊天「行情」、手机协议改成通用的，每家自己的放进 `sites/<代号>/`**
-- 用户：底座是所有客户共用的，每家客户行业相关的资料、技能、工具、说明文件不一样（起因同 2026.12.02.4：新客户的助手说的是第一家的业务）。底座（`server/`、`desk/`、`mobile/`、`scripts/`）里还有三处是第一家客户的：
-  - ERPNext 两份技能（`server/erp/skills/company-erpnext`、`company-erpnext-data`）写死了那家的两家公司、默认公司、内部客户/内部供应商、ERPNext 网址。改成通用的：这家有哪几家公司、默认哪家，先看这家自己的技能 `company-erpnext-site`，没有就在 ERPNext 里查 `Company`，查不到就说不知道；「内部客户」「内部供应商」只讲 ERPNext 的通用用法。
-  - 聊天里 TDH 助手的「行情」（原料问价的词、生意社基准价）是工厂行业扩展包的功能（`company-chat-market-site-v1`）。现在默认关：服务器上有 `D:\dsh\runtime\chat-assist-market.json`（这家的名称、问价的词、TDH 有什么数据）才开，开了以后照旧向扩展包的 `/market` 取数。资金、生产进度不变。
+**底座里不再有任何一家客户的东西：ERP 说明、聊天「行情」、手机协议改成通用的；行业功能放行业分支，客户资料只在客户服务器上**
+- 用户：底座是所有客户共用的，每家客户行业相关的资料、技能、工具、说明文件不一样；「需要优化到底座的优化到底座，行业定制的功能进行业分支」（起因同 2026.12.02.4：新客户的助手说的是第一家的业务）。仓库从这一版起：`main` 是底座；行业功能在 `industry/<行业>` 分支（`industry/manufacturing` 工厂、`industry/wedding` 婚礼）的 `server/industry/` 里，`main` 单向合进行业分支，行业分支不合回 `main`；每家公司自己的资料（公司名、ERP 里的公司、知识库、logo、名单）不进 Git，只放在那家服务器上。
+- 底座里还有三处是第一家客户的，改成通用的：
+  - ERPNext 两份技能（`server/erp/skills/company-erpnext`、`company-erpnext-data`）写死了那家的两家公司、默认公司、内部客户/内部供应商、ERPNext 网址。现在：这家有哪几家公司、默认哪家，先看这家服务器上自己的技能 `company-erpnext-site`，没有就在 ERPNext 里查 `Company`，查不到就说不知道；「内部客户」「内部供应商」只讲 ERPNext 的通用用法。
+  - 聊天里 TDH 助手的「行情」（原料问价的词、基准价）是工厂行业的功能（`company-chat-market-industry-v1`）。底座里没有这些词，「行情」默认关；行业分支在 `server/industry/chat-assist-market.json` 放这个行业的名称、问价的词、TDH 有什么数据，有了才开，开了照旧向扩展包的 `/market` 取数。哪台服务器要自己的词，放 `D:\dsh\runtime\chat-assist-market.json`，它优先（里面没有词就是这台关掉）。资金、生产进度不变。
   - 手机 App（iPhone、安卓）的服务协议和隐私政策，对方写的是那家公司的名字，改成「你所在的公司（即为你开通本应用账号的单位）」。
-- 客户层（`sites/`）：一家一个目录，结构照着那家服务器的 `D:\dsh`，用 `robocopy sites\<代号> D:\dsh /E /XF README.md` 放上去（`sites/README.md`）。第一家（`sites/yantai/`）有两个文件：`company/_skills/company-erpnext-site/SKILL.md`（原来写在底座 ERP 技能里、只属于这家的内容，都搬过来了）和 `runtime/chat-assist-market.json`（原来的行情词，一字不差）。
-- **升级时注意**：烟台这台升到这一版或以后时，同一次把 `sites/yantai/` 放上去再发版，ERP 说明和「行情」就和升级前一样；没放的话，「行情」不再回答，ERP 两份技能在下次跑 `server\erp\install-erp-sso.py` 时换成通用的。别家不用做什么。这次没有动任何一台服务器。
-- 证明：`scripts/prove-base-neutral.py`（CI，`company-base-neutral-v1`）：底座里会装到客户那里的文件不许出现客户名、所在城市、行业词（壹通达、一通达、腾达、BIGDAY、烟台、龙口、珠海、聚氨酯、筛板、TDI、MDI、PTMEG、莫卡、生意社、婚礼……；英文词只算独立的词，`RAMDISK` 不算 MDI）；不扫证明脚本和测试数据、两份中文分词词典、二进制文件。唯一放行的写法：代码注释里记是哪家报的 bug，只用客户代号和日期，`(BIGDAY, 2026-12-02: …)`。先拿编出来的行试一遍规则再扫。`prove-chat-assist.py`：没有这家的文件就没有「行情」，放上烟台的文件后词、顺序、给模型的说法和原来一样；`prove-erp-sso.py`：通用技能里没有哪家的公司名和网址，烟台自己的技能里都在。
+- **升级时注意**：一通达那台以后改跟 `industry/manufacturing`（工厂的「行情」在那里）。它 ERP 里两家公司那段，升级时作为这家自己的技能 `company-erpnext-site` 放到它服务器的 `D:\dsh\company\_skills\`（内容已交给部署的人，不进仓库）；它现在 `_skills` 里那两份旧 ERP 技能，要到下次跑 `server\erp\install-erp-sso.py` 才换成通用的。别家不用做什么。这次没有动任何一台服务器。
+- 证明：`scripts/prove-base-neutral.py`（CI，`company-base-neutral-v1`）：底座里会装到客户那里的文件不许出现客户名、所在城市、行业词（壹通达、一通达、腾达、BIGDAY、烟台、龙口、珠海、聚氨酯、筛板、TDI、MDI、PTMEG、莫卡、生意社、婚礼……；英文词只算独立的词，`RAMDISK` 不算 MDI）；`main` 上不许有 `server/industry/`，行业分支上这个目录里可以有它的行业词，但任何地方都不许有客户名和城市。不扫证明脚本和测试数据、两份中文分词词典、二进制文件。唯一放行的写法：代码注释里记是哪家报的 bug，只用客户代号和日期，`(BIGDAY, 2026-12-02: …)`。先拿编出来的行试一遍规则再扫。`prove-chat-assist.py`：底座没有「行情」；有行业文件就开、服务器自己的文件优先、没有词就关，词、顺序、给模型的说法和原来一样（用编的词测）；`prove-erp-sso.py`：通用技能里没有哪家的公司名和网址。
 
 ## 2026.12.02.4
 

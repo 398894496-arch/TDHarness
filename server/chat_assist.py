@@ -10,7 +10,7 @@ long. 好的、收到、表情、图片、闲聊 never reach a model. A message 
   1. the kinds everyone in that chat may see (资金: admins and the pack's cash_viewers; 生产进度, 行情: everyone),
      none: nothing more;
   2. the data from the extension pack with the service token: 资金 /daily, 生产 /progress (a plan number) or
-     /daily-production, 行情 /market (only on a server that turned 行情 on: see MARKET_FILE);
+     /daily-production, 行情 /market (only where an industry or the server has its words: see MARKET_FILE);
   3. one model call (gpt-6.2-sol, high reasoning: the user's default): an answer from the data in a sentence or
      three, or none;
   4. the answer goes into that chat as TDH 助手. In a one-to-one chat Tinode has no third party, so the person asked
@@ -49,12 +49,14 @@ KIND_NAMES = {"cash": "资金", "progress": "生产进度"}
 KIND_HAS = {"cash": "财务拖进 TDH 的银行收付款表：各户余额、某天的收付、大额流水、手上的承兑、付了款没收到票和收了款没开票的金额；"
                     "聊天里认出的付款计划、没对上回单的账单、付款任务卡（「要付的款」）；没有应收账期",
             "progress": "排产员拖进 TDH 的生产日报、排产明细、计划单：每张计划单做了多少、还差多少、预计哪天做完；没有库存、发货单"}
-# company-chat-market-site-v1 (2026-12-02): 行情 is an industry pack's (a factory's raw-material prices), not every
-# company's, and its words are that trade's. Off unless this server has runtime/chat-assist-market.json, a file of
-# the site's own layer (never in the base):
+# company-chat-market-industry-v1 (2026-12-02): 行情 is an industry's (a factory's raw-material prices, from its
+# extension pack), not every company's, and its words are that trade's. The base (main) has none: 行情 is off. An
+# industry branch (industry/*) ships its words in server/industry/chat-assist-market.json; a server may put its own
+# in runtime/chat-assist-market.json instead (it wins; a file without words turns 行情 off there):
 #   {"name": "what it is called", "words": ["a word in a question about it", ...], "has": "what TDH has of it"}
-# With the file, a question with one of its words asks the pack's /market as it always did.
+# With words, a question with one of them asks the pack's /market as it always did.
 MARKET_FILE = "chat-assist-market.json"
+INDUSTRY = Path(__file__).resolve().parent / "industry"
 ASK = re.compile(r"[?？]|多少|几[个张件天号点吨台套批]|[吗呢么嘛]|啥|什么|哪|怎么|怎样|如何|有没有|是不是|能不能|查一?下|看一?下|"
                  r"发我|给我|告诉|报一?下|统计|汇总|说一?下")
 PLAN = re.compile(r"(?<![\d-])\d{2}-\d{1,2}-\d{1,4}(?![\d-])")
@@ -89,9 +91,15 @@ def load_config(runtime: Path) -> dict:
 
 
 def load_market(runtime: Path) -> dict | None:
-    """This server's 行情 (MARKET_FILE), None when it has none: then no message is about 行情."""
+    """This server's 行情 (MARKET_FILE in runtime, else this industry's), None when it has none: then no message is
+    about 行情."""
+    for f in (Path(runtime) / MARKET_FILE, INDUSTRY / MARKET_FILE):
+        if f.is_file():
+            break
+    else:
+        return None
     try:
-        m = json.loads((Path(runtime) / MARKET_FILE).read_text(encoding="utf-8-sig"))
+        m = json.loads(f.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
     words = [re.sub(r"\s+", "", str(w)).lower() for w in (m.get("words") if isinstance(m, dict) else None) or []]

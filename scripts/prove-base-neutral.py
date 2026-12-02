@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """company-base-neutral-v1: the base is every company's, so no customer is in it.
 
-The base is what every company's server and desks run: server/, desk/, mobile/, scripts/. None of it may name a
-customer, its city or its trade (BIGDAY, 2026-12-02: a wedding planner's assistant described the first customer's
-polyurethane screens; the ERP guide, the chat's 行情 words and the phone app's terms were that customer's too). What is
-one customer's goes in its own layer: sites/<site>/ in this repository, laid over that server's D:\\dsh (sites/README.md).
+The base is what every company's server and desks run: server/, desk/, mobile/, scripts/ on main. None of it may name
+a customer, its city or its trade (BIGDAY, 2026-12-02: a wedding planner's assistant described the first customer's
+polyurethane screens; the ERP guide, the chat's 行情 words and the phone app's terms were that customer's too).
+The repository (the user, 2026-12-02): main is the base; an industry's own functions are on its branch industry/<trade>
+(main is merged into it, never the other way), in server/industry/, the one folder main never has, so the merges do not
+collide. A company's own data (its name, knowledge, logo, roster, its ERP companies) is not in git at all: only on its
+server. So on main, server/industry/ must not exist; on an industry branch (the PR's target, or the branch pushed, or
+TDH_TARGET_BRANCH, is industry/...) server/industry/ may have its trade's words, never a customer's name or city.
 
 The one way a customer may be named in the base: a code comment that records who reported a bug, by the customer's
 code and the date, as the comments here already do: `(BIGDAY, 2026-12-02: ...)` or `（BIGDAY 2026-12-02：...）`. The
@@ -13,12 +17,13 @@ codes are CODES (never a company's name); the comment is a line comment (#, //, 
 are read by people and by the agent as they are.
 
 Not scanned: the proofs and their test data (scripts/prove-*, scripts/fixtures/: run in CI, installed nowhere), the
-two word lists for splitting Chinese (every word of the language), files that are not text. CHANGELOG.md, docs/ and
-sites/ are not the base. Before the scan the rules are tried on made-up lines (RAMDISK is not MDI; a bug report in
+two word lists for splitting Chinese (every word of the language), files that are not text. CHANGELOG.md and docs/ are
+not the base. Before the scan the rules are tried on made-up lines (RAMDISK is not MDI; a bug report in
 a string is not a comment). Prints BASE_NEUTRAL_PROVE_OK=1.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -28,6 +33,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE = ("server", "desk", "mobile", "scripts")
 SKIP = ("scripts/prove-", "scripts/fixtures/")
 WORD_LISTS = {"server/kb-lexicon.txt", "server/vendor/krouter/scripts/lexicon_zh2.txt"}
+INDUSTRY = "server/industry/"
+COMPANY = ("a customer's name", "a customer's city")       # never in git, an industry branch's folder included
 # The customers so far, where they are and what they do. A new customer adds its name, city and trade words here.
 FORBIDDEN = {
     "a customer's name": r"壹通达|一通达|腾达|BIG ?DAY|(?i:bigday)",
@@ -64,10 +71,14 @@ def docstrings(text: str) -> list[tuple[int, int]]:
         pos = end + 3
 
 
-def findings(rel: str, text: str) -> list[str]:
+def findings(rel: str, text: str, industry: bool = False) -> list[str]:
     out = []
+    if rel.startswith(INDUSTRY) and not industry:
+        return ["an industry's file on the base in %s (it belongs on an industry/* branch)" % rel]
     docs = docstrings(text) if rel.endswith(".py") else []
     for what, pat in FORBIDDEN.items():
+        if rel.startswith(INDUSTRY) and what not in COMPANY:
+            continue                            # an industry branch's own folder: its trade's words
         for m in re.finditer(pat, text):
             line_start = text.rfind("\n", 0, m.start()) + 1
             line_end = text.find("\n", m.end())
@@ -110,13 +121,31 @@ def self_test() -> None:
     for rel, text in bad.items():
         if not findings(rel, text):
             fail("self-test misses %s: %r" % (rel, text))
-    print("BASE_NEUTRAL_RULES_OK=%d" % (len(ok) + len(bad)))
+    market = '{"name": "原料行情", "words": ["行情", "tdi", "莫卡"]}\n'
+    branch = [(not findings("server/industry/chat-assist-market.json", market, True), "an industry branch keeps its trade's words"),
+              (bool(findings("server/industry/chat-assist-market.json", market, False)), "main has no industry folder"),
+              (bool(findings("server/industry/a.md", "壹通达的 ERP\n", True)), "a customer's name is not in an industry's folder either"),
+              (bool(findings("server/chat_assist.py", 'W = ("tdi",)\n', True)), "outside its folder an industry branch is the base")]
+    for good, what in branch:
+        if not good:
+            fail("self-test: " + what)
+    print("BASE_NEUTRAL_RULES_OK=%d" % (len(ok) + len(bad) + len(branch)))
+
+
+def target() -> str:
+    """The branch this tree is for: the PR's target, the branch pushed, or (here) TDH_TARGET_BRANCH or the branch."""
+    for k in ("TDH_TARGET_BRANCH", "GITHUB_BASE_REF", "GITHUB_REF_NAME"):
+        if os.environ.get(k):
+            return os.environ[k]
+    r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    return r.stdout.strip()
 
 
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")     # a Windows runner's console, for the names found
     self_test()
+    industry = target().startswith("industry/")
     r = subprocess.run(["git", "ls-files", "-z", "--", *BASE], cwd=ROOT, capture_output=True)
     if r.returncode != 0:
         fail("git-ls-files")
@@ -129,14 +158,14 @@ def main() -> None:
         data = p.read_bytes()
         if b"\0" in data[:65536]:
             continue                            # not text: icons, programs, archives
-        found += findings(rel, data.decode("utf-8", errors="ignore"))
+        found += findings(rel, data.decode("utf-8", errors="ignore"), industry)
         scanned += 1
     if scanned < 300:
         fail("scanned only %d files" % scanned)
     if found:
         print("\n".join(found[:40]))
         fail("customer-in-base %d" % len(found))
-    print("BASE_NEUTRAL_SCANNED=%d" % scanned)
+    print("BASE_NEUTRAL_SCANNED=%d BRANCH=%s" % (scanned, "industry" if industry else "base"))
     print("BASE_NEUTRAL_PROVE_OK=1")
 
 
