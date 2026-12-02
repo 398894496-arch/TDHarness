@@ -183,7 +183,7 @@ foreach ($name in 'CompanyDesk-win.zip', 'CompanyDesk-mac.zip') {
 $MacApp = Join-Path (Split-Path -Parent $Server) 'desk\mac-app'
 $MacZip = Join-Path $Dist 'CompanyDesk-mac.zip'
 # company-mac-zip-signed-v1: a TDHarness-mac.zip made and signed on a Mac (scripts/build-mac-dmg.sh, uploaded beside the
-# dmg) stays as it is: the one built here cannot be signed, and macOS calls a downloaded copy of it 「已损坏」. Like the
+# dmg) stays as it is: the one built here cannot be signed, and macOS calls a downloaded copy of it damaged. Like the
 # dmg it takes newer packs itself on its first start.
 $LiveAppZip = Join-Path $Live 'TDHarness-mac.zip'
 $MacZipSigned = $false
