@@ -4341,6 +4341,14 @@ window.__ModuleLoader__.load({
 			};
 			const copyBtn = btn("复制扩展页地址", function () { copyText("chrome://extensions").then(function (ok) { csToast(ok ? "已复制，到 Chrome 地址栏粘贴后回车" : "没复制上，请手动输入 chrome://extensions"); }); });
 			const recheck = btn(busyHook[0] ? "检查中…" : "重新检查", function () { check().then(function (j) { csToast(j && j.state === "connected" ? "浏览器连上了" : "还没连上，按上面的步骤再看看"); }); }, true);
+			if (st.state === "relay-old" || st.state === "error") {
+				return React.createElement("section", { className: "cs-today-card cs-browser" },
+					React.createElement("h3", null, "连接浏览器", React.createElement("small", null, st.state === "relay-old" ? "要先更新" : "没查到")),
+					React.createElement("p", null, st.state === "relay-old"
+						? "这台电脑上的 TDH 还是旧版，先更新：退出 TDH 再打开，按提示更新（运营版：⇧⌘K 切换客户后再进入这家）。更新好以后这里会显示接下来的步骤。"
+						: "这次没查到这台电脑的浏览器状态，过一会儿点「重新检查」。"),
+					React.createElement("div", { className: "cs-browser-btns" }, recheck));
+			}
 			if (st.state === "no-opencli") {
 				return React.createElement("section", { className: "cs-today-card cs-browser" },
 					React.createElement("h3", null, "连接浏览器", React.createElement("small", null, "要先更新")),

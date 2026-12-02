@@ -695,7 +695,13 @@ async function localRoute(req, res, login, p) {
     const argv = b && Array.isArray(b.argv) ? b.argv : [];
     if (!op || (op === "run" && (!argv.length || argv.length > 64 || argv.some((a) => typeof a !== "string" || a.length > 4000)))) { fail(res, 400, "bad-call", ""); return; }
     if (!localThere(L)) {
-      fail(res, 409, "no-relay", "你电脑上的 TDH 现在没开（或没连上服务器），助手用不了你的浏览器。打开 TDH 后再试。");
+      // The window open (a live connection) but no relay asking: the computer's TDH is older than this (BIGDAY,
+      // 2026-12-02: the agent told a person sitting in TDH to 「打开 TDH 桌面应用」).
+      const d = desks.get(login);
+      const open = !!(d && d.clients > 0);
+      fail(res, 409, "no-relay", open
+        ? "你电脑上的 TDH 还是旧版，还不能让服务器上的助手用你的浏览器：退出 TDH 再打开，按提示更新（运营版：切换客户后再进入这家）。不要让用户去找别的应用。"
+        : "你电脑上的 TDH 现在没开，助手用不了你的浏览器。打开 TDH 后再试。");
       return;
     }
     const timeoutMs = Math.min(Math.max(Number(b.timeoutMs) || 120000, 5000), 300000);
@@ -1197,9 +1203,16 @@ async function selftest() {
       r.end(raw);
     });
     const A = "dsh_aliceToken0123456789";
+    const dA = desks.get("alice");
+    const clientsWas = dA.clients;
+    dA.clients = 0;
     const none = await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["doctor"] });
     assert.strictEqual(none.status, 409, "no relay asked yet: " + none.body);
-    assert.ok(/没开/.test(JSON.parse(none.body).hint), "the kernel is told the computer's TDH is not open");
+    assert.ok(/没开/.test(JSON.parse(none.body).hint), "no window either: the computer's TDH is not open");
+    dA.clients = 1;
+    const old = await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["doctor"] });
+    assert.ok(old.status === 409 && /旧版/.test(JSON.parse(old.body).hint) && !/没开/.test(JSON.parse(old.body).hint), "a window open but no relay asking: that TDH is older, not closed");
+    dA.clients = clientsWas;
     const savedPoll = CFG.localPollMs;
     CFG.localPollMs = 300;
     assert.strictEqual((await get("/desk-hub/_hub/local/next", A)).status, 204, "nothing to do: 204 after the wait");

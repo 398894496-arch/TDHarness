@@ -3416,7 +3416,9 @@ export function apply(ctx) {
 					res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
 					res.end(JSON.stringify(obj));
 				};
-				if (req.headers["x-tdh-local"] !== "1" || String(req.method || "").toUpperCase() !== "POST" || serverDeskOpencli()) return send(403, { ok: false });
+				if (req.headers["x-tdh-local"] !== "1" || String(req.method || "").toUpperCase() !== "POST") return send(403, { ok: false });
+				// On a desk the server runs, the computer's relay answers this; here means that relay is older than the card.
+				if (serverDeskOpencli()) return send(200, { ok: false, state: "relay-old" });
 				const parts = [];
 				let n = 0;
 				for await (const x of req) { n += x.length; if (n > 4096) return send(413, { ok: false }); parts.push(x); }
