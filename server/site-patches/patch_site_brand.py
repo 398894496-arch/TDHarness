@@ -61,10 +61,10 @@ def patch(t: str, d=None):
     tb = d / "tabs.txt"
     if tb.is_file():
         want = [w for w in re.split(r"[\s,，]+", tb.read_text(encoding="utf-8").strip().lower()) if w]
-        bad = [w for w in want if w not in ("erp", "mail")]
+        bad = [w for w in want if w not in ("erp", "mail", "library")]
         if bad:
             raise SystemExit("site-tabs-unknown " + " ".join(bad))
-        t = _set(t, "SITE_TABS", '"' + ",".join(w for w in ("erp", "mail") if w in want) + '"')
+        t = _set(t, "SITE_TABS", '"' + ",".join(w for w in ("erp", "mail", "library") if w in want) + '"')
     if lb.is_file():
         label = lb.read_text(encoding="utf-8").strip().splitlines()[0].strip() if lb.read_text(encoding="utf-8").strip() else ""
         if label:

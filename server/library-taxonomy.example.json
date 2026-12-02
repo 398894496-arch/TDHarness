@@ -1,0 +1,16 @@
+{
+  "_": "company-library-v1: a site's 素材库 tags (copy to runtime/library-taxonomy.json and edit). This one is for weddings: 户外 / 室内, then the area, then materials; colours are measured, the swatches below are what the page filters by. No style tags (the user, 2026-12-03: 风格很难说 每个人的标准不同 我们只做可以量化的分类).",
+  "scenes": ["户外", "室内"],
+  "zones": {
+    "户外": ["指引", "签到", "迎宾", "互动游戏", "酒水甜品", "主仪式", "观礼路引", "就餐", "灯光氛围", "花艺", "After Party"],
+    "室内": ["迎宾签到", "主舞台仪式区", "T台通道", "宴会桌", "吊顶灯光", "甜品台", "互动区", "展示区", "花艺"]
+  },
+  "materials": ["鲜花绿植", "布幔纱幔", "原木", "藤编竹艺", "亚克力透明", "金属", "水晶", "石材雕塑", "镜面", "纸艺", "灯串"],
+  "colors": [
+    {"name": "白", "hex": "#F3F1EC"}, {"name": "米", "hex": "#E6D8C3"}, {"name": "浅粉", "hex": "#EBC5C8"},
+    {"name": "玫红", "hex": "#C2416E"}, {"name": "红", "hex": "#A8262B"}, {"name": "橙", "hex": "#D9853B"},
+    {"name": "金", "hex": "#C8A56A"}, {"name": "黄", "hex": "#E8CF5A"}, {"name": "浅绿", "hex": "#A9BC95"},
+    {"name": "深绿", "hex": "#3E5A34"}, {"name": "蓝", "hex": "#5F86B5"}, {"name": "紫", "hex": "#8C7AB0"},
+    {"name": "木", "hex": "#9A7350"}, {"name": "黑", "hex": "#26231F"}
+  ]
+}

@@ -39,6 +39,7 @@ import chat_docs  # noqa: E402
 import erp_sso  # noqa: E402
 import erp_data  # noqa: E402
 import mail_api  # noqa: E402
+import library_api  # noqa: E402
 import kb_organize  # noqa: E402
 import old_attachments  # noqa: E402
 import drawing_watch  # noqa: E402
@@ -2053,7 +2054,30 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/company/ext/chat/app-apk":
             self._app_apk()
             return
+        if path.startswith("/company/ext/library/img/"):
+            self._library_img(path[len("/company/ext/library/img/"):].strip("/"))
+            return
         self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
+
+    def _library_img(self, item_id: str) -> None:
+        """company-library-v1: one 素材库 picture (s=t small, f the cleaned full one) for a signed-in person."""
+        login = login_from_token(self._token())
+        row = person(login) if login else None
+        if not row or row.get("status", "active") != "active":
+            self._send(*json_bytes({"ok": False, "error": "bad-token"}, 401))
+            return
+        size = (parse_qs(urlparse(self.path).query).get("s") or ["t"])[0]
+        f = library_api.image_file(ROOT / "company", item_id.replace(".jpg", ""), "f" if size == "f" else "t")
+        if not f:
+            self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
+            return
+        data = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _app_apk(self) -> None:
         """company-phone-update-v1: the Android app's latest package, for a signed-in phone (streamed, never whole)."""
@@ -2188,6 +2212,20 @@ class Handler(BaseHTTPRequestHandler):
             route = path[len("/company/ext/mail/"):].strip("/")
             status, body = mail_api.handle(route, payload, row, people_by_login(), TOKEN_STORE.parent, ROOT / "company")
             mail_log(login, route, payload, status, body)
+            self._send(*json_bytes(body, status))
+            return
+        if path.startswith("/company/ext/library/"):
+            # company-library-v1: 素材库, the company's reference pictures, for the page and the agent (server/library_api.py).
+            login = login_from_token(self._token())
+            row = person(login) if login else None
+            if not row or row.get("status", "active") != "active":
+                self._send(*json_bytes({"ok": False, "error": "bad-token"}, 401))
+                return
+            row = dict(row)
+            row["login"] = login
+            route = path[len("/company/ext/library/"):].strip("/")
+            status, body = library_api.handle(route, payload, row, TOKEN_STORE.parent, ROOT / "company")
+            library_log(login, route, payload, status, body)
             self._send(*json_bytes(body, status))
             return
         if path.startswith("/company/ext/chat/"):
@@ -2635,6 +2673,21 @@ def mail_log(login: str, route: str, payload: dict, status: int, body: dict) -> 
         (ROOT / "logs").mkdir(parents=True, exist_ok=True)
         with (ROOT / "logs" / "mail.log").open("a", encoding="utf-8") as fh:
             fh.write(mail_api.log_line(login, route, payload, status, body) + "\n")
+    except OSError:
+        pass
+
+
+def library_log(login: str, route: str, payload: dict, status: int, body: dict) -> None:
+    """company-library-v1: who changed what in the 素材库 (reads are not logged)."""
+    if route in ("facets", "list", "item", "status"):
+        return
+    p = payload if isinstance(payload, dict) else {}
+    try:
+        (ROOT / "logs").mkdir(parents=True, exist_ok=True)
+        with (ROOT / "logs" / "library.log").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "login": login, "route": route, "status": status,
+                                 "id": p.get("id"), "action": p.get("action"), "files": len(p.get("files") or []) if isinstance(p.get("files"), list) else None},
+                                ensure_ascii=False) + "\n")
     except OSError:
         pass
 

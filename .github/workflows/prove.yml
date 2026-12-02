@@ -241,6 +241,9 @@ jobs:
         run: python3 scripts/prove-mail.py
       - name: The desk's 邮箱 page and its relay (company-mail-v1)
         run: node scripts/prove-mail-desk.mjs
+      - name: 素材库 filters by scene / area / materials / measured colours, intake only from the company share, only an admin restores (company-library-v1)
+        if: runner.os == 'Linux'
+        run: python3 scripts/prove-library.py
       - name: The site's skills go into every pack, so a desk without the share still has them (company-site-skills-in-pack-v1)
         if: runner.os == 'Linux'
         run: python3 scripts/prove-site-skills.py
