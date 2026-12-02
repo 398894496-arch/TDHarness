@@ -41,5 +41,8 @@ const root = path.resolve(__dirname, "..");
   const hub = fs.readFileSync(path.join(root, "server/desk_hub.js"), "utf8");
   assert.ok(/const skills = deskSkills\(base\);/.test(hub), "hub: a server desk's catalog is the built cache");
   assert.ok(/t = t\.replace\(\/__DESK_SKILLS__\/g, String\(skills\)/.test(hub), "hub: the overlay points at that cache");
+  assert.ok(hub.includes('path.join(base, "profile", ".dsh-company-rc8", "skills")'), "hub: the cache is where the session's skill row reads (<home>/.dsh-company-rc8/skills)");
+  const layout = fs.readFileSync(path.join(root, "patches/lib/preset-patch-layout.js"), "utf8");
+  assert.ok(/homedir\(\), '\.dsh-company-rc8', 'skills'/.test(layout), "the session preset still reads <home>/.dsh-company-rc8/skills");
   console.log("SKILL_LOAD_PROVE_OK=1");
 })().catch((e) => { console.error(e); process.exit(1); });

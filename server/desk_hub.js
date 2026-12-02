@@ -347,6 +347,9 @@ function yamlPath(p) { return JSON.stringify(String(p).replace(/\\/g, "/")); }
 // not the industry ones (wedding-design-intent): it made its own PDF its own way. A computer's desk builds a cache at
 // boot (sync-skills.js): the pack's skills with the site's _skills laid over them, a site skill replacing the bundled
 // one of the same name; .replace-bundled in _skills keeps only the site's. The same here, per person, at each start.
+// Where: the session's own skill row reads <home directory>/.dsh-company-rc8/skills (patches/lib/preset-patch-layout.js,
+// the place start.command / start.ps1 build it), and a server desk's home directory is <base>\profile (USERPROFILE).
+// The overlay's row is pointed there too; built anywhere else the session saw no skill at all (「skill … is unknown」).
 function deskSkills(base) {
   const seed = CFG.pack ? path.join(CFG.pack, "skills") : "";
   const share = CFG.skills;
@@ -355,7 +358,8 @@ function deskSkills(base) {
   const fromShare = skillsIn(share);
   const onlyShare = fromShare.length > 0 && fs.existsSync(path.join(share, ".replace-bundled"));
   if (!fromSeed.length || onlyShare) return share;
-  const cache = path.join(base, "skills");
+  const cache = path.join(base, "profile", ".dsh-company-rc8", "skills");
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
   const next = cache + ".next";
   fs.rmSync(next, { recursive: true, force: true });
   fs.mkdirSync(next, { recursive: true });
@@ -1296,7 +1300,7 @@ async function selftest() {
     const keep = [CFG.pack, CFG.skills];
     CFG.pack = sp; CFG.skills = sh;
     const c = deskSkills(sb);
-    assert.strictEqual(c, path.join(sb, "skills"));
+    assert.strictEqual(c, path.join(sb, "profile", ".dsh-company-rc8", "skills"), "where the session's skill row reads (the person's home directory)");
     assert.deepStrictEqual(fs.readdirSync(c).sort(), ["company-chat-history", "company-web", "wedding-design-intent"], "pack + site skills, no non-skill folders");
     assert.strictEqual(fs.readFileSync(path.join(c, "company-web", "SKILL.md"), "utf8"), "site web", "a site skill replaces the bundled one");
     assert.ok(fs.existsSync(path.join(c, "wedding-design-intent", "make-pdf.js")), "a skill's own files come with it");
