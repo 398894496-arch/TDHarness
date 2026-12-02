@@ -1795,7 +1795,8 @@ export function runOpencliAction(args) {
 		// company-opencli-local-v1: the browser that counts is the one on the person's own computer.
 		const st = remoteOpencliStatus();
 		const base = { bin, marker: "company-opencli-host-v1", where: "你的电脑" };
-		if (st.state === "connected") return { ...base, ok: true, status: "doctor-ok" };
+		// shareRoot: the company share on that computer (a download meant for the person's folder goes under it).
+		if (st.state === "connected") return { ...base, ok: true, status: "doctor-ok", shareRoot: st.shareRoot || "", serverShare: String(process.env.TDH_COMPANY_LOCAL || "") };
 		if (st.state === "no-relay") return { ...base, ok: false, status: "no-relay", hint: st.hint || "你电脑上的 TDH 没开，用不了你的浏览器。" };
 		if (st.state === "no-opencli") return { ...base, ok: false, status: "no-opencli", hint: "你电脑上的 TDH 还没带 OpenCLI：先把 TDH 更新到最新版（重开时会提示更新）。" };
 		if (st.state === "extension-outdated") {
@@ -1976,6 +1977,7 @@ function registerOpencliTool(ctx) {
 					value && value.hint ? "hint=" + value.hint : "",
 					value && value.store ? "store=" + value.store : "",
 					value && value.extensionDir ? "extensionDir=" + value.extensionDir : "",
+					value && value.shareRoot ? "shareRoot=" + value.shareRoot + (value.serverShare ? " (server " + value.serverShare + ")" : "") : "",
 					value && Array.isArray(value.guide) ? "guide:\n" + value.guide.map((g, i) => (i + 1) + ". " + g).join("\n") : "",
 					value && value.log ? String(value.log).slice(0, 800) : "",
 				].filter(Boolean);

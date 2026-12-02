@@ -366,7 +366,9 @@ function hubCall(method, p, obj, timeoutMs) {
   });
 }
 async function localJob(job) {
-  if (job.op === "status") return { id: job.id, code: 0, status: await local.status() };
+  // shareRoot: where the company share is on THIS computer, so the agent on the server can have a download land in
+  // the person's folder there (D:\dsh\company\<rest> on the server is <shareRoot>\<rest> here).
+  if (job.op === "status") return { id: job.id, code: 0, status: Object.assign(await local.status(), { shareRoot: localShare([]) }) };
   const ok = local.remoteAllowed(job.argv);
   if (!ok.ok) {
     process.stdout.write("OPENCLI_REFUSED " + ok.why + "\n");
