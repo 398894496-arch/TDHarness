@@ -50,6 +50,7 @@ const CFG = {
   maxStarts: 2,
   startTimeoutMs: 180000,
   idleMs: 12 * 3600 * 1000,
+  newPackIdleMs: 10 * 60 * 1000, // company-desk-hub-new-pack-v1: nobody connected this long, a desk on an older pack restarts
   // company-desk-hub-warm-v1 (the user, 2026-11-25: 「手机APP启动的时候就缓存热进程」「电脑端打开APP进程也都保持热进程」):
   // the kernels of everyone switched over are started before the working day and kept through it; a kernel is only
   // stopped outside these hours, 12 h after its last window went. A first answer then costs the model's own time only.
@@ -147,6 +148,8 @@ async function ensureDesk(w) {
       d.port = await freePort();
       const started = await launcher(w, d.port);
       Object.assign(d, started, { state: "up" });
+      // company-desk-hub-new-pack-v1: which published pack this kernel runs (desk-runtime\<mark>\CompanyDesk).
+      if (!d.packMark) d.packMark = CFG.pack ? path.basename(path.dirname(CFG.pack)) : "";
       await pinWorkspace(d.port, w.personal);
       log("DESK_UP", w.login, "port=" + d.port, "pid=" + d.pid, "ms=" + (Date.now() - t0));
       return d;
@@ -257,6 +260,7 @@ async function adoptOrphans() {
     const cmd = line.slice(line.indexOf("|") + 1);
     const login = ((/[\\/]desks[\\/]([^\\/]+)[\\/]home[\\/]/i.exec(cmd) || [])[1] || "").toLowerCase();
     const port = Number((/--port\s+(\d+)/.exec(cmd) || [])[1] || 0);
+    const packMark = ((/[\\/]desk-runtime[\\/]([0-9a-f]{8,64})[\\/]/i.exec(cmd) || [])[1] || "").toLowerCase();
     let token = "";
     if (login && port) {
       try {
@@ -265,8 +269,8 @@ async function adoptOrphans() {
       } catch {}
     }
     if (pid && login && port && token && !desks.has(login) && await kernelAnswers(port)) {
-      desks.set(login, { state: "up", port, token, pid, clients: 0, lastSeen: Date.now(), user: "" });
-      log("DESK_ADOPTED", login, "port=" + port, "pid=" + pid);
+      desks.set(login, { state: "up", port, token, pid, clients: 0, lastSeen: Date.now(), user: "", packMark });
+      log("DESK_ADOPTED", login, "port=" + port, "pid=" + pid, "pack=" + (packMark.slice(0, 8) || "-"));
       continue;
     }
     if (pid) {
@@ -288,11 +292,17 @@ function stopDesk(login, why) {
 }
 
 // ---- the desk program: the Windows pack this server publishes, unpacked once per release ---------------------------
-function ensurePack() {
-  if (process.env.DESK_HUB_PACK) return process.env.DESK_HUB_PACK;
+// The Windows pack this server has published now (client-dist\version.json), "" when there is none.
+function publishedMark() {
   let mark = "";
   try { mark = String(JSON.parse(fs.readFileSync(path.join(CFG.dist, "version.json"), "utf8")).win.mark || ""); } catch {}
-  if (!/^[0-9a-f]{8,64}$/.test(mark)) throw new Error("no-published-pack");
+  return /^[0-9a-f]{8,64}$/.test(mark) ? mark : "";
+}
+
+function ensurePack() {
+  if (process.env.DESK_HUB_PACK) return process.env.DESK_HUB_PACK;
+  const mark = publishedMark();
+  if (!mark) throw new Error("no-published-pack");
   const dir = path.join(CFG.runtimeRoot, mark);
   const pack = path.join(dir, "CompanyDesk");
   if (!fs.existsSync(path.join(pack, "node", "node.exe"))) {
@@ -884,20 +894,45 @@ function idleSweep() {
   }
 }
 
+// company-desk-hub-new-pack-v1 (BIGDAY, 2026-12-02: 「我确定不是新版本」, after a release): the download page had the
+// new pack, the server desks did not. A kernel keeps the pack it started on; the hub's restart takes running kernels
+// back as they are (company-desk-hub-adopt-v1) and only an idle stop off work ends one, so the people on the server
+// desk ran the old plugins (settings, brand, chat) until a reboot. Now a desk on an older pack than the published one,
+// with no window or phone connected for CFG.newPackIdleMs, is stopped and started again at once on the published pack
+// (its scheduled tasks keep running); a desk in use is left alone until nobody is on it.
+let newPackBusy = false;
+async function newPackSweep() {
+  if (process.env.DESK_HUB_PACK || newPackBusy) return;
+  const cur = publishedMark();
+  if (!cur) return;
+  newPackBusy = true;
+  try {
+    for (const [login, d] of [...desks]) {
+      if (d.state !== "up" || !d.packMark || d.packMark === cur) continue;
+      if (d.clients > 0 || Date.now() - d.lastSeen < CFG.newPackIdleMs) continue;
+      stopDesk(login, "new-pack " + d.packMark.slice(0, 8) + "->" + cur.slice(0, 8));
+      await warmOne(login);
+    }
+  } finally {
+    newPackBusy = false;
+  }
+}
+
 // Before the working day (and at the hub's own start inside it), everyone switched over gets a running kernel.
 let warmedOn = "";
+async function warmOne(login) {
+  const d = desks.get(login);
+  if (d && (d.state === "up" || d.state === "starting")) return;
+  const r = await postJson(CFG.people, "/company/desk-hub/who", { login, start: true }, { "X-Desk-Hub": secret() });
+  const w = r.status === 200 && r.json && r.json.ok && r.json.server_desk ? r.json : null;
+  if (!w) { log("WARM_SKIP", login, "status=" + r.status); return; }
+  try { await ensureDesk(w); } catch {}
+}
 async function warmAll(why) {
   let users = [];
   try { users = JSON.parse(fs.readFileSync(path.join(runtimeDir(), "desk-hub-users.json"), "utf8")); } catch {}
   if (!Array.isArray(users)) return;
-  for (const login of users) {
-    const d = desks.get(login);
-    if (d && (d.state === "up" || d.state === "starting")) continue;
-    const r = await postJson(CFG.people, "/company/desk-hub/who", { login, start: true }, { "X-Desk-Hub": secret() });
-    const w = r.status === 200 && r.json && r.json.ok && r.json.server_desk ? r.json : null;
-    if (!w) { log("WARM_SKIP", login, "status=" + r.status); continue; }
-    try { await ensureDesk(w); } catch {}
-  }
+  for (const login of users) await warmOne(login);
   log("WARM_ALL", why, users.length);
 }
 function warmTick() {
@@ -917,6 +952,7 @@ function serve() {
     srv.listen(CFG.port, "127.0.0.1", () => log("DESK_HUB_LISTEN", "127.0.0.1:" + CFG.port));
   });
   setInterval(idleSweep, 5 * 60 * 1000).unref();
+  setInterval(() => { newPackSweep().catch(() => {}); }, 5 * 60 * 1000).unref();
   loadPresence();
   setInterval(writePresence, 15 * 1000).unref();
   return srv;
@@ -1030,6 +1066,32 @@ async function selftest() {
     (res) => { res.resume(); resolve(res.headers.location); }));
   assert.strictEqual(eg, "/app?x=1", "the relay's own address comes back as a path");
   erpFake.close();
+  // company-desk-hub-new-pack-v1: a desk on an older pack is restarted once nobody is on it; in use, or already on the
+  // published pack, it is left alone. (pid 0: the stand-in kernel is this process.)
+  {
+    const dist = path.join(tmp, "dist");
+    fs.mkdirSync(dist, { recursive: true });
+    const saved = { dist: CFG.dist, ms: CFG.newPackIdleMs };
+    Object.assign(CFG, { dist, newPackIdleMs: 60000 });
+    fs.writeFileSync(path.join(dist, "version.json"), JSON.stringify({ win: { mark: "b".repeat(32) } }));
+    const d = desks.get("alice");
+    assert.ok(d && d.state === "up", "alice's desk is up");
+    const was = { pid: d.pid, clients: d.clients, lastSeen: d.lastSeen };
+    Object.assign(d, { pid: 0, packMark: "a".repeat(32), clients: 1, lastSeen: Date.now() - 3600000 });
+    await newPackSweep();
+    assert.strictEqual(d.state, "up", "someone connected: not stopped");
+    Object.assign(d, { clients: 0, lastSeen: Date.now() });
+    await newPackSweep();
+    assert.strictEqual(d.state, "up", "just left: not stopped yet");
+    Object.assign(d, { packMark: "b".repeat(32), lastSeen: Date.now() - 3600000 });
+    await newPackSweep();
+    assert.strictEqual(d.state, "up", "already on the published pack: not stopped");
+    d.packMark = "a".repeat(32);
+    await newPackSweep();
+    assert.strictEqual(d.state, "down", "older pack, nobody on it: stopped");
+    Object.assign(d, was, { state: "up" });
+    Object.assign(CFG, { dist: saved.dist, newPackIdleMs: saved.ms });
+  }
   // a WebSocket for someone without a running desk is refused
   void realEnsure; void origSecret;
   srv.close(); people.close(); kernel.close();

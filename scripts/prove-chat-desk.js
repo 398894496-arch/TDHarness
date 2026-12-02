@@ -91,12 +91,13 @@ vm.runInNewContext(fs.readFileSync(CLIENT, "utf8"), sandbox, { filename: "client
 assert.ok(mod, "client.js registers its module");
 const exp = mod.factory((name) => (name === "react" ? React : name === "react-dom" && o.reactDom ? o.reactDom : anything));
 exp0 = exp;
-// company-panels-for-all-v1: an employee's left column has 工件、定时任务、聊天; only 插件 is the admin's.
+// company-panels-for-all-v1: the left column has 工件、定时任务、聊天 for everyone; company-hide-models-v1: 插件 (it names
+// the kernel's parts) for nobody, the admin included.
 {
 	const rows = [{ id: "plugins" }, { id: "artifacts" }, { id: "schedules" }, { id: "company-chat" }];
-	assert.deepEqual(Array.from(exp.panelsForRole("employee", rows), (r) => r.id), ["artifacts", "schedules", "company-chat"], "an employee sees all but 插件");
+	assert.deepEqual(Array.from(exp.panelsForRole("employee", rows), (r) => r.id), ["artifacts", "schedules", "company-chat"], "an employee: all but 插件");
 	assert.deepEqual(Array.from(exp.panelsForRole("director", rows), (r) => r.id), ["artifacts", "schedules", "company-chat"]);
-	assert.deepEqual(Array.from(exp.panelsForRole("admin", rows), (r) => r.id), ["plugins", "artifacts", "schedules", "company-chat"], "the admin sees 插件 too");
+	assert.deepEqual(Array.from(exp.panelsForRole("admin", rows), (r) => r.id), ["artifacts", "schedules", "company-chat"], "not even the admin sees 插件");
 	assert.deepEqual(Array.from(exp.panelsForRole("employee", null)), []);
 	assert.ok(/const shownPanels = panelsForDesk\(shellRole, panels, chatDock\);/.test(fs.readFileSync(CLIENT, "utf8")), "the left column uses it");
 	// company-session-restore-v1: an archived session's row has 还原, which unarchives it through the workspaces service.
@@ -419,7 +420,7 @@ const find = (n, type) => (!n || typeof n !== "object" ? null : n.type === type 
 	assert.deepEqual(W.picked, [null], "the 聊天 in the main area goes back to the conversation: one chat, not two");
 	const rowsD = [{ id: "plugins" }, { id: "schedules" }, { id: "company-chat" }, { id: "company-erp" }];
 	assert.deepEqual(Array.from(W.d.exp.panelsForDesk("employee", rowsD, true), (r) => r.id), ["schedules", "company-erp"], "the left column does not list 聊天 a second time");
-	assert.deepEqual(Array.from(W.d.exp.panelsForDesk("admin", rowsD, true), (r) => r.id), ["plugins", "schedules", "company-erp"]);
+	assert.deepEqual(Array.from(W.d.exp.panelsForDesk("admin", rowsD, true), (r) => r.id), ["schedules", "company-erp"], "nor 插件 for the admin (company-hide-models-v1)");
 
 	// An old right-sidebar 聊天 tab, brought back with a session's layout, closes itself while the column is there.
 	const tabBody = W.d.regs.find((x) => x.opts.name === "sidebar.right.pane.tab" && x.opts.key === "company-chat");

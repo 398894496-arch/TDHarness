@@ -94,7 +94,10 @@ function localShare(parts) {
   return process.platform === "win32" ? "\\\\" + SITE.hostname + "\\" + SHARE + (parts.length ? "\\" + parts.join("\\") : "") : path.join(MAC_MNT, ...parts);
 }
 function exists(p) { return new Promise((resolve) => fs.stat(p, (e, st) => resolve(e ? null : st))); }
-async function reveal(desk) {
+// company-local-open-v1 (the user, 2026-11-27: AI 生成的工件打不开 — on a Mac the card listed the server's Windows
+// applications and opened the file on the server): open=true opens the file itself with this computer's default
+// application (Mac open, Windows explorer, which hands it to its association); a file that is not there is not opened.
+async function reveal(desk, open) {
   let parts = shareParts(desk, companyRoot);
   if (!parts) {
     const st = await hubStatus();
@@ -105,6 +108,13 @@ async function reveal(desk) {
   // The file itself selected; when it is gone, the nearest folder that is there.
   let target = localShare(parts);
   let st = await exists(target);
+  if (open) {
+    if (!st || st.isDirectory()) return { ok: false, why: st ? "is-folder" : "share-unreachable" };
+    if (process.platform === "win32") spawn("explorer.exe", ['"' + target + '"'], { detached: true, stdio: "ignore", windowsHide: false, windowsVerbatimArguments: true }).on("error", () => {}).unref();
+    else if (process.platform === "darwin") spawn("/usr/bin/open", [target], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+    else return { ok: false, why: "platform" };
+    return { ok: true };
+  }
   let select = !!(st && !st.isDirectory());
   while (!st && parts.length) { parts = parts.slice(0, -1); target = localShare(parts); st = await exists(target); }
   if (!st) return { ok: false, why: "share-unreachable" };
@@ -129,14 +139,117 @@ function revealRoute(req, res) {
   req.on("data", (x) => { n += x.length; if (n <= 16384) c.push(x); });
   req.on("end", async () => {
     let desk = "";
-    try { desk = String(JSON.parse(Buffer.concat(c).toString("utf8")).path || ""); } catch {}
+    let open = false;
+    let probe = false;
+    try { const j = JSON.parse(Buffer.concat(c).toString("utf8")); desk = String(j.path || ""); open = j.open === true; probe = j.probe === true; } catch {}
+    // company-local-open-v1: the page asks once whether this relay is here (then it lists this computer's default app).
+    if (probe && n <= 16384) { answer(200, { ok: true }); return; }
     if (!desk || n > 16384) { answer(400, { ok: false, why: "no-path" }); return; }
     try {
-      const r = await reveal(desk);
-      process.stdout.write("REVEAL " + (r.ok ? "ok" : r.why) + "\n");
+      const r = await reveal(desk, open);
+      process.stdout.write((open ? "OPEN " : "REVEAL ") + (r.ok ? "ok" : r.why) + "\n");
       answer(200, r);
     } catch (e) { answer(200, { ok: false, why: "error" }); }
   });
+}
+
+// ---- company-chat-shot-local-v1 ---------------------------------------------------------------------------------
+// 截图 in the chat column (an employee, 2026-11-27: 「点聊天界面的截图功能不好用」): the chat page asks its relay for the system's
+// own screenshot (/tdh/shot). With the desk on the server, that relay is the server's: it took a screenshot of the
+// server's screen, which no one sees. This relay answers it on THIS computer instead — the Mac's region selection,
+// Windows' snipping overlay (the picture it leaves on the clipboard) — and hands the picture to the page
+// (/tdh/picked), which holds it in the input box; it tells the chat page it can (window.TDH_SHOT).
+const { execFile } = require("child_process");
+const crypto = require("crypto");
+const shots = new Map(); // id -> { path, at }
+let shooting = false;
+const WIN_SHOT = [
+  "Add-Type -AssemblyName System.Windows.Forms, System.Drawing",
+  "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class TdhClip { [DllImport(\"user32.dll\")] public static extern uint GetClipboardSequenceNumber(); }'",
+  "$seq = [TdhClip]::GetClipboardSequenceNumber()",
+  "Start-Process 'ms-screenclip:'",
+  "$t0 = Get-Date",
+  "while (((Get-Date) - $t0).TotalSeconds -lt 120) {",
+  "  Start-Sleep -Milliseconds 300",
+  "  if ([TdhClip]::GetClipboardSequenceNumber() -ne $seq) {",
+  "    Start-Sleep -Milliseconds 300",
+  "    if ([System.Windows.Forms.Clipboard]::ContainsImage()) { [System.Windows.Forms.Clipboard]::GetImage().Save($env:TDH_SHOT_OUT, [System.Drawing.Imaging.ImageFormat]::Png); exit 0 }",
+  "    $seq = [TdhClip]::GetClipboardSequenceNumber()",
+  "  }",
+  "  if (((Get-Date) - $t0).TotalSeconds -gt 3 -and -not (Get-Process ScreenClippingHost, SnippingTool -ErrorAction SilentlyContinue)) { exit 2 }",
+  "}",
+  "exit 1",
+].join("\n");
+function capture(out) {
+  return new Promise((resolve) => {
+    const done = () => { try { resolve(fs.statSync(out).size > 0); } catch { resolve(false); } };
+    if (process.platform === "darwin") execFile("screencapture", ["-i", "-x", out], { timeout: 5 * 60 * 1000 }, done);
+    else if (process.platform === "win32") execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", WIN_SHOT],
+      { windowsHide: true, timeout: 3 * 60 * 1000, env: Object.assign({}, process.env, { TDH_SHOT_OUT: out }) }, done);
+    else resolve(false);
+  });
+}
+function ownPage(req) {
+  const o = req.headers.origin;
+  return !o || o === "http://127.0.0.1:" + PORT || o === "http://localhost:" + PORT;
+}
+function answerJson(res, obj) {
+  const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Content-Length": b.length, "Cache-Control": "no-store" });
+  res.end(b);
+}
+async function shotRoute(req, res) {
+  req.resume();
+  if (!ownPage(req)) { res.writeHead(403); res.end("forbidden"); return; }
+  if (shooting) { answerJson(res, { ok: false, error: "正在截图" }); return; }
+  shooting = true;
+  const out = path.join(os.tmpdir(), "tdh-shot-" + crypto.randomBytes(8).toString("hex") + ".png");
+  let ok = false;
+  try { ok = await capture(out); } catch { ok = false; } finally { shooting = false; }
+  for (const [id, v] of shots) if (Date.now() - v.at > 10 * 60 * 1000) { shots.delete(id); try { fs.unlinkSync(v.path); } catch {} }
+  if (!ok) { try { fs.unlinkSync(out); } catch {} answerJson(res, { ok: false, cancelled: true }); return; }
+  const id = crypto.randomBytes(12).toString("base64url");
+  shots.set(id, { path: out, at: Date.now() });
+  const d = new Date();
+  const two = (n) => (n < 10 ? "0" : "") + n;
+  const name = "截图 " + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + "-" + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) + ".png";
+  process.stdout.write("SHOT ok\n");
+  answerJson(res, { ok: true, files: [{ id, name, size: fs.statSync(out).size, type: "image/png" }] });
+}
+function pickedRoute(id, res) {
+  const v = shots.get(id);
+  shots.delete(id);
+  res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+  const rs = fs.createReadStream(v.path);
+  rs.on("error", () => res.destroy());
+  rs.on("close", () => { try { fs.unlinkSync(v.path); } catch {} });
+  rs.pipe(res);
+}
+// The chat page told it can take a screenshot here (as the computer's own relay told it before the desk moved).
+const SHOT_TAG = "<script>window.TDH_SHOT=1;</script>";
+function chatPage(req, res) {
+  const h = headersFor(req);
+  delete h["accept-encoding"];
+  const up = https.request({ host: dial, port: sitePort, servername: SITE.hostname, agent, method: "GET", path: PREFIX + req.url, headers: h }, (ures) => {
+    const hh = Object.assign({}, ures.headers);
+    if (hh.location && hh.location.startsWith(PREFIX + "/")) hh.location = hh.location.slice(PREFIX.length);
+    if (!/text\/html/i.test(String(ures.headers["content-type"] || "")) || ures.headers["content-encoding"]) { res.writeHead(ures.statusCode || 502, hh); ures.pipe(res); return; }
+    const c = [];
+    ures.on("data", (x) => c.push(x));
+    ures.on("end", () => {
+      let html = Buffer.concat(c).toString("utf8");
+      const m = /<head\b[^>]*>/i.exec(html);
+      if (m) html = html.slice(0, m.index + m[0].length) + SHOT_TAG + html.slice(m.index + m[0].length);
+      const body = Buffer.from(html, "utf8");
+      delete hh["transfer-encoding"]; delete hh["etag"];
+      hh["content-length"] = String(body.length);
+      res.writeHead(ures.statusCode || 502, hh);
+      res.end(body);
+    });
+    ures.on("error", () => res.destroy());
+  });
+  up.on("error", (e) => { if (res.headersSent) { res.destroy(); return; } res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" }); res.end("连不上公司服务器（" + (e.code || e.message) + "）"); });
+  up.end();
 }
 
 // ---- company-erp-hub-v1 ------------------------------------------------------------------------------------------
@@ -234,6 +347,13 @@ const srv = http.createServer((req, res) => {
   if (!hostOk(req)) { res.writeHead(403); res.end("forbidden"); return; }
   if (req.url === "/_tdh/reveal") { revealRoute(req, res); return; }
   if (req.method === "POST" && req.url === "/company/erp/where") { erpWhere(req, res); return; }
+  const pathOnly = String(req.url || "").split("?")[0];
+  if (req.method === "POST" && pathOnly === "/tdh/shot") { shotRoute(req, res); return; }
+  if (req.method === "GET" && pathOnly === "/tdh/picked") {
+    const id = new URLSearchParams(String(req.url).split("?")[1] || "").get("id") || "";
+    if (shots.has(id)) { pickedRoute(id, res); return; }
+  }
+  if (req.method === "GET" && /^\/chat\/(tdh\/)?(\?|$)/.test(String(req.url || "")) && /text\/html/i.test(String(req.headers.accept || ""))) { chatPage(req, res); return; }
   const up = https.request({ host: dial, port: sitePort, servername: SITE.hostname, agent, method: req.method, path: PREFIX + req.url, headers: headersFor(req) }, (ures) => {
     const h = Object.assign({}, ures.headers);
     if (h.location && h.location.startsWith(PREFIX + "/")) h.location = h.location.slice(PREFIX.length);

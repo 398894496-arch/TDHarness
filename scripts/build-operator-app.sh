@@ -42,6 +42,13 @@ plutil -replace CFBundleIdentifier -string "com.dsh.tdharness.operator" "$PL"
 plutil -replace CFBundleName -string "$NAME" "$PL"
 plutil -replace CFBundleDisplayName -string "$NAME" "$PL"
 plutil -replace CFBundleShortVersionString -string "$(tr -d '\r\n' < "$ROOT/VERSION")" "$PL"
+# company-operator-ats-v1 (BIGDAY, 2026-12-02: 「我打开还是这个版本」; update.log: OPUPDATE=skip-version-http-0, URLSession
+# -1200 through the real entry). The operator dials the entry's IP and checks the certificate against the site's name
+# with its own anchors only (the company root and the entry CA: OperatorPack.swift Pinned). App Transport Security
+# judges the certificate against the IP first and refuses, and an ATS exception cannot name an IP. So the operator
+# alone has ATS's default checks off (NSAllowsArbitraryLoads is ignored next to NSAllowsLocalNetworking, so that goes);
+# its pinning stays and a wrong certificate is still refused. The staff app keeps ATS as it is.
+plutil -replace NSAppTransportSecurity -json '{"NSAllowsArbitraryLoads":true}' "$PL"
 plutil -lint "$PL" >/dev/null
 
 (cd "$OUT" && rm -f TDH-operator-mac.zip && /usr/bin/ditto -c -k --keepParent "$NAME.app" TDH-operator-mac.zip)

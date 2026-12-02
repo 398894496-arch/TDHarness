@@ -40,7 +40,9 @@ import erp_sso  # noqa: E402
 import erp_data  # noqa: E402
 import mail_api  # noqa: E402
 import kb_organize  # noqa: E402
+import old_attachments  # noqa: E402
 import drawing_watch  # noqa: E402
+import phone_seen  # noqa: E402
 
 ROOT = Path(os.environ.get("TDH_ROOT") or r"D:\dsh")
 ROSTER = Path(os.environ.get("TDH_ROSTER") or str(ROOT / "runtime" / "roster.json"))
@@ -48,6 +50,8 @@ PASS_FILE = Path(os.environ.get("TDH_PASSWORDS") or str(ROOT / "runtime" / "cadd
 # The seed admin's install-time password, shown once by setup; removed when it is changed.
 SEED_FILE = PASS_FILE.parent / "seed-admin.txt"
 TOKEN_STORE = Path(os.environ.get("TDH_GW_TOKENS") or str(ROOT / "runtime" / "gw-tokens.json"))
+# company-phone-presence-v1 (server/phone_seen.py): whose TDH app is in front on their phone, and when it was.
+PHONES = phone_seen.PhoneSeen(TOKEN_STORE.parent)
 # The gateway writes one line per model call here (tokens only, by person).
 USAGE_DIR = Path(os.environ.get("TDH_USAGE_DIR") or str(ROOT / "runtime" / "usage"))
 USAGE_DAYS = 7
@@ -807,6 +811,11 @@ def floor_rows(spend: dict | None = None) -> list:
             if seen:
                 hb = max(hb, seen)
                 online = online or (hub_fresh and 0 <= now - seen <= desk_lease.HEARTBEAT_STALE)
+        # company-phone-presence-v1: the app in front on their phone is being here too; 同事 says which.
+        phone = PHONES.online(login, now) if login else None
+        desk_on = online
+        online = online or bool(phone)
+        hb = max(hb, PHONES.last(login) if login else 0)
         out.append({
             "login": login,
             "name": p.get("name") or "",
@@ -814,6 +823,7 @@ def floor_rows(spend: dict | None = None) -> list:
             "dept": p.get("dept"),
             "role": p.get("role"),
             "online": online,
+            "online_on": ("电脑、" if desk_on else "") + phone_seen.PHONE_NAMES.get(phone["platform"], "手机") if phone else ("电脑" if desk_on else ""),
             "last_login_unix": hb,
             "tokens_7d": mine.get("tokens", 0),
             "calls_7d": mine.get("calls", 0),
@@ -845,7 +855,9 @@ def mailbox_hit(actor: str, **extra) -> dict:
         "depts": public_depts(),
         "floor": floor_rows(spend),
         "tickets": cards,
-        "spend": spend,
+        # company-hide-models-v1 (the user, 2026-11-29: 「所有客户看不到后台用的是什么模型 只能看到用量」): the desks get the
+        # usage, never which models it went to.
+        "spend": {k: v for k, v in spend.items() if k != "by_model"},
     }
     body.update(extra)
     return body
@@ -2038,7 +2050,36 @@ class Handler(BaseHTTPRequestHandler):
             actor = self._actor()
             self._send(*json_bytes(mailbox_hit(actor)))
             return
+        if path == "/company/ext/chat/app-apk":
+            self._app_apk()
+            return
         self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
+
+    def _app_apk(self) -> None:
+        """company-phone-update-v1: the Android app's latest package, for a signed-in phone (streamed, never whole)."""
+        login = login_from_token(self._token())
+        row = person(login) if login else None
+        if not row or row.get("status", "active") != "active":
+            self._send(*json_bytes({"ok": False, "error": "bad-token"}, 401))
+            return
+        a = (mobile_latest().get("android") or {})
+        f = MOBILE_DIR / str(a.get("file") or "")
+        if not a.get("file") or not f.is_file() or f.parent != MOBILE_DIR:
+            self._send(*json_bytes({"ok": False, "error": "no-package"}, 404))
+            return
+        size = f.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.android.package-archive")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(size))
+        self.end_headers()
+        with f.open("rb") as fh:
+            while True:
+                chunk = fh.read(256 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        sys.stderr.write("people-api app-apk %s %d\n" % (login, size))
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
@@ -2156,7 +2197,16 @@ class Handler(BaseHTTPRequestHandler):
             if not row or row.get("status", "active") != "active":
                 self._send(*json_bytes({"ok": False, "error": "bad-token"}, 401))
                 return
-            status, body = chat_read_for(login, path[len("/company/ext/chat/"):].strip("/"), payload)
+            what = path[len("/company/ext/chat/"):].strip("/")
+            if what == "app-seen":
+                plat = phone_seen.platform_of(self.headers.get("User-Agent", ""), str(payload.get("platform") or ""))
+                PHONES.beat(login, plat, payload.get("front") is not False)
+                self._send(*json_bytes({"ok": bool(plat)}, 200 if plat else 400))
+                return
+            if what in phone_seen.USING_CALLS:
+                # An app from before app-seen: a call it makes only while someone uses it counts as being in front.
+                PHONES.beat(login, phone_seen.platform_of(self.headers.get("User-Agent", "")), True)
+            status, body = chat_read_for(login, what, payload)
             self._send(*json_bytes(body, status))
             return
         if path == "/company/daily-report":
@@ -2281,6 +2331,20 @@ def _chat_login(login: str, ua: str):
     return lp, ""
 
 
+# company-phone-update-v1 (the user, 2026-11-27: 「安卓和苹果能不能系统自动弹出更新按钮和信息」「像客户端一样」): the phones ask
+# what the latest app is (D:\\dsh\\client-dist\\mobile\\latest.json, written when one is published) and offer it as the
+# desks offer theirs: Android downloads its package from here (app-apk), the iPhone goes to TestFlight.
+MOBILE_DIR = ROOT / "client-dist" / "mobile"
+
+
+def mobile_latest() -> dict:
+    try:
+        j = json.loads((MOBILE_DIR / "latest.json").read_text(encoding="utf-8"))
+        return j if isinstance(j, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 _AI_LOCK = threading.Lock()
 _AI_EVENTS: dict = {}
 _AI_NEXT = 0
@@ -2392,6 +2456,18 @@ def chat_read_for(login: str, what: str, payload: dict) -> tuple[int, dict]:
                       "preview": str(payload.get("preview") or "")[:160], "reason": str(payload.get("reason") or "")[:20], "at": int(time.time())})
             del q[:-20]
         sys.stderr.write("people-api push ai-done %s sent=%s\n" % (login, out.get("sent")))
+        return 200, out
+    if what == "app-latest":
+        # company-phone-update-v1: the latest app for each phone, and what is new in it.
+        j = mobile_latest()
+        a, i = j.get("android") or {}, j.get("ios") or {}
+        out = {"ok": True}
+        if a.get("code"):
+            out["android"] = {"code": int(a.get("code") or 0), "name": str(a.get("name") or ""), "notes": str(a.get("notes") or "")[:2000],
+                              "size": int(a.get("size") or 0), "sha256": str(a.get("sha256") or "")}
+        if i.get("build"):
+            out["ios"] = {"build": int(i.get("build") or 0), "version": str(i.get("version") or ""), "notes": str(i.get("notes") or "")[:2000],
+                          "url": str(i.get("url") or "")}
         return 200, out
     if what == "ai-events":
         # company-android-ai-done-v1: the answers finished since the phone last asked; a phone that has not asked yet
@@ -2632,6 +2708,12 @@ def kb_organize_loop() -> None:
     time.sleep(float(os.environ.get("TDH_KB_ORGANIZE_DELAY") or 45))
     every = float(os.environ.get("TDH_KB_ORGANIZE_EVERY") or 600)
     while True:
+        try:  # company-old-attachments-file-v1: a batch whose originals were not on the server, filed once they are
+            back = old_attachments.file_pending(ROOT / "company", ROOT / "desks", TOKEN_STORE.parent)
+            if back.get("filed"):
+                sys.stderr.write("people-api old-attachments %s\n" % json.dumps(back))
+        except Exception as exc:  # noqa: BLE001 - a file mid-copy, the share busy: the next round
+            sys.stderr.write("people-api old-attachments failed %s\n" % type(exc).__name__)
         try:
             ai = chat_assist.load_config(TOKEN_STORE.parent).get("on") and os.environ.get("TDH_KB_AI", "1") != "0"
             out = kb_organize.run_once(ROOT / "company", TOKEN_STORE.parent, people_by_login(), model=kb_model if ai else None,
@@ -3156,14 +3238,14 @@ def _docs_decided(p: dict, ok: dict, people: dict, links: dict, out: dict) -> No
     d = _docs_ctx(people)
     if p["type"] == "doc-saved":
         row = next((r for r in d["ledger"].rows() if r.get("id") == p["line"]), {})
-        if ok.get("ok") is False and d["ledger"].undo(p["line"]):
+        if ok.get("ok") is not True and d["ledger"].undo(p["line"]):
             _docs_card_unlink(row, people)
             chat_post(p["poster"], p["post_topic"], chat_assist.PREFIX + "已撤销，这张单据不再算在财务里。",
                       {"tdh_ai": {"v": 1, "of": p["seq"], "kind": "doc-note"}})
             out["docs_undone"] = out.get("docs_undone", 0) + 1
         return
     hold = Path(p["hold"])
-    if ok.get("ok") is False:
+    if ok.get("ok") is not True:
         try:
             hold.unlink()
         except OSError:
@@ -3199,7 +3281,7 @@ def _assist_decided(state: dict, topic: str, who: str, ok: dict, people: dict, o
     if p.get("type") in ("doc-saved", "doc-ask"):
         _docs_decided(p, ok, people, links or _tinode_links(), out)
         return
-    if ok.get("ok") is False:
+    if ok.get("ok") is not True:
         out["declined"] = out.get("declined", 0) + 1
         return
     tid, why = _assist_card(p, people)
@@ -3218,7 +3300,7 @@ def _assist_decided(state: dict, topic: str, who: str, ok: dict, people: dict, o
 def _call_todos_decided(state: dict, topic: str, p: dict, ok: dict, people: dict, out: dict) -> None:
     """company-chat-call-v1: 转成任务卡 on a call's minutes, from one of its two people: a card for each to-do, given by
     the other one of the two (an employee who may not give work to the other: the owner's own to-do, saying so)."""
-    if ok.get("ok") is False:
+    if ok.get("ok") is not True:
         out["declined"] = out.get("declined", 0) + 1
         return
     name = lambda x: (people.get(x) or {}).get("name") or x
@@ -3299,10 +3381,11 @@ def chat_assist_once() -> dict:
                 if who and words and not head.get("tdh_ai"):
                     ctx.append("%s：%s" % ((people.get(who) or {}).get("name") or who, words[:120]))
                     del ctx[:-6]
+                # company-chat-ai-no-v1: the chat page's SDK drops false, so a no comes without "ok"; only ok true is a yes.
                 if isinstance(head.get("tdh_ai_ok"), dict):
                     # company-kb-organize-v1: 放进去 / 不放 to TDH 助手's question about a file is the knowledge base's
                     in_bot = "tdh-assist" in {chat_assist.login_of(t) for t in row.get("member_tags") or []}
-                    if not (in_bot and kb_organize.decide(runtime, who, int(head["tdh_ai_ok"].get("of") or 0), head["tdh_ai_ok"].get("ok") is not False)):
+                    if not (in_bot and kb_organize.decide(runtime, who, int(head["tdh_ai_ok"].get("of") or 0), head["tdh_ai_ok"].get("ok") is True)):
                         _assist_decided(state, topic, who, head["tdh_ai_ok"], people, out, links)
                     continue
                 ents = row["content"].get("ent") if isinstance(row.get("content"), dict) else None
@@ -3429,7 +3512,7 @@ def daily_report_once(force: bool = False, dry: bool = False, day: str | None = 
         if daily_report.evening(cfg) and not day:
             today_brain = _day_so_far()
         out = daily_report.run(cfg, people, depts, ROOT / "brain", cards, token, now,
-                               _date.fromisoformat(day) if day else None, today_brain)
+                               _date.fromisoformat(day) if day else None, today_brain, phones=PHONES)
         files, sent = [], []
         # company-drawing-watch-v1: who opened or downloaded the mould drawings, for those told (田总) only.
         watch = drawing_watch.config(TOKEN_STORE.parent)

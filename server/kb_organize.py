@@ -42,6 +42,10 @@ ARCHIVES = {".zip", ".rar", ".7z"}
 DOC = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".xls", ".xlsx", ".xlsm", ".doc", ".docx", ".csv", ".txt", ".md", ".wps", ".et",
        ".dps", ".ppt", ".pptx", ".zip", ".rar", ".7z", ".ofd"}
 SKIP_DIRS = {"聊天文件", "邮件附件", "财务单据", "日报", "mfg", "node_modules", "artifacts", "任务卡", "tasks", "__pycache__", "_memory", "已导入", "收件"}
+# company-kb-no-program-files-v1 (2026-11-30): a desk that sets up its own tools in a person's folder (python-libs, a
+# libredwg build) left numpy's licences in the finance zone and matplotlib's icons in 02 产品与技术. Program folders are not read.
+PROGRAM_DIR = re.compile(r"^(python-libs|site-packages|dist-packages|venv|env|\.venv|lib|lib64|Lib|bin|include|Include|Scripts|vendor|"
+                         r"third_party|libredwg.*|.*\.dist-info|.*\.egg-info|mpl-data)$", re.I)
 TEMP = {".partial", ".tmp", ".part", ".crdownload", ".download"}
 FIN_SHEET = re.compile(r"发票|账本|银行收付款|银行流水|报销")
 RULES = [   # (zone, category, pattern over the lower-cased path), the first that matches
@@ -144,7 +148,7 @@ def decide(runtime: Path, login: str, seq: int, yes: bool) -> bool:
 
 def files_of(folder: Path):
     for parent, dirs, names in os.walk(folder):
-        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")) and d not in SKIP_DIRS)
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")) and d not in SKIP_DIRS and not PROGRAM_DIR.match(d))
         for n in sorted(names):
             if n.startswith((".", "~$")):
                 continue

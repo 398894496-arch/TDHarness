@@ -18,6 +18,10 @@ runtime/daily-report.json (no file, or no "to": nothing is made or sent):
    "gateway": "http://127.0.0.1:8450", "model": "gpt-6.2-sol"}
 Nothing here writes to the brain, the board or the packs; only the recipients' 日报/ folder and the state file.
 
+company-phone-presence-v1 (the user, 2026-11-28: 「手机使用过 晚报也要有说明！」): each person's minutes with the TDH app in front
+on their phone in the same hours (server/phone_seen.py): after the person's line, 「手机：iPhone 约 25 分钟（09:12–17:40）」;
+someone who used only the phone is not 没用 TDH but 只用了手机.
+
 company-evening-report-v1 (the user, 2026-11-21: "给田总的早报改成晚报 每天晚上5点 同时给我也发一份"): with "at" in the
 afternoon or later the page is that evening's: the day it is sent, the 24 hours up to it (the evening before after the
 hour, then the day so far). The brain writes a day's L0 only at 00:15 the next night, so the day so far is read from a
@@ -148,7 +152,7 @@ def summarize(cfg: dict, token: str, name: str, sessions: list[dict], timeout: f
 
 
 def people_work(brain: Path, people: dict, day: date, skip: list, depts: dict, cfg: dict, token: str,
-                window: tuple | None = None) -> tuple[list, list]:
+                window: tuple | None = None, idle_logins: list | None = None) -> tuple[list, list]:
     """(worked, idle): per active person who used TDH that day, their sessions and a summary; the others' names.
     window (company-evening-report-v1): (brains, since, until): the sessions in those 24 hours instead of the day's."""
     worked, idle = [], []
@@ -159,6 +163,8 @@ def people_work(brain: Path, people: dict, day: date, skip: list, depts: dict, c
         sessions = window_sessions(window[0], login, window[1], window[2]) if window else l0_sessions(brain, login, day)
         if not sessions:
             idle.append(name)
+            if idle_logins is not None:
+                idle_logins.append(login)        # beside the names, for what is matched by person (the phone)
             continue
         worked.append({"login": login, "name": name, "dept": depts.get(row.get("dept"), ""), "sessions": sessions,
                        "summary": summarize(cfg, token, name, sessions, when="今天" if window else "昨天")})
@@ -197,8 +203,30 @@ def pack_sections(cfg: dict, token: str, day: date, timeout: float = 120, today:
 WEEK = "一二三四五六日"
 
 
-def build(day: date, sections: list[dict], cards: str, worked: list, idle: list, late: bool = False) -> dict:
+def phone_split(worked: list, idle: list, people: dict, usage: dict, idle_logins: list | None = None) -> tuple[list, list, list]:
+    """company-phone-presence-v1: (worked, phone_only, idle): each worked entry gets its phone use ("phone"); of the idle,
+    those who used the phone are 只用手机 [(name, text)], the rest stay idle. idle_logins (beside idle, from
+    people_work) matches by person; without it, by name (two people of one name then share one)."""
+    from phone_seen import usage_text
+    by_name = {(row.get("name") or login): login for login, row in (people or {}).items()}
+    for w in worked:
+        u = (usage or {}).get(w.get("login") or "")
+        w["phone"] = usage_text(u) if u else ""
+    phone_only, still = [], []
+    logins = idle_logins if idle_logins is not None and len(idle_logins) == len(idle) else [by_name.get(n, "") for n in idle]
+    for name, login in zip(idle, logins):
+        u = (usage or {}).get(login)
+        if u:
+            phone_only.append((name, usage_text(u)))
+        else:
+            still.append(name)
+    return worked, phone_only, still
+
+
+def build(day: date, sections: list[dict], cards: str, worked: list, idle: list, late: bool = False,
+          phone_only: list | None = None) -> dict:
     """The chat message (short) and the page (all of it). late: the evening page (company-evening-report-v1)."""
+    phone_only = phone_only or []
     head = "TDH %s %s（周%s）" % ("晚报" if late else "日报", day.strftime("%m-%d"), WEEK[day.weekday()])
     msg = [head]
     for s in sections:
@@ -208,10 +236,14 @@ def build(day: date, sections: list[dict], cards: str, worked: list, idle: list,
         lines = cards.splitlines()
         msg.append("【任务卡】" + re.sub(r"^任务卡日报 \S+：", "", lines[0]))
         msg += ["  " + x for x in lines[1:8]]
-    msg.append("【员工】%d 人用了 TDH" % len(worked) + ("，%d 人没用" % len(idle) if idle else ""))
+    on_phone = sum(1 for w in worked if w.get("phone")) + len(phone_only)
+    msg.append("【员工】%d 人用了 TDH" % (len(worked) + len(phone_only)) + ("（%d 人用了手机）" % on_phone if on_phone else "")
+               + ("，%d 人没用" % len(idle) if idle else ""))
     for w in worked:
         msg.append("  %s：%s" % (w["name"], w["summary"] or "%d 次对话：%s" % (
-            len(w["sessions"]), "；".join(s.get("title", "") for s in w["sessions"][:3]))))
+            len(w["sessions"]), "；".join(s.get("title", "") for s in w["sessions"][:3]))) + ("  〔手机：%s〕" % w["phone"] if w.get("phone") else ""))
+    for name, text in phone_only:
+        msg.append("  %s：只用了手机，%s，没有和 AI 的对话" % (name, text))
     if idle:
         msg.append("  没用 TDH：" + "、".join(idle))
     esc = html.escape
@@ -225,9 +257,12 @@ def build(day: date, sections: list[dict], cards: str, worked: list, idle: list,
     for w in worked:
         detail = "".join("<li><span class=m>%s</span> %s<br><span class=m>%s</span></li>" % (
             esc(s.get("time", "")[11:16]), esc(s.get("title", "")), esc(s.get("fact", "")[:300])) for s in w["sessions"])
-        rows.append("<div class=p><h3>%s <span class=m>%s · %d 次对话</span></h3><p>%s</p><details><summary>每次对话</summary><ul>%s</ul></details></div>" % (
-            esc(w["name"]), esc(w["dept"]), len(w["sessions"]), esc(w["summary"] or "（没能自动概括，看下面每次对话）"), detail))
-    body.append("<h2>员工（%d 人用了 TDH）</h2>%s%s" % (len(worked), "".join(rows) or "<p class=m>没有人用</p>",
+        rows.append("<div class=p><h3>%s <span class=m>%s · %d 次对话</span></h3><p>%s</p>%s<details><summary>每次对话</summary><ul>%s</ul></details></div>" % (
+            esc(w["name"]), esc(w["dept"]), len(w["sessions"]), esc(w["summary"] or "（没能自动概括，看下面每次对话）"),
+            ("<p class=m>手机：%s</p>" % esc(w["phone"])) if w.get("phone") else "", detail))
+    for name, text in phone_only:
+        rows.append("<div class=p><h3>%s <span class=m>只用了手机</span></h3><p class=m>手机：%s；没有和 AI 的对话</p></div>" % (esc(name), esc(text)))
+    body.append("<h2>员工（%d 人用了 TDH）</h2>%s%s" % (len(worked) + len(phone_only), "".join(rows) or "<p class=m>没有人用</p>",
                                                      ("<p class=m>没用 TDH：%s</p>" % esc("、".join(idle))) if idle else ""))
     page = """<!doctype html><html lang=zh-CN><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>%(head)s</title><style>
@@ -245,7 +280,7 @@ details summary{cursor:pointer;color:var(--m);font-size:12px}</style></head><bod
 
 
 def run(cfg: dict, people: dict, depts: dict, brain: Path, cards_text: str, token: str, now: datetime | None = None,
-        day: date | None = None, today_brain: Path | None = None) -> dict:
+        day: date | None = None, today_brain: Path | None = None, phones=None) -> dict:
     """Everything but sending: yesterday's page (or the given day's). Evening (company-evening-report-v1): today's page,
     the people's 24 hours up to now: the real brain for the evening before, today_brain (the day so far) for today."""
     now = now or datetime.now()
@@ -258,8 +293,22 @@ def run(cfg: dict, people: dict, depts: dict, brain: Path, cards_text: str, toke
         since = (now - timedelta(days=1)).replace(hour=hh, minute=mm, second=0, microsecond=0)
         brains = [(brain, since.date()), (brain, day)] + ([(today_brain, day)] if today_brain else [])
         window = (brains, since, now)
-    worked, idle = people_work(brain, people, day, list(cfg.get("skip") or []), depts, cfg, token, window)
-    out = build(day, sections, cards_text, worked, idle, late)
+    idle_logins: list = []
+    worked, idle = people_work(brain, people, day, list(cfg.get("skip") or []), depts, cfg, token, window, idle_logins)
+    phone_only = []
+    if phones is not None:
+        if window:
+            lo, hi = window[1], window[2]
+        else:
+            lo = datetime(day.year, day.month, day.day)
+            hi = lo + timedelta(days=1)
+        try:
+            usage = phones.usage(lo.timestamp(), hi.timestamp())
+        except Exception:  # noqa: BLE001 - the page goes out without the phones
+            usage = {}
+        skip = set(cfg.get("skip") or [])
+        worked, phone_only, idle = phone_split(worked, idle, {k: v for k, v in people.items() if k not in skip}, usage, idle_logins)
+    out = build(day, sections, cards_text, worked, idle, late, phone_only)
     out["day"] = day.isoformat()
     out["late"] = late
     if window:

@@ -219,7 +219,17 @@
 		if (t.isGroupType()) q = q.withSub();
 		t.subscribe(q.build()).then(() => {
 			if (t.isGroupType()) rememberMembers(t);
-			if (name !== S.topic && !(call && call.topic === name)) return t.leave(false);
+			if (name !== S.topic && !(call && call.topic === name)) {
+				// company-chat-read-race-v1 (the user, 2026-11-28: 「那个同事 我已经点开看了为什么还是红标记」): a chat opened
+				// while this visit is leaving it showed the message but its read went out after the leave, and the server
+				// drops a {note} on a chat not attached: the count stayed. Opened meanwhile, it is attached again once left.
+				const leaving = t.leave(false).catch(() => {});
+				t._tdhLeaving = leaving;
+				return leaving.then(() => {
+					t._tdhLeaving = null;
+					if (S.topic === name && S.status === "ready") openTopic(name, true);
+				});
+			}
 		}).catch(() => {}).finally(() => {
 			fetching = false;
 			bump();
@@ -454,7 +464,7 @@
 		if (!who.length) return null;
 		items.forEach((m) => {
 			const ok = aiOkOf(m);
-			if (!out && ok && (ok.of | 0) === msg.seq && who.includes(m.from)) out = { ok: ok.ok !== false, by: m.from, seq: m.seq };
+			if (!out && ok && (ok.of | 0) === msg.seq && who.includes(m.from)) out = { ok: ok.ok === true, by: m.from, seq: m.seq };
 		});
 		return out;
 	}
@@ -486,6 +496,8 @@
 			bump();
 		};
 		t.onAllMessagesReceived = () => bump();
+		// The list's visit is leaving this chat right now: attached again (and read) as soon as it has left.
+		if (t._tdhLeaving) { bump(); return; }
 		if (t.isSubscribed()) {
 			// Attached already (the list was fetching its last message): get the rest of the first page.
 			if (t.messageCount() < PAGE && t.minMsgSeq() > 1) t.getMeta(t.startMetaQuery().withEarlierData(PAGE).build()).catch(() => {}).finally(bump);
@@ -520,6 +532,12 @@
 			if (S.topic !== t.name || document.visibilityState === "hidden") return;
 			const seq = t.maxMsgSeq();
 			if (seq > 0 && seq > (t.read | 0)) {
+				// A {note} on a chat that is not attached is dropped (the server's and the SDK's rule): attach it first.
+				// (Not through openTopic: that also brings the view back to the chat list.)
+				if (!t.isSubscribed()) {
+					if (!t._tdhLeaving) t.subscribe(t.startMetaQuery().withLaterData(PAGE).build()).then(() => { if (S.topic === t.name) markRead(t); bump(); }).catch(() => {});
+					return;
+				}
 				try { t.noteRead(seq); } catch (e) { /* next time */ }
 			}
 		}, 400);
@@ -575,6 +593,8 @@
 	function aiWords(a) {
 		return AI_WORDS[(a && a.kind) || ""] || AI_WORDS.data;
 	}
+	// company-chat-ai-no-v1 (2026-11-27, 「我刚刚明明点的是不用 为什么存入了？」): Tinode's SDK leaves false values out of what it
+	// sends, so a no from this page arrives as { of } alone. Only ok === true is a yes, here, on the phones and on the server.
 	function confirmAi(t, msg, ok) {
 		const w = aiWords(aiOf(msg));
 		const pub = t.createMessage(ok ? w.sayYes : w.sayNo, true);
@@ -592,6 +612,23 @@
 		S.pending[name] = cur;
 		bump();
 		focusInput();
+	}
+	// company-chat-pend-fit-v1: what is dropped on the box. A file from the computer comes as files; a picture dragged
+	// out of another app or a page often comes as an item only, or only as its address — fetched here when it can be.
+	function dropIn(name, dt) {
+		if (!dt) return;
+		let list = Array.from(dt.files || []);
+		if (!list.length) list = Array.from(dt.items || []).filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter(Boolean);
+		if (list.length) { addPending(name, list); return; }
+		const html = dt.getData("text/html") || "";
+		const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
+		const src = (m && m[1]) || (dt.getData("text/uri-list") || "").split(/\r?\n/).find((l) => l && l.charAt(0) !== "#") || "";
+		if (!/^(data:image\/|blob:|https?:)/i.test(src)) { if (src || html) toast("这个拖不进来：先复制它，再在这里粘贴"); return; }
+		fetch(src).then((r) => (r.ok ? r.blob() : null)).then((b) => {
+			if (!b || !/^image\//.test(b.type)) { toast("这张图拖不进来：在图上右键「复制图片」，再在这里粘贴"); return; }
+			const ext = (b.type.split("/")[1] || "png").replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "");
+			addPending(name, [new File([b], "图片." + ext, { type: b.type })]);
+		}).catch(() => toast("这张图拖不进来：在图上右键「复制图片」，再在这里粘贴"));
 	}
 	function dropPending(name, i) {
 		const cur = S.pending[name] || [];
@@ -1329,7 +1366,15 @@
 		const [, redraw] = useState(0); // drawn within the same event, as the input box (company-chat-ime-v1)
 		return h("div", { className: "search" },
 			h("label", null, ICON.search(), h("input", { placeholder: "搜索", value: S.search, onChange: (e) => { S.search = e.target.value; redraw((n) => n + 1); bump(); } })),
-			h("button", { className: "add", title: "发起群聊", onClick: () => { S.dialog = { kind: "group" }; bump(); } }, ICON.plus()));
+			// company-chat-plus-menu-v1 (the user, 2026-11-27: 「客户端聊天右上角的+ 也要和手机一样 有选择通讯录和建群」): as the
+			// phones' menu at the top right; in the desk's narrow chat column there is no rail, so 通讯录 is reached from here.
+			h("button", { className: "add", title: "通讯录、发起群聊", onClick: (e) => {
+				const r = e.currentTarget.getBoundingClientRect();
+				openMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.right - 140, clientY: r.bottom + 6 }, [
+					{ label: "通讯录", run: () => { S.view = "contacts"; S.search = ""; bump(); } },
+					{ label: "发起群聊", run: () => { S.dialog = { kind: "group" }; bump(); } },
+				]);
+			} }, ICON.plus()));
 	}
 
 	function ChatList() {
@@ -1377,6 +1422,8 @@
 			h("div", { className: "av" }, h(Avatar, { topic: c, size: "s36" }), c.isP2PType() && c.online ? h("span", { className: "online" }) : null),
 			h("div", { className: "body" }, h("div", { className: "top" }, h("div", { className: "name" }, nameOf(c)))));
 		return h("div", { className: "rows" },
+			// company-chat-plus-menu-v1: back to the chats (the narrow column has no rail to go back by).
+			h("div", { className: "contacts-head" }, h("button", { className: "back", onClick: () => { S.view = "chats"; bump(); } }, "‹ 消息"), h("span", null, "通讯录")),
 			groups.length ? h("div", { className: "section" }, "群聊") : null, groups.map(row),
 			h("div", { className: "section" }, "同事"), people.length ? people.map(row) : h("div", { className: "empty" }, "还没有同事"));
 	}
@@ -1521,7 +1568,7 @@
 				const counted = target ? aiConfirmation(items, target) : null;
 				if (!counted || counted.seq !== msg.seq) return; // an answer that does not count leaves no note
 				const tw = aiWords(aiOf(target));
-				nodes.push(h("div", { key: "k" + msg.seq, className: "note" }, userName(msg.from, t) + (okOf.ok !== false ? tw.noteYes : tw.noteNo)));
+				nodes.push(h("div", { key: "k" + msg.seq, className: "note" }, userName(msg.from, t) + (okOf.ok === true ? tw.noteYes : tw.noteNo)));
 				return;
 			}
 			const ai = aiOf(msg);
@@ -1675,7 +1722,7 @@
 		const dropProps = {
 			onDragOver: (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) { e.preventDefault(); setDrop(true); } },
 			onDragLeave: () => setDrop(false),
-			onDrop: (e) => { e.preventDefault(); setDrop(false); addPending(t.name, e.dataTransfer.files); },
+			onDrop: (e) => { e.preventDefault(); setDrop(false); dropIn(t.name, e.dataTransfer); },
 		};
 		return h("div", Object.assign({ className: "composer" + (drop ? " drop" : "") + (pend.length ? " has-pend" : "") }, dropProps),
 			panel === "emoji" ? h("div", { className: "emoji", onMouseLeave: () => setPanel(null) }, EMOJI.map((em) => h("button", { key: em, onClick: () => { set(text + em); setPanel(null); focusInput(); } }, em))) : null,
@@ -1880,12 +1927,103 @@
 		if (d.kind === "words") return h(WordsDialog, { note: d.note, words: d.words });
 		return null;
 	}
+	// company-chat-viewer-zoom-v1 (a colleague, 2026-11-27: 「历史聊天中的截图和回单太小看不全，无法直接放大，必须先保存」): the picture
+	// opens fitted to the chat; a click on it zooms in where it was clicked (again: back to fitted), the wheel or the
+	// touchpad's pinch zooms around the pointer, dragging moves it, and the bar below has 缩小 / 原始大小 / 放大 / 保存图片.
+	// The picture is drawn at its zoomed size (not a scaled bitmap), so a receipt's small print stays sharp.
 	function Viewer() {
 		if (!S.viewer) return null;
-		const v = S.viewer;
-		return h("div", { className: "viewer", onClick: () => { S.viewer = null; bump(); } },
-			h("img", { src: v.src, alt: v.name }),
-			h("a", { className: "dl", href: v.src, download: v.name, onClick: (e) => e.stopPropagation() }, "保存图片"));
+		return h(ViewerOpen, { key: S.viewer.src, v: S.viewer });
+	}
+	function ViewerOpen(props) {
+		const v = props.v;
+		const box = useRef(null);
+		const drag = useRef(null);
+		const [nat, setNat] = useState(null); // { w, h }: the picture's own size, once loaded
+		const [z, setZ] = useState({ k: 0, x: 0, y: 0 }); // k 0: fitted
+		const close = () => { S.viewer = null; bump(); };
+		const fit = () => {
+			const b = box.current;
+			if (!nat || !b) return 1;
+			return Math.min(2, (b.clientWidth * 0.96) / nat.w, (b.clientHeight - 64) / nat.h);
+		};
+		const kNow = () => z.k || fit();
+		// Zoom to k, keeping the picture's point under (px, py) (box coordinates) where it is.
+		const zoomAt = (k, px, py) => {
+			const b = box.current;
+			if (!b || !nat) return;
+			const f = fit();
+			k = Math.max(f * 0.5, Math.min(Math.max(8, f * 4), k));
+			const cx = b.clientWidth / 2;
+			const cy = b.clientHeight / 2;
+			const k0 = kNow();
+			const dx = px - cx;
+			const dy = py - cy;
+			const x = dx - ((dx - z.x) * k) / k0;
+			const y = dy - ((dy - z.y) * k) / k0;
+			setZ(Math.abs(k - f) < 1e-3 ? { k: 0, x: 0, y: 0 } : { k, x, y });
+		};
+		const center = () => { const b = box.current; return b ? [b.clientWidth / 2, b.clientHeight / 2] : [0, 0]; };
+		const by = (m) => { const [cx, cy] = center(); zoomAt(kNow() * m, cx, cy); };
+		const actual = () => { const [cx, cy] = center(); if (Math.abs(fit() - 1) < 1e-3) zoomAt(2, cx, cy); else zoomAt(1, cx, cy); };
+		useEffect(() => {
+			const b = box.current;
+			if (!b) return undefined;
+			const wheel = (e) => {
+				e.preventDefault();
+				const r = b.getBoundingClientRect();
+				zoomAt(kNow() * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - r.left, e.clientY - r.top);
+			};
+			b.addEventListener("wheel", wheel, { passive: false });
+			return () => b.removeEventListener("wheel", wheel);
+		});
+		useEffect(() => {
+			const key = (e) => {
+				if (e.key === "Escape") close();
+				else if (e.key === "+" || e.key === "=") by(1.25);
+				else if (e.key === "-") by(0.8);
+				else if (e.key === "0") setZ({ k: 0, x: 0, y: 0 });
+			};
+			window.addEventListener("keydown", key);
+			return () => window.removeEventListener("keydown", key);
+		});
+		const down = (e) => {
+			if (e.button !== 0) return;
+			e.preventDefault();
+			drag.current = { sx: e.clientX, sy: e.clientY, x: z.x, y: z.y, moved: false };
+			try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+		};
+		const move = (e) => {
+			const d = drag.current;
+			if (!d) return;
+			const mx = e.clientX - d.sx;
+			const my = e.clientY - d.sy;
+			if (!d.moved && Math.abs(mx) + Math.abs(my) < 4) return;
+			d.moved = true;
+			setZ((o) => ({ k: o.k || fit(), x: d.x + mx, y: d.y + my }));
+		};
+		const up = (e) => {
+			const d = drag.current;
+			drag.current = null;
+			if (!d || d.moved) return;
+			const r = box.current.getBoundingClientRect();
+			if (z.k) setZ({ k: 0, x: 0, y: 0 });
+			else zoomAt(Math.max(1, fit() * 2.5), e.clientX - r.left, e.clientY - r.top);
+		};
+		const k = kNow();
+		const style = nat ? { width: Math.round(nat.w * k) + "px", height: Math.round(nat.h * k) + "px",
+			transform: "translate(calc(-50% + " + z.x + "px), calc(-50% + " + z.y + "px))" } : { visibility: "hidden" };
+		return h("div", { className: "viewer" + (z.k ? " zoomed" : ""), ref: box, onClick: (e) => { if (e.target === box.current) close(); } },
+			h("img", { className: "vimg", src: v.src, alt: v.name, draggable: false, style,
+				onLoad: (e) => setNat({ w: e.currentTarget.naturalWidth || 1, h: e.currentTarget.naturalHeight || 1 }),
+				onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: () => { drag.current = null; } }),
+			h("button", { className: "vx", title: "关闭（Esc）", onClick: close }, "✕"),
+			h("div", { className: "vbar", onClick: (e) => e.stopPropagation() },
+				h("button", { title: "缩小（-）", onClick: () => by(0.8) }, "－"),
+				h("span", { className: "vpct" }, nat ? Math.round(k * 100) + "%" : ""),
+				h("button", { title: "放大（+）", onClick: () => by(1.25) }, "＋"),
+				h("button", { onClick: () => (z.k ? setZ({ k: 0, x: 0, y: 0 }) : actual()) }, z.k ? "适合窗口" : "原始大小"),
+				h("a", { href: v.src, download: v.name }, "保存图片")));
 	}
 
 	function useNarrow() {
@@ -1919,6 +2057,6 @@
 	window.__tdhChat = { S, client, bump, open: openTopic,
 		act: { sendText, sendFiles, recall, quote, createGroup, togglePin, toggleMute, forwardTo, leaveGroup },
 		// company-chat-client-test-v1: the page's own logic, for scripts/prove-chat-client.js and prove-chat-composer.js (CI)
-		fn: { atDraft, plain, mentionsMe, mentionedUnread, allMessages, contentOf, renderContent, safeUrl, listed, unread, alertOther, otherUnread, alertText, ding, encodeWav, voicePeaks, voiceBars, voiceText, Voice, Composer, Search, Messages, aiOf, aiConfirmation,
+		fn: { atDraft, plain, mentionsMe, mentionedUnread, allMessages, contentOf, renderContent, safeUrl, listed, unread, alertOther, otherUnread, alertText, ding, encodeWav, voicePeaks, voiceBars, voiceText, Voice, Composer, Search, Contacts, Menu, Messages, aiOf, aiConfirmation,
 			callStart, callIncoming, callInfo, callAccept, callHangup, callMute, callHear, callPiece, callNote, callWords, CallBar, mmss, call: () => call } }; // for checks in the desk's tests and a person's own debugging
 })();

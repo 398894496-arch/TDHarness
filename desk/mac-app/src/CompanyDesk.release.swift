@@ -332,7 +332,7 @@ enum SelfInstall {
   }
 }
 
-final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
   var window: NSWindow!
   var web: WKWebView?
   var loginWeb: WKWebView?
@@ -761,6 +761,66 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     func relay(_ o: WKSecurityOrigin) -> Bool { loopback(o) && (17811...17814).contains(o.port) }
     let chat = relay(origin) || (loopback(origin) && relay(frame.securityOrigin))
     decisionHandler(chat && type == .microphone ? .grant : .prompt)
+  }
+
+  // company-mac-download-v1 (the user, 2026-11-27: 「我点击下载还是不行啊！下载不了啊」): WKWebView drops every download
+  // unless the app takes it; the desk's 下载 buttons (an <a download> on a blob: or the kernel's file URL) did nothing.
+  // A download goes to ~/Downloads under its own name (「名字 2.ext」 when taken) and is shown in Finder when done.
+  var downloadTargets: [ObjectIdentifier: URL] = [:]
+
+  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+               decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow)
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+               decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    var attachment = false
+    if let http = navigationResponse.response as? HTTPURLResponse,
+       let cd = http.value(forHTTPHeaderField: "Content-Disposition") {
+      attachment = cd.lowercased().hasPrefix("attachment")
+    }
+    decisionHandler(attachment || !navigationResponse.canShowMIMEType ? .download : .allow)
+  }
+
+  func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    download.delegate = self
+  }
+
+  func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+    download.delegate = self
+  }
+
+  func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                completionHandler: @escaping (URL?) -> Void) {
+    let fm = FileManager.default
+    let dir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+      ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+    var name = (suggestedFilename as NSString).lastPathComponent
+    if name.isEmpty { name = "下载" }
+    let base = (name as NSString).deletingPathExtension
+    let ext = (name as NSString).pathExtension
+    var url = dir.appendingPathComponent(name)
+    var n = 2
+    while fm.fileExists(atPath: url.path) {
+      url = dir.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+      n += 1
+    }
+    downloadTargets[ObjectIdentifier(download)] = url
+    completionHandler(url)
+  }
+
+  func downloadDidFinish(_ download: WKDownload) {
+    guard let url = downloadTargets.removeValue(forKey: ObjectIdentifier(download)) else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([url])
+  }
+
+  func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    downloadTargets.removeValue(forKey: ObjectIdentifier(download))
+    let alert = NSAlert()
+    alert.messageText = "下载没有完成"
+    alert.informativeText = error.localizedDescription
+    alert.runModal()
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

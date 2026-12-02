@@ -100,8 +100,8 @@ def main() -> None:
             box = json.loads(resp.read().decode("utf-8"))
         spend = box["spend"]
         check(spend["total_tokens"] == 1815, "total tokens %r" % spend["total_tokens"])
-        models = {m["key"]: m for m in spend["by_model"]}
-        check(models["grok-4.7"]["calls"] == 2 and models["grok-4.7"]["tokens"] == 1215 and models["grok-4.7"]["cached"] == 800, "by model %r" % models)
+        # company-hide-models-v1 (the user, 2026-11-29: 「所有客户看不到后台用的是什么模型 只能看到用量」): the usage, not the models.
+        check("by_model" not in spend, "no per-model usage to the desks %r" % sorted(spend))
         floor = {r["login"]: r for r in box["floor"]}
         check(floor["tdh"]["tokens_7d"] == 1800 and floor["tdh"]["calls_7d"] == 2, "floor %r" % floor["tdh"])
         check(floor["tdh"]["online"] is False, "no seat, no page: offline %r" % floor["tdh"])

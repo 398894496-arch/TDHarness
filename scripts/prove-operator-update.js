@@ -190,6 +190,12 @@ const EMP = "dsh_employeeToken0123456789";
   if (!/"TDH_UPDATE_CHECK": "0"/.test(ui)) fail("the pack's own /client/ update check is not off through the entry");
   need(ui, "the watch", ["func operatorWatchUpdates()", "tokenPresent()", "OpUpdate.check(s)", "try? FileManager.default.removeItem(atPath: OpUpdate.next(id))"]);
   if (!build.includes('"$SRC/OperatorPack.swift"')) fail("build-operator-app.sh does not compile OperatorPack.swift");
+  // company-operator-ats-v1: through a real entry (an IP, the site's name on the certificate) ATS refused before the
+  // pinning ran; the operator app has ATS's default checks off, the staff app keeps them.
+  if (!build.includes(`plutil -replace NSAppTransportSecurity -json '{"NSAllowsArbitraryLoads":true}' "$PL"`)) fail("the operator app keeps ATS's default checks: the entry's IP is refused (-1200)");
+  const staffPlist = fs.readFileSync(path.join(ROOT, "desk", "mac-app", "Info.plist"), "utf8");
+  if (!/<key>NSAllowsLocalNetworking<\/key>/.test(staffPlist) || /NSAllowsArbitraryLoads/.test(staffPlist)) fail("the staff app's ATS changed");
+  ok("ATS: the operator's own pinning decides (the entry is an IP); the staff app's ATS as it was");
   ok("the app: the staged pack goes in before the site starts; checks after sign-in; a hand-picked pack drops a staged one");
 
   step = "employees";

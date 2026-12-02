@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Proof for company-kb-save-v1: an agent saves a file into the company knowledge base through the knowledge service
 // (server/knowledge-search.js /v1/kb-write; the desk tool company_kb_save in desk/plugins/company-shell). Anyone saves
-// into the shared knowledge; customers / floor prices / costs only sales, finance and admins; a department's private
-// knowledge only its people and admins. Only an existing category folder; no path tricks, no 说明.md, known file
+// into the shared knowledge; customers / floor prices / costs are read by sales, finance and admins, a department's
+// private knowledge by its people and admins; someone outside a zone may drop a new file in and does not see it after. Only an existing category folder; no path tricks, no 说明.md, known file
 // types; an existing file only with overwrite=true, the old one kept in kb-history; what is saved is found by those who
 // may see it and nobody else. The desk reads a local file into the request. Ends with KB_SAVE_PROVE_OK=1.
 'use strict';
@@ -76,11 +76,14 @@ function post(port, token, route, body) {
     assert.ok(/七天内发货/.test(fs.readFileSync(path.join(company, '_handbook/_company/03 销售流程与政策/发货规则.md'), 'utf8')));
     assert.ok(await found('sam', '发货规则 七天内发货', /发货规则\.md$/), 'and everyone finds it');
 
-    // Customers and prices: sales, finance, admins.
-    for (const z of ['customers', 'private']) {
-      r = await S('olly', { zone: z, folder: '01 客户信息', name: 'a.md', content: 'x' });
-      assert.ok(!r.ok && r.status === 'not-in-zone', 'another department cannot save into ' + z + ': ' + JSON.stringify(r));
-    }
+    // Customers and prices: sales, finance, admins read them. company-kb-dropin-v1 (the user, 2026-11-27: 「我说过 所有人都有
+    // 权利上传知识库！」): someone from another department still drops a new file in; afterwards neither they nor their AI
+    // find it, only the zone's people do, and a drop-in never replaces a file already there.
+    r = await S('olly', { zone: 'customers', folder: '01 客户信息', name: '生产转来的客户.md', content: '# 客户\n\n青柚包装的订单要加急。\n' });
+    assert.ok(r.ok && r.zone === 'group:_sales-finance' && /你不在这个区/.test(r.hint), 'another department drops a file into customers: ' + JSON.stringify(r));
+    assert.ok(!(await found('olly', '青柚包装 加急', /生产转来的客户\.md$/)) && await found('sam', '青柚包装 加急', /生产转来的客户\.md$/), 'only the zone finds the drop-in');
+    r = await S('olly', { zone: 'customers', folder: '01 客户信息', name: '生产转来的客户.md', content: 'x', overwrite: true });
+    assert.ok(!r.ok && r.status === 'exists', 'a drop-in never replaces: ' + JSON.stringify(r));
     r = await S('sam', { zone: 'customers', folder: '02 底价与成本', name: '底价表.md', content: '# 底价表\n\n紫檀筛板底价每公斤八元。\n' });
     assert.ok(r.ok && r.zone === 'group:_sales-finance' && /_handbook\/_sales-finance\/02 底价与成本\/底价表\.md$/.test(r.path), 'sales saves a floor price list: ' + JSON.stringify(r));
     assert.ok(await found('fay', '紫檀筛板底价', /底价表\.md$/) && !(await found('olly', '紫檀筛板底价', /底价表\.md$/)), 'finance finds it, another department does not');
@@ -97,8 +100,9 @@ function post(port, token, route, body) {
     assert.ok(/能看到的人：fay；管理员（boss）能看所有区/.test(r.hint), r.hint);
     r = await S('boss', { zone: 'private', folder: '03 人事与薪酬', name: '年终奖.md', content: '# 年终奖\n\n按考核发。\n' });
     assert.ok(r.ok && r.zone === 'dept:d-fin', 'an admin too (one department kept apart): ' + JSON.stringify(r));
-    r = await S('sam', { zone: 'private', folder: '03 人事与薪酬', name: 'a.md', content: 'x' });
-    assert.ok(!r.ok && r.status === 'not-in-zone', 'sales cannot');
+    r = await S('sam', { zone: 'private', folder: '03 人事与薪酬', name: '销售转来的.md', content: '# 销售转来的\n\n提成表在销售那里。\n' });
+    assert.ok(r.ok && r.zone === 'dept:d-fin' && /你不在这个区/.test(r.hint), 'sales drops a file into finance\'s own: ' + JSON.stringify(r));
+    assert.ok(!(await found('sam', '提成表 销售', /销售转来的\.md$/)) && await found('fay', '提成表 销售', /销售转来的\.md$/), 'and only finance finds it');
 
     // Only existing category folders, safe names, known types.
     r = await S('olly', { zone: 'company', folder: '99 随便', name: 'a.md', content: 'x' });
@@ -151,7 +155,7 @@ function post(port, token, route, body) {
     r = (await desk.kbUpload(desk.kbSaveBody({ zone: 'private', folder: '03 人事与薪酬', path: big }).upload, 'http://127.0.0.1:' + port, T.fay, '/v1/kb-upload')).json;
     assert.strictEqual(r.status, 'exists', 'not over an existing one unless overwrite');
     r = (await desk.kbUpload(desk.kbSaveBody({ zone: 'private', folder: '03 人事与薪酬', path: big }).upload, 'http://127.0.0.1:' + port, T.sam, '/v1/kb-upload')).json;
-    assert.strictEqual(r.status, 'not-in-zone', 'nor into a zone one may not put in');
+    assert.strictEqual(r.status, 'exists', 'someone outside the zone (a drop-in) never replaces one there, streamed too');
     assert.ok(!fs.readdirSync(path.join(company, '_handbook/d-fin/03 人事与薪酬')).some((n) => /uploading/.test(n)), 'nothing half-written left');
     console.log('KB_SAVE_PROVE_OK=1');
   } catch (e) {

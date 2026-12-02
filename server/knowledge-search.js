@@ -177,6 +177,7 @@ function roots(person) {
   for (const h of handbookDepts()) if (!apart.has(h) && h !== d) out.push(C('_handbook', h));
   if (d) out.push(C('_handbook', d));
   for (const g of kbGroups()) if (d && g.depts.has(d)) out.push(C('_handbook', g.dir));
+  for (const f of peopleFolders()) if (f.readers.indexOf(person.login) >= 0) out.push(f.dir);
   if (bd) out.push(B('20-l2', bd));
   if (person.role === 'director' && bd) out.push(B('11-l1', bd), B('10-logs', bd), B('_inbox', 'director', bd));
   return out;
@@ -494,17 +495,98 @@ const KB_EXT = new Set(['.md', '.txt', '.csv', '.doc', '.docx', '.xls', '.xlsx',
   '.webp', '.bmp', '.tif', '.tiff', '.heic', '.wps', '.et', '.dps', '.ofd', '.zip', '.rar', '.7z', '.tar', '.gz', '.dwg', '.dxf', '.step', '.stp',
   '.igs', '.iges', '.stl', '.sldprt', '.sldasm', '.slddrw', '.json', '.xml', '.html', '.mp4', '.mov', '.mp3', '.m4a', '.wav']);
 const KB_HISTORY = process.env.TDH_KB_HISTORY || path.join(ROOT, 'runtime', 'kb-history');
+// company-kb-people-v1 (the user, 2026-11-27: 「任何人上传资料 设置A B C 可查看 就仅给这几人权限 否则由AI判断放在私密知识库
+// 还是共享知识库」): a file for named people. Each set of readers has a folder of its own, _handbook/_people/p-<hash>, with
+// readers.json { readers: [logins], by, at }; the one who puts it there is always a reader, admins read every zone (the
+// company's rule). Only those people find it in the search, and the folder itself is opened to their own accounts only
+// (set here when made; secure-folders.ps1 keeps it so).
+const PEOPLE_DIR = () => C('_handbook', '_people');
+function peopleFolders() {
+  let names = [];
+  try { names = fs.readdirSync(PEOPLE_DIR(), { withFileTypes: true }).filter((d) => d.isDirectory() && /^p-[0-9a-f]{10}$/.test(d.name)).map((d) => d.name); } catch (e) { return []; }
+  const out = [];
+  for (const n of names) {
+    const j = readJson(path.join(PEOPLE_DIR(), n, 'readers.json'));
+    const readers = j && Array.isArray(j.readers) ? j.readers.map((x) => String(x)).filter(Boolean) : [];
+    if (readers.length) out.push({ id: n, dir: path.join(PEOPLE_DIR(), n), readers });
+  }
+  return out;
+}
+function rosterPeople() {
+  const roster = readJson(ROSTER);
+  return (roster && Array.isArray(roster.people) ? roster.people : []).filter((p) => p && p.login && (p.status || 'active') === 'active');
+}
+// Names or logins as the person said them -> logins; the ones no one in the roster answers to, apart.
+function resolveReaders(list) {
+  const people = rosterPeople();
+  const found = [];
+  const unknown = [];
+  for (const raw of list) {
+    const w = String(raw || '').trim().replace(/^@/, '');
+    if (!w) continue;
+    let p = people.find((x) => x.login === w || String(x.name || '') === w);
+    if (!p) {
+      const part = people.filter((x) => String(x.name || '').indexOf(w) >= 0 || (w.length >= 2 && w.indexOf(String(x.name || '-')) >= 0));
+      if (part.length === 1) p = part[0];
+    }
+    if (p) { if (found.indexOf(p.login) < 0) found.push(p.login); } else unknown.push(w);
+  }
+  return { found, unknown, everyone: people.map((x) => String(x.name || x.login)) };
+}
+function peopleId(logins) {
+  return 'p-' + require('crypto').createHash('sha256').update([...logins].sort().join('\n')).digest('hex').slice(0, 10);
+}
+// The folder opened to these people's own accounts (smb-<login>) and the administrators only — the same rule
+// secure-folders.ps1 writes. On a computer without them (a proof), nothing to do.
+function lockPeopleFolder(dir, logins) {
+  if (process.platform !== 'win32') return true;
+  const admins = rosterPeople().filter((p) => p.role === 'admin').map((p) => p.login);
+  const who = [...new Set(logins.concat(admins))].map((l) => 'smb-' + l).join(',');
+  const ps = [
+    '$sec = New-Object Security.AccessControl.DirectorySecurity',
+    '$sec.SetAccessRuleProtection($true, $false)',
+    "$inh = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'",
+    "function Add($sid, $r) { $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sid), [Security.AccessControl.FileSystemRights]$r, $inh, 'None', 'Allow'))) }",
+    "Add 'S-1-5-18' 'FullControl'",
+    "Add 'S-1-5-32-544' 'FullControl'",
+    "foreach ($n in $env:TDH_WHO.Split(',')) { if (-not $n) { continue }; try { $sid = (New-Object Security.Principal.NTAccount $n).Translate([Security.Principal.SecurityIdentifier]).Value; Add $sid 'Modify' } catch { } }",
+    '(Get-Item -LiteralPath $env:TDH_DIR -Force).SetAccessControl($sec)',
+  ].join('; ');
+  const r = require('child_process').spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+    { env: Object.assign({}, process.env, { TDH_DIR: dir, TDH_WHO: who }), windowsHide: true, timeout: 60000 });
+  return r.status === 0;
+}
+function peopleZone(person, readersIn) {
+  const r = resolveReaders(readersIn);
+  if (r.unknown.length) return { error: { ok: false, status: 'unknown-readers', unknown: r.unknown, everyone: r.everyone,
+    hint: '这些人在公司名单里找不到：' + r.unknown.join('、') + '。请用户确认是名单里的谁（公司名单：' + r.everyone.join('、') + '）。' } };
+  const logins = [...new Set(r.found.concat([person.login]))];
+  const id = peopleId(logins);
+  const dir = path.join(PEOPLE_DIR(), id);
+  if (!fs.existsSync(path.join(dir, 'readers.json'))) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'readers.json'), JSON.stringify({ readers: logins, by: person.login, at: new Date().toISOString() }, null, 2));
+    if (!lockPeopleFolder(dir, logins)) return { error: { ok: false, status: 'lock-failed', hint: '没能把文件夹只开给这几个人，文件没放进去。请稍后再试或联系管理员。' } };
+  }
+  return { zone: 'people:' + id, dir, readers: logins };
+}
+
+// company-kb-dropin-v1 (the user, 2026-11-27: 「我说过 所有人都有权利上传知识库！」): everyone may PUT a file into any zone;
+// who READS a zone stays as it was. Someone outside a zone drops a new file in (dropIn): never over an existing one,
+// and afterwards neither they nor their AI see it — only the zone's people and admins do.
 function kbZone(person, zone) {
   if (zone === 'company') return { zone: 'company', dir: C('_handbook', '_company') };
   if (zone === 'customers') {
     const g = groupsOf(person)[0];
-    return g ? { zone: 'group:' + g.dir, dir: C('_handbook', g.dir) } : null;
+    if (g) return { zone: 'group:' + g.dir, dir: C('_handbook', g.dir) };
+    const all = kbGroups();
+    return all.length === 1 ? { zone: 'group:' + all[0].dir, dir: C('_handbook', all[0].dir), dropIn: true } : null;
   }
   if (zone === 'private') {
     const apart = privateDepts();
     const d = safe(person.dept || '');
     if (d && apart.has(d)) return { zone: 'dept:' + d, dir: C('_handbook', d) };
-    if (person.role === 'admin' && apart.size === 1) { const only = [...apart][0]; return { zone: 'dept:' + only, dir: C('_handbook', only) }; }
+    if (apart.size === 1) { const only = [...apart][0]; return { zone: 'dept:' + only, dir: C('_handbook', only), dropIn: person.role !== 'admin' }; }
   }
   return null;
 }
@@ -524,6 +606,9 @@ function kbAudience(zone) {
   } else if (zone.startsWith('dept:')) {
     const d = zone.slice(5);
     readers = people.filter((p) => safe(p.dept || '') === d).map(name);
+  } else if (zone.startsWith('people:')) {
+    const f = peopleFolders().find((x) => 'people:' + x.id === zone);
+    readers = people.filter((p) => f && f.readers.indexOf(p.login) >= 0).map(name);
   } else readers = [];
   const note = zone === 'company' ? '全公司都能看、能改。' : '能看到的人：' + (readers.join('、') || '（本区没有成员）') + '；管理员（' + admins.join('、') + '）能看所有区，这是公司规定。' +
     // 2026-11-21: 郭迎's agent would not file customs papers for 郭迎、田总、小潘 only, unsure who else's AI could read them.
@@ -540,17 +625,33 @@ function kbName(raw) {
 }
 // Where a save goes, or why not: { z, audience, into, file, name } or { error: <the answer> }.
 function kbTarget(person, body) {
+  const named = Array.isArray(body.readers) ? body.readers.filter((x) => String(x || '').trim()) : [];
+  if (named.length) {
+    const pz = peopleZone(person, named);
+    if (pz.error) return { error: pz.error };
+    const audience = kbAudience(pz.zone);
+    audience.note = '只有这些人能看：' + audience.readers.join('、') + '；管理员能看所有区，这是公司规定。他们的 AI 也只有他们自己的能搜到，别人的搜不到、文件夹也打不开。';
+    const name = kbName(body.name);
+    if (!name) return { error: { ok: false, status: 'bad-name', hint: '文件名不能带路径或特殊字符，要有扩展名：' + [...KB_EXT].join(' ') } };
+    const file = path.join(pz.dir, name);
+    if (!under(pz.dir, file) || path.dirname(file) !== pz.dir) return { error: { ok: false, status: 'bad-name' } };
+    if (fs.existsSync(file) && body.overwrite !== true) return { error: { ok: false, status: 'exists', zone: pz.zone, path: relName(file), audience, hint: audience.note } };
+    return { z: { zone: pz.zone, dir: pz.dir }, audience, into: pz.dir, file, name };
+  }
   const z = kbZone(person, String(body.zone || ''));
-  if (!z) return { error: { ok: false, status: 'not-in-zone', hint: '这个区你放不进去：客户与价格只有销售和行政财务能放，私密区只有本部门能放。' } };
+  if (!z) return { error: { ok: false, status: 'not-in-zone', hint: '没找到这个区：公司还没设好客户区或私密区，请管理员先设好分区。' } };
   const folders = kbFolders(z.dir);
   const folder = String(body.folder || '').trim();
   const audience = kbAudience(z.zone);
+  if (z.dropIn) audience.note = '你不在这个区，但可以把文件放进来：放进去以后你自己和你的 AI 都看不到它，只有下面这些人能看。' + audience.note;
   if (folders.indexOf(folder) < 0) return { error: { ok: false, status: 'bad-folder', zone: z.zone, folders, audience, hint: audience.note } };
   const name = kbName(body.name);
   if (!name) return { error: { ok: false, status: 'bad-name', hint: '文件名不能带路径或特殊字符，要有扩展名：' + [...KB_EXT].join(' ') } };
   const into = path.join(z.dir, folder);
   const file = path.join(into, name);
   if (!under(into, file) || path.dirname(file) !== into) return { error: { ok: false, status: 'bad-name' } };
+  // Someone outside the zone never replaces a file there (they cannot see what they would replace).
+  if (fs.existsSync(file) && z.dropIn) return { error: { ok: false, status: 'exists', zone: z.zone, hint: '这个区里已经有同名文件，你不在这个区不能替换它，换个文件名再放（比如加上日期或你的名字）。' } };
   if (fs.existsSync(file) && body.overwrite !== true) return { error: { ok: false, status: 'exists', zone: z.zone, path: relName(file), audience, hint: audience.note } };
   return { z, audience, into, file, name };
 }
@@ -566,7 +667,9 @@ function kbKeepOld(person, file) {
 // A file streamed in (POST /v1/kb-upload?zone=&folder=&name=&overwrite=1, the body the file itself): to disk as it comes.
 function kbUpload(person, q, req) {
   return new Promise((resolve) => {
-    const t = kbTarget(person, { zone: q.get('zone'), folder: q.get('folder'), name: q.get('name'), overwrite: q.get('overwrite') === '1' });
+    let readers = [];
+    try { readers = JSON.parse(q.get('readers') || '[]'); } catch (e) { readers = []; }
+    const t = kbTarget(person, { zone: q.get('zone'), folder: q.get('folder'), name: q.get('name'), overwrite: q.get('overwrite') === '1', readers: Array.isArray(readers) ? readers : [] });
     if (t.error) { req.resume(); resolve(t.error); return; }
     const tmp = t.file + '.' + process.pid + '.' + Date.now() + '.uploading';
     const out = fs.createWriteStream(tmp);
