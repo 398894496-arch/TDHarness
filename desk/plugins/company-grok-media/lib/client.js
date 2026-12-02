@@ -214,16 +214,34 @@ window.__ModuleLoader__.load({
 			sizeRow.appendChild(size);
 			const prompt = el("textarea", "width:100%;box-sizing:border-box;min-height:96px;resize:vertical;font:13px " + FONT + ";color:#eee;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:8px");
 			prompt.placeholder = "改成什么？例如：把这棵树换成开满花的樱花树";
+			// company-region-edit-refs-v1：参考图（最多 3 张，每张一句参考什么）。
+			// company-region-edit-direct-v1（BIGDAY 2026-12-03：「发了参考+提示词 就可以直接生图了 不需要再返回来理解一轮」）：
+			// 不再先让 AI 理解一轮，点「开始修改」就带着提示词、参考图和涂的范围直接出图。
 			const go = button("开始修改", true);
+			const refs = [];
+			const refHead = el("div", "opacity:.75", "参考图（可选，最多 3 张）");
+			const refTip = el("div", "opacity:.55;font-size:12px;line-height:1.5", "拖进来、粘贴，或点「添加参考图」；每张写一句参考它的什么，例如：照这个拱门的三层结构。");
+			const refList = el("div", "display:flex;flex-direction:column;gap:8px");
+			const refAdd = button("添加参考图");
+			const refPick = el("input");
+			refPick.type = "file"; refPick.accept = "image/*"; refPick.multiple = true; refPick.style.display = "none";
 			const status = el("div", "min-height:18px;opacity:.85;line-height:1.5;white-space:pre-wrap");
 			const after = el("div", "display:none;flex-direction:column;gap:8px");
 			const bSave = button("保存并放进输入框", true), bAgain = button("不满意，再改一次"), bMore = button("在结果上继续改"), bBack = button("放弃这次结果");
 			const bCompare = button("按住看原图");
+			// 长按不弹 macOS 的查词典（BIGDAY 2026-12-02：按住「看」字弹出了词典）。
+			bCompare.style.webkitUserSelect = "none"; bCompare.style.userSelect = "none"; bCompare.style.webkitTouchCallout = "none";
+			bCompare.addEventListener("contextmenu", (e) => e.preventDefault());
 			[bSave, bCompare, bAgain, bMore, bBack].forEach((b) => after.appendChild(b));
 			side.appendChild(tools);
 			side.appendChild(sizeRow);
 			side.appendChild(el("div", "opacity:.75", "改成什么"));
 			side.appendChild(prompt);
+			side.appendChild(refHead);
+			side.appendChild(refTip);
+			side.appendChild(refList);
+			side.appendChild(refAdd);
+			side.appendChild(refPick);
 			side.appendChild(go);
 			side.appendChild(status);
 			side.appendChild(after);
@@ -365,7 +383,114 @@ window.__ModuleLoader__.load({
 
 			function setBusy(on) {
 				busy = on;
-				[go, tBrush, tRect, tErase, tUndo, tClear, bSave, bAgain, bMore, bBack].forEach((b) => { b.disabled = on; b.style.opacity = on ? ".5" : "1"; });
+				[go, refAdd, tBrush, tRect, tErase, tUndo, tClear, bSave, bAgain, bMore, bBack].forEach((b) => { b.disabled = on; b.style.opacity = on ? ".5" : "1"; });
+			}
+
+			// ---- 参考图 ----
+			async function addRefFiles(files) {
+				for (const file of Array.from(files || [])) {
+					if (refs.length >= 3) { say("参考图最多 3 张。"); break; }
+					if (!/^image\//.test(file.type || "")) continue;
+					try {
+						const bmp = await createImageBitmap(file);
+						const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+						const c = canvasOf(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
+						c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+						refs.push({ url: c.toDataURL("image/jpeg", 0.9), note: "" });
+					} catch (e) { say("这张图读不了，换一张试试。"); }
+				}
+				drawRefs();
+			}
+			function drawRefs() {
+				refList.textContent = "";
+				refs.forEach((r, i) => {
+					const row = el("div", "display:flex;gap:8px;align-items:center");
+					const im = el("img", "width:56px;height:56px;object-fit:cover;border-radius:6px;flex:none");
+					im.src = r.url;
+					const note = el("input", "flex:1;min-width:0;font:12px " + FONT + ";color:#eee;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:6px");
+					note.placeholder = "参考它的什么？";
+					note.value = r.note;
+					note.oninput = () => { r.note = note.value; };
+					const x = button("×");
+					x.style.padding = "4px 9px";
+					x.onclick = () => { if (busy) return; refs.splice(i, 1); drawRefs(); };
+					row.appendChild(im); row.appendChild(note); row.appendChild(x);
+					refList.appendChild(row);
+				});
+				refAdd.style.display = refs.length >= 3 ? "none" : "";
+			}
+			refAdd.onclick = () => { if (!busy) refPick.click(); };
+			refPick.onchange = () => { addRefFiles(refPick.files); refPick.value = ""; };
+			// company-region-edit-drop-v1（BIGDAY 2026-12-03：「参考图直接拖拽或者粘贴都有效」）：整个修改窗口都收图——
+			// 从访达拖文件、从聊天里拖图、截图或「拷贝图像」后粘贴。窗口开着时先于聊天输入框接住（捕获阶段），
+			// 不然图会被拖 / 粘进后面的输入框。
+			function imageFiles(dt) {
+				const out = [];
+				if (!dt) return out;
+				for (const f of Array.from(dt.files || [])) if (/^image\//.test(f.type || "")) out.push(f);
+				if (!out.length) {
+					for (const it of Array.from(dt.items || [])) {
+						if (it.kind === "file" && /^image\//.test(it.type || "")) { const f = it.getAsFile(); if (f) out.push(f); }
+					}
+				}
+				return out;
+			}
+			function imageUrl(dt) {
+				if (!dt || typeof dt.getData !== "function") return "";
+				const uri = String(dt.getData("text/uri-list") || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l && l[0] !== "#") || "";
+				const html = String(dt.getData("text/html") || "");
+				const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
+				return (m && m[1]) || uri;
+			}
+			async function addRefUrl(u) {
+				try {
+					const r = await fetch(u, { credentials: "same-origin" });
+					if (!r.ok) throw new Error("HTTP " + r.status);
+					const b = await r.blob();
+					if (!/^image\//.test(b.type || "")) throw new Error("not-image");
+					await addRefFiles([new File([b], "ref", { type: b.type })]);
+				} catch (e) {
+					say("这张图拖不进来（多半是别的网站上的图）。先存到电脑上再拖进来，或者在图上右键「拷贝图像」再粘贴。");
+				}
+			}
+			const onDragOver = (e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy"; };
+			const onDrop = (e) => {
+				e.preventDefault(); e.stopPropagation();
+				if (busy) return;
+				const fs = imageFiles(e.dataTransfer);
+				if (fs.length) { addRefFiles(fs); return; }
+				const u = imageUrl(e.dataTransfer);
+				if (u) addRefUrl(u); else say("拖进来的不是图片。");
+			};
+			const onPaste = (e) => {
+				const fs = imageFiles(e.clipboardData);
+				if (!fs.length) return; // 文字照常粘进说明框
+				e.preventDefault(); e.stopPropagation();
+				if (!busy) addRefFiles(fs);
+			};
+			window.addEventListener("dragenter", onDragOver, true);
+			window.addEventListener("dragover", onDragOver, true);
+			window.addEventListener("drop", onDrop, true);
+			window.addEventListener("paste", onPaste, true);
+
+			// 裁片（送去改的那块）和它的蒙版（透明 = 要改的地方），改之前用这一份。
+			function prepare() {
+				const md = mask.getContext("2d").getImageData(0, 0, W, H).data;
+				const bbox = alphaBox(md, W, H);
+				if (!bbox) return null;
+				const box = cropBox(bbox, W, H);
+				const k = Math.min(1, SEND_SIDE / Math.max(box.pw, box.ph));
+				const sendC = canvasOf(Math.round(box.pw * k), Math.round(box.ph * k));
+				const sx = sendC.getContext("2d");
+				if (box.pw !== box.w || box.ph !== box.h) sx.drawImage(base, box.x, box.y, box.w, box.h, 0, 0, sendC.width, sendC.height);
+				sx.drawImage(base, box.x, box.y, box.w, box.h, box.ox * k, box.oy * k, box.w * k, box.h * k);
+				const mk = canvasOf(sendC.width, sendC.height);
+				const mc = mk.getContext("2d");
+				mc.fillStyle = "#000";
+				mc.fillRect(0, 0, mk.width, mk.height);
+				mc.globalCompositeOperation = "destination-out";
+				mc.drawImage(mask, box.x, box.y, box.w, box.h, box.ox * k, box.oy * k, box.w * k, box.h * k);
+				return { box, sendC, image: sendC.toDataURL("image/jpeg", 0.92), mask: mk.toDataURL("image/png") };
 			}
 
 			function showAfter(on) {
@@ -377,24 +502,20 @@ window.__ModuleLoader__.load({
 			async function runEdit() {
 				const text = prompt.value.trim();
 				if (!text) { say("先写上要改成什么。"); prompt.focus(); return; }
-				const md = mask.getContext("2d").getImageData(0, 0, W, H).data;
-				const bbox = alphaBox(md, W, H);
-				if (!bbox) { say("先在图上涂出要改的地方（画笔或框选）。"); return; }
-				const box = cropBox(bbox, W, H);
+				const prep = prepare();
+				if (!prep) { say("先在图上涂出要改的地方（画笔或框选）。"); return; }
+				const box = prep.box;
 				setBusy(true);
 				const t0 = Date.now();
 				const tick = setInterval(() => say("正在修改…已用 " + Math.round((Date.now() - t0) / 1000) + " 秒（一般 20–60 秒）"), 1000);
 				try {
-					// 裁片：最长边超过 SEND_SIDE 就缩，比例不变；JPEG 送（PNG 大几倍，员工在外走中转时会超时）。
-					const k = Math.min(1, SEND_SIDE / Math.max(box.pw, box.ph));
-					const sendC = canvasOf(Math.round(box.pw * k), Math.round(box.ph * k));
-					const sx = sendC.getContext("2d");
-					// 补边（只在图里放不下标准比例时有）：先把裁片拉满整块当底，再把裁片原样放在中间。
-					if (box.pw !== box.w || box.ph !== box.h) sx.drawImage(base, box.x, box.y, box.w, box.h, 0, 0, sendC.width, sendC.height);
-					sx.drawImage(base, box.x, box.y, box.w, box.h, box.ox * k, box.oy * k, box.w * k, box.h * k);
+					// 裁片：最长边超过 SEND_SIDE 就缩，比例不变；JPEG 送（PNG 大几倍，员工在外走中转时会超时）；补边见 prepare()。
+					const sendC = prep.sendC;
 					const out = await postJson("/company/media/region-edit", {
 						prompt: text,
-						image: sendC.toDataURL("image/jpeg", 0.92),
+						image: prep.image,
+						mask: prep.mask,
+						refs: refs.map((r) => ({ image: r.url, note: r.note })),
 						aspect_ratio: box.ratio,
 						resolution: Math.max(sendC.width, sendC.height) > 1500 ? "2k" : "1k",
 					});
@@ -435,7 +556,7 @@ window.__ModuleLoader__.load({
 					rc.drawImage(editC, box.x, box.y);
 					showAfter(true);
 					paint();
-					say("改好了，用时 " + Math.round((Date.now() - t0) / 1000) + " 秒。按住「按住看原图」对比。");
+					say("改好了，用时 " + Math.round((Date.now() - t0) / 1000) + " 秒。按住「按住看原图」对比。\n这次改的是：" + text);
 				} catch (e) {
 					say("没改成：" + ((e && e.message) || e));
 				} finally {
@@ -445,7 +566,12 @@ window.__ModuleLoader__.load({
 			}
 
 			go.onclick = () => { if (!busy) runEdit(); };
-			bAgain.onclick = () => { if (busy) return; result = null; showAfter(false); paint(); runEdit(); };
+			// 不满意：回到修改前，改说明或加参考图再点「开始修改」（不直接按原样再来一次）。
+			bAgain.onclick = () => {
+				if (busy) return;
+				result = null; showAfter(false); paint();
+				say("改一下上面的说明、加张参考图，再点「开始修改」。");
+			};
 			bBack.onclick = () => { if (busy) return; result = null; showAfter(false); paint(); say(""); };
 			bMore.onclick = () => {
 				if (busy || !result) return;
@@ -476,6 +602,10 @@ window.__ModuleLoader__.load({
 			};
 
 			function shut() {
+				window.removeEventListener("dragenter", onDragOver, true);
+				window.removeEventListener("dragover", onDragOver, true);
+				window.removeEventListener("drop", onDrop, true);
+				window.removeEventListener("paste", onPaste, true);
 				window.removeEventListener("resize", layout);
 				window.removeEventListener("keydown", onKey, true);
 				root.remove();
