@@ -27,6 +27,10 @@
 //   "end":     { "qr": "…/qr.png" }
 // }
 // Prints PDF_OK=<out> pages=<n> (TDH_PDF_HTML_ONLY=1: HTML_OK=<html> pages=<n>, nothing printed).
+// wedding-intent-check-v1 (2026-12-03: 「想办法解决读取PDF的报错问题」 — the agent wrote its own scripts to open
+// the PDF and count its pictures, and they failed on their own guesses): it checks here instead, so nothing has to read
+// the PDF back. Before printing, IMG_MISSING <path> for every picture of the spec it cannot read (left out of the page);
+// after, PAGE <n> <what is on it> for every page, and PROOF=<…-校样.png>: all pages, small, on one picture to look at.
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -79,9 +83,13 @@ function group(g) {
 
 function pages(spec) {
   const out = [];
+  const sum = [];
+  out.summary = sum;
+  const labels = (items) => items.filter((x) => x && isPic(x.image)).slice(0, 6).map((x) => String(x.label || "（无标签）").replace(/^[·・\s]+/, ""));
   const c = spec.cover || {};
   out.push(frame(spec, '<div class="cover"><h1>' + esc(c.title || "设计意向") + "</h1>" + (c.lines || []).map((l) => "<p>" + esc(l) + "</p>").join("") +
     '<div class="meta"><div>' + esc([c.date, c.couple].filter(Boolean).join("  ")) + "</div><div>" + esc(c.venue || "") + "</div></div></div>", "is-cover"));
+  sum.push("封面「" + (c.title || "设计意向") + "」");
   const inf = spec.info || {};
   const rows = (inf.rows || []).filter((r) => Array.isArray(r) && r.length >= 2);
   if (rows.length) {
@@ -90,6 +98,7 @@ function pages(spec) {
       rows.map((r) => "<div><dt>" + esc(r[0]) + "：</dt><dd>" + esc(r[1]) + "</dd></div>").join("") + '</dl></div><div class="collage">' +
       '<div class="poem">' + (inf.lines || []).map((l) => "<p>" + esc(l) + "</p>").join("") + "</div>" +
       (ph[0] ? '<div class="p1">' + img(ph[0]) + "</div>" : "") + (ph[1] ? '<div class="p2">' + img(ph[1]) + "</div>" : "") + '<div class="block"></div></div></div>'));
+    sum.push("新人资讯 " + rows.length + " 行 照片 " + ph.length);
   }
   const pa = spec.palette || {};
   const colors = (pa.colors || []).filter((x) => x && hexOk(x.hex)).slice(0, 8);
@@ -98,16 +107,22 @@ function pages(spec) {
     out.push(frame(spec, '<h2 class="ptitle">配色方案</h2><div class="palette"><div class="dots">' +
       colors.map((x) => '<div class="dot"><span style="background:' + x.hex + '"></span>' + (x.label ? "<small>" + esc(x.label) + "</small>" : "") + "</div>").join("") +
       '</div><div class="row">' + pp.map((p) => "<figure>" + img(p) + "</figure>").join("") + "</div></div>"));
+    sum.push("配色方案 色块 " + colors.length + " 照片 " + pp.length);
   }
   const lay = spec.layout || {};
-  if (isPic(lay.photo)) out.push(frame(spec, '<h2 class="ptitle">场地布局</h2><div class="layout">' + img(lay.photo) + (lay.note ? "<p>" + esc(lay.note) + "</p>" : "") + "</div>"));
+  if (isPic(lay.photo)) { out.push(frame(spec, '<h2 class="ptitle">场地布局</h2><div class="layout">' + img(lay.photo) + (lay.note ? "<p>" + esc(lay.note) + "</p>" : "") + "</div>")); sum.push("场地布局"); }
   for (const pg of Array.isArray(spec.pages) ? spec.pages : []) {
-    if (pg && typeof pg.divider === "string" && pg.divider.trim()) { out.push(frame(spec, '<div class="divider">' + esc(pg.divider) + "</div>")); continue; }
-    const gs = ((pg && pg.groups) || []).map(group).filter(Boolean).slice(0, 2);
-    if (gs.length) out.push(frame(spec, (pg.subtitle ? '<div class="sub">' + esc(pg.subtitle) + "</div>" : "") + '<div class="refs n' + gs.length + '">' + gs.join("") + "</div>"));
+    if (pg && typeof pg.divider === "string" && pg.divider.trim()) { out.push(frame(spec, '<div class="divider">' + esc(pg.divider) + "</div>")); sum.push("分区页「" + pg.divider.trim() + "」"); continue; }
+    const kept = ((pg && pg.groups) || []).filter((g) => g && group(g)).slice(0, 2);
+    const gs = kept.map(group);
+    if (gs.length) {
+      out.push(frame(spec, (pg.subtitle ? '<div class="sub">' + esc(pg.subtitle) + "</div>" : "") + '<div class="refs n' + gs.length + '">' + gs.join("") + "</div>"));
+      sum.push((pg.subtitle ? "〔" + pg.subtitle + "〕" : "") + kept.map((g) => (g.title || "（无标题）") + " " + labels(g.items || []).length + " 张：" + labels(g.items || []).join(" / ")).join(" ｜ "));
+    }
   }
   const e = spec.end || {};
   out.push(frame(spec, '<div class="end">' + (img(e.qr, "qr") || "") + "</div>", "is-end"));
+  sum.push("结尾 二维码" + (isPic(e.qr) ? "" : "（缺）"));
   return out;
 }
 
@@ -177,10 +192,20 @@ main { position: relative; }
 `;
 }
 
+// Every picture the spec names, that this computer cannot read (a typo, a download that did not land, a wrong drive).
+function missing(spec) {
+  const want = [];
+  const b = spec.brand || {}, inf = spec.info || {}, pa = spec.palette || {}, lay = spec.layout || {}, e = spec.end || {};
+  want.push(b.logo, e.qr, lay.photo, ...(inf.photos || []), ...(pa.photos || []));
+  for (const pg of Array.isArray(spec.pages) ? spec.pages : []) for (const g of (pg && pg.groups) || []) for (const x of (g && g.items) || []) want.push(x && x.image);
+  return [...new Set(want.filter((p) => typeof p === "string" && p.trim() && !isPic(p)))];
+}
+
 function main() {
   const [specPath, outPath] = process.argv.slice(2);
   if (!specPath || !outPath) { console.error("usage: node make-pdf.js <spec.json> <out.pdf>"); process.exit(2); }
   const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
+  for (const m of missing(spec)) console.log("IMG_MISSING " + m);
   const ps = pages(spec);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "tdh-intent-"));
   const html = path.join(work, "intent.html");
@@ -194,9 +219,18 @@ function main() {
     "--user-data-dir=" + path.join(work, "profile"), "--no-pdf-header-footer", "--print-to-pdf-no-header", "--virtual-time-budget=15000",
     "--print-to-pdf=" + out, fileUrl(html)], { stdio: "ignore", timeout: 180000, windowsHide: true });
   if (!fs.existsSync(out) || fs.statSync(out).size < 1000) { console.error("PDF_FAIL nothing printed"); process.exit(4); }
+  // The proof: the same pages on screen, a quarter size, one under another, in one picture.
+  const proof = out.replace(/\.pdf$/i, "") + "-校样.png";
+  try {
+    execFileSync(b, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--allow-file-access-from-files",
+      "--user-data-dir=" + path.join(work, "profile"), "--hide-scrollbars", "--force-device-scale-factor=0.25", "--virtual-time-budget=15000",
+      "--window-size=1920," + (1080 * ps.length), "--screenshot=" + proof, fileUrl(html)], { stdio: "ignore", timeout: 180000, windowsHide: true });
+  } catch {}
   try { fs.rmSync(work, { recursive: true, force: true }); } catch {}
   console.log("PDF_OK=" + out + " pages=" + ps.length);
+  ps.summary.forEach((t, i) => console.log("PAGE " + (i + 1) + " " + t));
+  if (fs.existsSync(proof) && fs.statSync(proof).size > 1000) console.log("PROOF=" + proof);
 }
 
 if (require.main === module) main();
-module.exports = { pages, browser };
+module.exports = { pages, browser, missing };
