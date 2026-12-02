@@ -1,6 +1,6 @@
 # 更新说明 / Changelog
 
-版本号是发布日期（`年.月.日`，同一天再发加 `.2`、`.3`）。每次合进 main 都要：改 `VERSION`、在这里最上面加一节、首页 README 的版本行同步。CI 的 `release-notes` 检查会卡住漏改的合并请求；合进 main 后自动打 `v<版本>` 标签并发 Release。
+版本号是发布日期（`年.月.日`，同一天再发加 `.2`、`.3`）。每次合进 main 都要：改 `VERSION`、在这里最上面加一节、首页 README 的版本行同步。CI 的 `release-notes` 检查会卡住漏改的合并请求；合进 main 后自动打 `v<版本>` 标签并发 Release。行业分支（`industry/<行业>`）的版本号是合进来的 main 版本加 `-<行业>.<序号>`（如 `2026.12.02.6-manufacturing.1`）：每合一个 PR 序号加 1，把 main 合进来时前半段跟着 main、序号从 1 重来；行业分支不自动发 Release。
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
@@ -12,6 +12,7 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
   - ERPNext 两份技能（`server/erp/skills/company-erpnext`、`company-erpnext-data`）写死了那家的两家公司、默认公司、内部客户/内部供应商、ERPNext 网址。现在：这家有哪几家公司、默认哪家，先看这家服务器上自己的技能 `company-erpnext-site`，没有就在 ERPNext 里查 `Company`，查不到就说不知道；「内部客户」「内部供应商」只讲 ERPNext 的通用用法。
   - 聊天里 TDH 助手的「行情」（原料问价的词、基准价）是工厂行业的功能（`company-chat-market-industry-v1`）。底座里没有这些词，「行情」默认关；行业分支在 `server/industry/chat-assist-market.json` 放这个行业的名称、问价的词、TDH 有什么数据，有了才开，开了照旧向扩展包的 `/market` 取数。哪台服务器要自己的词，放 `D:\dsh\runtime\chat-assist-market.json`，它优先（里面没有词就是这台关掉）。资金、生产进度不变。
   - 手机 App（iPhone、安卓）的服务协议和隐私政策，对方写的是那家公司的名字，改成「你所在的公司（即为你开通本应用账号的单位）」。
+- 行业分支的版本号（`company-industry-version-v1`）：`<合进来的 main 版本>-<行业>.<序号>`，比如 `2026.12.02.6-manufacturing.1`、`2026.12.02.6-wedding.1`；每往行业分支合一个 PR 序号加 1，把 main 合进来时前半段跟着 main 走、序号从 1 重来；CHANGELOG 最上面一节和三处版本行都写它。`scripts/prove-release-notes.js` 看 PR 的目标分支：是 `industry/<行业>` 就只认这个格式，行业名要和分支对上、前半段不能比 main 的新、要比目标分支现在的版本往前走；是 main 就照旧，不许带后缀。只有 main 自动发正式版本。`scripts/prove-release-notes-rules.sh`（CI）在编出来的仓库里把这些情况各试一遍。
 - **升级时注意**：一通达那台以后改跟 `industry/manufacturing`（工厂的「行情」在那里）。它 ERP 里两家公司那段，升级时作为这家自己的技能 `company-erpnext-site` 放到它服务器的 `D:\dsh\company\_skills\`（内容已交给部署的人，不进仓库）；它现在 `_skills` 里那两份旧 ERP 技能，要到下次跑 `server\erp\install-erp-sso.py` 才换成通用的。别家不用做什么。这次没有动任何一台服务器。
 - 证明：`scripts/prove-base-neutral.py`（CI，`company-base-neutral-v1`）：底座里会装到客户那里的文件不许出现客户名、所在城市、行业词（壹通达、一通达、腾达、BIGDAY、烟台、龙口、珠海、聚氨酯、筛板、TDI、MDI、PTMEG、莫卡、生意社、婚礼……；英文词只算独立的词，`RAMDISK` 不算 MDI）；`main` 上不许有 `server/industry/`，行业分支上这个目录里可以有它的行业词，但任何地方都不许有客户名和城市。不扫证明脚本和测试数据、两份中文分词词典、二进制文件。唯一放行的写法：代码注释里记是哪家报的 bug，只用客户代号和日期，`(BIGDAY, 2026-12-02: …)`。先拿编出来的行试一遍规则再扫。`prove-chat-assist.py`：底座没有「行情」；有行业文件就开、服务器自己的文件优先、没有词就关，词、顺序、给模型的说法和原来一样（用编的词测）；`prove-erp-sso.py`：通用技能里没有哪家的公司名和网址。
 

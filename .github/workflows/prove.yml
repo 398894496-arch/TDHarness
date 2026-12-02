@@ -265,6 +265,8 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/prove-release-notes.js
+      - name: The version rule for main and the industry branches (company-industry-version-v1)
+        run: bash scripts/prove-release-notes-rules.sh
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [release-notes]
