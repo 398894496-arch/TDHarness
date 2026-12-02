@@ -12,6 +12,9 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - 服务器工作台中转（`desk/pack/common/desk-hub-relay.js`）：工件「打开」用这台电脑自己的默认程序（`company-local-open-v1`）；聊天里的截图在这台电脑上截（`company-chat-shot-local-v1`）。
 - 人员服务（`server/people-api.py`）：手机在前台也算在线（`company-phone-presence-v1`）；手机 App 的更新提示（`company-phone-update-v1`）。另有聊天网页、日报、知识库整理与检索、任务卡、权限整理、站点补丁的同批改动。
 - 聊天页（`server/chat/tdh-web`）：烟台服务器上直接改在装好的文件里、没回到源文件的几处补回来：右上角「+」里有「通讯录」和「发起群聊」（`company-chat-plus-menu-v1`，窄栏没有左侧导航，从这里进通讯录、再「‹ 消息」回来）；聊天里的截图点开能放大、拖动、保存（`company-chat-viewer-zoom-v1`）；点开的聊天红点不消（`company-chat-read-race-v1`）；AI 卡片点「不用」不再算成「用」（`company-chat-ai-no-v1`）。
+- 服务器工作台换上新版（`company-desk-hub-new-pack-v1`，BIGDAY：「我确定不是新版本」）：发版后下载页是新包，在工作台上用的人还是旧界面——内核一直用它启动时的包，工作台重启又把在跑的内核原样接回来，只有下班后闲置 12 小时才停。现在每 5 分钟看一次：用的包比服务器现在发布的旧、而且 10 分钟没有电脑窗口或手机连着的，停掉并马上用新包再启动（定时任务照跑）；有人正在用的不动，等没人用了再换。
+- 运营版经真入口查不到新版（`company-operator-ats-v1`）：update.log 一直是 `OPUPDATE=skip-version-http-0`（URLSession -1200）。运营版拨的是入口的 IP、按站点名验证书，macOS 的 App Transport Security 先拿 IP 去比证书就拒了，而 ATS 的例外写不了 IP。运营版（只有它）关掉 ATS 的默认检查，自己的证书校验不变（只认公司根证书和入口证书、站点名，证书不对照样拒）；员工版的 ATS 不动。旧的证明用的是 127.0.0.1 的假入口，ATS 不管本机地址，所以没测出来。
+- 证明按烟台现行规则改：`prove-kb-save.js`（`company-kb-dropin-v1`：别的部门可以往客户区、私密区放新文件，放完自己看不到、不能替换已有的）；`prove-people.py`（`company-hide-models-v1`：桌面只拿用量，不拿按模型分的用量）。
 - 证明：`prove-site-brand.py`、`prove-chat-auth.py`、`prove-kb-organize.py`、`prove-drawing-watch.py`、`prove-operator-entry.js`、`prove-krouter-semantic.js`、`prove-krouter-memory.js` 本地已过。
 
 ## 2026.12.02.2
