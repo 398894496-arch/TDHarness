@@ -157,7 +157,7 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
     const ov = src("desk/pack/" + os2 + "/home/profiles/web/overlay.yml");
     assert.ok(/- id: ui-sidebar-browser\n  disabled: true/.test(ov), os2 + " overlay: the sidebar browser is off");
   }
-  for (const s of ["function installChromeLinks()", "window.open = function", 'fetch("/company/open-url"', "installChromeLinks();", '"安装 Chrome"']) assert.ok(client.includes(s), "card/links: " + s);
+  for (const s of ["function installChromeLinks()", "window.open = function", 'fetch("/company/open-url"', "installChromeLinks();", '"安装 Chrome"', "从应用商店添加", "ildkmabpimmkaediidaifkhjpohdnifk"]) assert.ok(client.includes(s), "card/links: " + s);
   for (const s of ['path: "/company/open-url"', "openInPersonsChrome(url)", "chromeShown.add(url)", "lm.ensureChromeAtStart()", 'op === "install-chrome"']) assert.ok(shell.includes(s), "kernel: " + s);
   for (const s of ['req.url === "/company/open-url"', 'job.op === "open"', "local.ensureChromeAtStart()", 'op === "install-chrome"']) assert.ok(relay.includes(s), "relay: " + s);
   assert.ok(hubSrc.includes('b.op === "open"'), "hub: open");

@@ -4408,6 +4408,11 @@ window.__ModuleLoader__.load({
 			return React.createElement("section", { className: "cs-today-card cs-browser" },
 				React.createElement("h3", null, "连接浏览器", React.createElement("small", null, "还没连上")),
 				React.createElement("p", null, "连上以后，助手能用你自己的 Chrome（你已经登录的小红书、Instagram 等）帮你查资料。每台电脑只要装一次。"),
+				// The easy way first, for people who rarely touch settings: the store page, one 「添加至 Chrome」. Most computers
+				// here cannot open the store; for them the four steps below.
+				React.createElement("p", null, "最简单：点「从应用商店添加」，在打开的页面点「添加至 Chrome」。页面打不开，就按下面四步装。"),
+				React.createElement("div", { className: "cs-browser-btns", style: { marginBottom: "6px" } },
+					btn("从应用商店添加", function () { window.open("https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk", "_blank"); }, true)),
 				React.createElement("ol", null,
 					React.createElement("li", null, "打开 Chrome，地址栏输入 chrome://extensions 回车（可以点下面「复制扩展页地址」）"),
 					React.createElement("li", null, "打开页面右上角的「开发者模式」"),

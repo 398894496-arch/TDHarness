@@ -47,7 +47,7 @@ OpenCLI 操作的是**这个人自己电脑上的 Chrome**（用他已经登录�
 2. 带装时，按 `doctor` 返回的 `guide` **一次只说一步**，等他回「好了」再说下一步。扩展文件夹是 `extensionDir`（他个人文件夹里的「TDH浏览器扩展」→「opencli」，路径原样告诉他）。告诉他右栏「今天」里有「连接浏览器」卡片：能一键复制 `chrome://extensions`、一键打开扩展文件夹、点「重新检查」。
 3. 他说装好了，再调一次 `action=doctor`，是 `doctor-ok` 才算好。还不行：确认 Chrome 开着；在扩展列表里点 OpenCLI 的刷新按钮；或关掉 Chrome 再打开。
 4. 能打开 Google 的电脑也可以装商店版：`https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk`，点「添加」。
-5. 之后用 `opencli browser --session <名字> <命令>` 或 `opencli <网站> <命令>`（bash / 侧栏终端）。2.0 的结果都是 JSON：`{"ok":true,"data":…}`，失败是 `{"ok":false,"error":…}`。
+5. 之后用 `opencli browser --session <名字> <命令>` 或 `opencli <网站> <命令>`（bash / 侧栏终端）。查资料、搜索、看详情、下载加 `--window background`，Chrome 在后台窗口里跑，不弹到前面打扰人；要他本人看或操作（扫码登录、确认页面）才用前台。要给他看一个网页：`sidebar_open` 这个网址，会在他自己的 Chrome 里打开。2.0 的结果都是 JSON：`{"ok":true,"data":…}`，失败是 `{"ok":false,"error":…}`。
 6. `action=ensure` 只在 `opencli` 不在时用：客户端自带 OpenCLI，一般直接就有。不要只丢 npm 命令给人，不要改 overlay。
 
 公开搜仍然只走 8450，不要用 OpenCLI 当搜索引擎。被挡的 `ego_*` / `browser_*` 会回 `click-retired`，下一步是 `opencli` `action=ensure`。
