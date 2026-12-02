@@ -2235,6 +2235,15 @@ export function isVideoSkill(name) {
 	return VIDEO_SKILL_ALLOW.has(String(name || "").toLowerCase());
 }
 
+// company-skill-industry-v1 (BIGDAY, 2026-12-03: 「你到底真的懂了吗 什么是设计意向！」): every skill but the video ones was
+// retired here (the company-* ones are in the handbook already). An industry skill (the industry/<trade> branch's own,
+// e.g. wedding-design-intent) is the only place its deliverable is defined, so retired with them the agent never read
+// it and made a deliverable of its own. company-* stay retired; any other skill in the catalog loads.
+export function isLoadableSkill(name) {
+	const n = String(name || "").toLowerCase();
+	return isVideoSkill(n) || (!!n && !n.startsWith("company-"));
+}
+
 export function wrapSkillOnce(tools) {
 	if (tools == null || typeof tools.register !== "function" || tools.__companySkillOnce) return tools;
 	const orig = tools.register;
@@ -2243,13 +2252,13 @@ export function wrapSkillOnce(tools) {
 		const inner = definition.execute.bind(definition);
 		definition.execute = async function (args, exec) {
 			const n = String((args && args.name) || "");
-			if (isVideoSkill(n)) return inner(args, exec);
+			if (isLoadableSkill(n)) return inner(args, exec);
 			return {
 				name: n || "skill",
 				provider: "company-agents",
 				resourceBase: { kind: "opaque", description: "skill-retired" },
 				content:
-					"skill-retired. handbook is already open. do not call skill. use company_knowledge / web_search / web_fetch / artifact / opencli. video: orangecity / hyperframes / remotion / media-use / gsap-* only.",
+					"skill-retired. company-* is in the handbook already, do not load it. use company_knowledge / web_search / web_fetch / artifact / opencli. Other skills in the catalog (an industry one such as wedding-design-intent, video ones) do load.",
 			};
 		};
 		return definition;
