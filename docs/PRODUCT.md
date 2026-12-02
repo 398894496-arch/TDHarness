@@ -87,7 +87,7 @@ This is **not** “the agent is sandboxed, so you are safe.” The agent still h
 | Windows `mklink /J` with cmd cwd pinned to the system drive | Official `symlink` hits EPERM without Developer Mode; if cwd is `\\server\share`, cmd cannot use UNC and the desk dies (`win-junction-failed`) | Staff do not need Developer Mode to boot. This does **not** mean the agent cannot touch network paths |
 | Skip copying ACLs on SMB writes; publish sessions with `rename` instead of hard links | `ReplaceFileW` / `fs.link` fail on the share and the edit or new session aborts | Writes can finish. “This volume does not support that NTFS op” is not a model error |
 | Missing search roots become “no matches” instead of a hard fail | A broken junction makes `rg` kill the turn | A bad path does not kill the whole round |
-| macOS: refuse an App Translocation read-only copy | Opening a `.app` from Downloads/DMG and writing into the bundle hits `EROFS` | The Mac desk ships as a zip, not a DMG; the download page says to move it to Applications before opening |
+| macOS: refuse an App Translocation read-only copy | Opening a `.app` from Downloads/DMG and writing into the bundle hits `EROFS` | Opened from the dmg, Downloads or a translocated copy, the shell installs itself into Applications, takes the quarantine off that copy and opens it from there (company-mac-self-install-v1); an older shell still gets start.command's message |
 
 After you bump official `dsh`, re-apply patches. A missing anchor is a hard fail. That is the upgrade gate.
 

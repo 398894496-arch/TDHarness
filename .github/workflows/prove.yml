@@ -157,6 +157,9 @@ jobs:
       - name: The operator app through a site's gateway entry checks the certificate before any password leaves (company-operator-entry-v1)
         if: runner.os != 'Windows'
         run: node scripts/prove-operator-entry.js
+      - name: A Mac shell opened from the dmg, Downloads or a translocated copy installs itself; the dmg window and the signed zip (company-mac-self-install-v1)
+        if: runner.os == 'Linux'
+        run: python3 scripts/prove-mac-install.py
       - name: Every delta carries the pack's top-level scripts, and the desk takes them (company-delta-top-files-v1)
         if: runner.os == 'Linux'
         run: bash scripts/prove-delta-top-files.sh

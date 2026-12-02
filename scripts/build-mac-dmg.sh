@@ -4,15 +4,28 @@
 # A .dmg can only be made on a Mac (hdiutil), and publishing runs on the Windows server, so this runs
 # on any Mac from a published pack and the result goes into the server's download folder:
 #
-#   scripts/build-mac-dmg.sh <CompanyDesk-mac.zip> <out.dmg>
+#   scripts/build-mac-dmg.sh <CompanyDesk-mac.zip> <out.dmg> [<out TDHarness-mac.zip>]
+#
+# The window (company-mac-dmg-layout-v1): a background with an arrow 「拖到这里安装」 from TDHarness to Applications and
+# the icons where it points (desk/mac-app/dmg: background.tiff and the DS_Store Finder reads, made by
+# scripts/make-dmg-background.py and scripts/make-dmg-layout.sh; the volume is always named TDHarness, which the
+# background's alias names). Double-clicking TDHarness in the window works too: the app installs itself into
+# Applications and ejects this disk image (company-mac-self-install-v1).
+#
+# With a third argument, the same signed app also goes out as TDHarness-mac.zip (company-mac-zip-signed-v1): the zip
+# the Windows server builds at each publish cannot be signed there, so a quarantined copy of it is "已损坏" on macOS.
+# Put this one in the server's download folder beside the dmg; publish-site-update.ps1 then keeps it.
 #
 # The app inside is the same as in TDHarness-mac.zip (site-cs.py mac-app-zip: desk/mac-app around
 # the pack). It need not be rebuilt on every publish: an installed desk takes newer packs itself on
 # its first start. Rebuild it when desk/mac-app changes. Prints MAC_DMG_OK=1.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-PACK="${1:?usage: build-mac-dmg.sh <CompanyDesk-mac.zip> <out.dmg>}"
-OUT="${2:?usage: build-mac-dmg.sh <CompanyDesk-mac.zip> <out.dmg>}"
+PACK="${1:?usage: build-mac-dmg.sh <CompanyDesk-mac.zip> <out.dmg> [<out TDHarness-mac.zip>]}"
+OUT="${2:?usage: build-mac-dmg.sh <CompanyDesk-mac.zip> <out.dmg> [<out TDHarness-mac.zip>]}"
+OUTZIP="${3:-}"
+LAYOUT="$HERE/desk/mac-app/dmg"
+[ -f "$LAYOUT/DS_Store" ] && [ -f "$LAYOUT/background.tiff" ] || { echo "MAC_DMG_FAIL no window layout in desk/mac-app/dmg" >&2; exit 1; }
 command -v hdiutil >/dev/null || { echo "MAC_DMG_FAIL needs macOS (hdiutil)" >&2; exit 2; }
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -33,6 +46,19 @@ find "$SRC/TDHarness.app/Contents/Resources" -maxdepth 1 -type f \( -name '*.sh'
 command -v codesign >/dev/null || { echo "MAC_DMG_FAIL needs codesign" >&2; exit 2; }
 codesign --force --deep --sign - "$SRC/TDHarness.app"
 codesign --verify --deep --strict "$SRC/TDHarness.app" || { echo "MAC_DMG_FAIL signature" >&2; exit 1; }
+if [ -n "$OUTZIP" ]; then
+  # The folder as the server's zip has it (TDHarness/: the app, a link 应用程序 and 安装说明.txt), the signature kept.
+  rm -f "$OUTZIP"
+  (cd "$WORK/stage" && ditto -c -k --keepParent TDHarness "$OUTZIP")
+  mkdir "$WORK/zipcheck"
+  ditto -x -k "$OUTZIP" "$WORK/zipcheck"
+  codesign --verify --deep --strict "$WORK/zipcheck/TDHarness/TDHarness.app" || { echo "MAC_DMG_FAIL zip signature" >&2; exit 1; }
+  echo "MAC_APP_ZIP=$OUTZIP $(du -h "$OUTZIP" | cut -f1)"
+fi
+# The window says what the note says; only the app and Applications in it.
+rm -f "$SRC/安装说明.txt"
+cp "$LAYOUT/DS_Store" "$SRC/.DS_Store"
+cp "$LAYOUT/background.tiff" "$SRC/.background.tiff"
 # In a disk image the Finder shows the link by its own name; "Applications" is what Mac users expect.
 rm -f "$SRC/应用程序"
 ln -s /Applications "$SRC/Applications"

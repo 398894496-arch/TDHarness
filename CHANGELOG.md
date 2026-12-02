@@ -4,6 +4,15 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02.1
+
+**Mac：在 dmg 里双击就能装好；dmg 窗口有「拖到这里安装」；zip 版不再「已损坏」**
+- BIGDAY 同事：在 dmg 窗口里直接双击 TDHarness，弹「请把 TDHarness 拖到「应用程序」后再打开」，卡住。现在（`company-mac-self-install-v1`）外壳从 dmg、「下载」文件夹或系统的隔离副本（App Translocation）里被打开时，自己装进「应用程序」（不能写就装进自己的 ~/Applications），只去掉装好那一份的下载隔离标记，从那里打开，再推出 dmg。「应用程序」里已经有同一家的 TDHarness、跑过的，就留着直接打开（它自己会更新）；还带着隔离标记、从没打开过的（比如以前那个「已损坏」的 dmg 拖进去的），换成新的，旧的进废纸篓；同名的是别家公司的，不动它，这份装成「TDHarness 2」。只在员工版里，运营版不变。
+- dmg 窗口（`company-mac-dmg-layout-v1`）：背景上一支箭头写「拖到这里安装」，TDHarness 和 Applications 固定在箭头两头，底下写着也可以直接双击、第一次打开怎么点「仍要打开」。背景和布局是仓库里的两个文件（`desk/mac-app/dmg/`），`scripts/build-mac-dmg.sh` 放进去，打包时不用遥控 Finder。
+- zip 版「已损坏」（`company-mac-zip-signed-v1`）：服务器在 Windows 上拼的 `TDHarness-mac.zip` 签不了名，下载下来的一份 macOS 直接说「已损坏」，没有办法打开。现在 `build-mac-dmg.sh` 加第三个参数时，同一个签好名的 app 也出一份 `TDHarness-mac.zip`，和 dmg 一起放进服务器的下载目录；发版时看到线上是 Mac 上签好的 zip，就保留它，不再用拼的覆盖。下载页写上「直接双击也行」，下载地址换了缓存号。
+- 要生效：用这一版的 `build-mac-dmg.sh <CompanyDesk-mac.zip> TDHarness.dmg TDHarness-mac.zip` 在 Mac 上重做 dmg 和 zip，传到那家服务器的 `D:\dsh\client-dist\`；已经装好的 Mac 随下一次发版换上新外壳。
+- 证明：`scripts/prove-mac-install.py`（CI）；`scripts/prove-mac-self-install.sh`（Mac 上真开 app：从 dmg、从「下载」打开都装进去并从那里打开、dmg 被推出；装着的留着；带隔离标记的换掉；别家的不动；真的「应用程序」和登录状态不碰）。
+
 ## 2026.12.02
 
 **助手自称「TDH 助手」，不说背后的模型和厂商**

@@ -452,8 +452,9 @@ def put_zip_archive(src: Path, archive: Path, prefix: str, keep: list) -> int:
 
 
 MAC_APP_README = """把 TDHarness 拖到旁边的「应用程序」里，就装好了。
+也可以直接双击 TDHarness：它会自己装进「应用程序」，再从那里打开。
 
-第一次打开：在「应用程序」里双击 TDHarness。系统说「无法验证开发者」时，
+第一次打开：双击 TDHarness。系统说「无法验证开发者」时，
 打开「系统设置 → 隐私与安全性」，在下面找到 TDHarness，点「仍要打开」，以后就不用了。
 （老一点的 macOS：在 TDHarness 图标上点右键，选「打开」。）
 
@@ -500,6 +501,19 @@ def mac_app_zip(src: Path, app_dir: Path, out: Path, name: str = "TDHarness") ->
             n += 1
     swap_in(tmp, out)
     return n
+
+
+def mac_zip_signed(src: Path) -> bool:
+    """company-mac-zip-signed-v1: a TDHarness-mac.zip made on a Mac (build-mac-dmg.sh, third argument) carries the app's
+    whole signature (Contents/_CodeSignature/CodeResources); the one mac_app_zip writes here cannot. A publish keeps the
+    signed one: a quarantined copy of the unsigned one is 「已损坏，无法打开」 on macOS, with no way past it."""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(src) as z:
+            return any(n.replace("\\", "/").endswith(".app/Contents/_CodeSignature/CodeResources") for n in z.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
 
 
 MAC_TREE_RUN = (
@@ -840,7 +854,7 @@ def main() -> None:
     ap.add_argument("--site", required=True)
     ap.add_argument(
         "cmd",
-        choices=("emit-cs", "emit-caddy", "emit-stamp", "print", "print-mark", "rewrite-zip", "overlay-zip", "retarget-zip", "reseal-zip", "extract-zip", "replace-zip", "put-zip", "put-zip-archive", "put-site-skills", "mac-app-zip", "go-live"),
+        choices=("emit-cs", "emit-caddy", "emit-stamp", "print", "print-mark", "rewrite-zip", "overlay-zip", "retarget-zip", "reseal-zip", "extract-zip", "replace-zip", "put-zip", "put-zip-archive", "put-site-skills", "mac-app-zip", "mac-zip-signed", "go-live"),
     )
     ap.add_argument("--out")
     ap.add_argument("--src")
@@ -917,6 +931,11 @@ def main() -> None:
             raise SystemExit("mac-app-zip needs --src <CompanyDesk-mac.zip> --file <desk/mac-app> --out <TDHarness-mac.zip>")
         n = mac_app_zip(Path(args.src), Path(args.file), Path(args.out), args.name or "TDHarness")
         sys.stdout.write("MAC_APP_FILES=%s\n" % n)
+        return
+    if args.cmd == "mac-zip-signed":
+        if not args.src:
+            raise SystemExit("mac-zip-signed needs --src <TDHarness-mac.zip>")
+        sys.stdout.write("MAC_ZIP_SIGNED=%d\n" % (1 if mac_zip_signed(Path(args.src)) else 0))
         return
     if args.cmd == "put-zip-archive":
         if not args.src or not args.archive or not args.name or not args.keep:
