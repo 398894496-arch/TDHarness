@@ -3394,7 +3394,7 @@ def chat_assist_once() -> dict:
                         _docs_row(row, people, links, cfg, token, state, ctx[:-1] if words else list(ctx), out)
                     except OSError as e:
                         out["skipped"]["docs-" + type(e).__name__] = out["skipped"].get("docs-" + type(e).__name__, 0) + 1
-                c = chat_assist.candidate(row, CHAT_BOTS)
+                c = chat_assist.candidate(row, CHAT_BOTS, cfg.get("market"))
                 if c is None:
                     continue
                 out["looked"] += 1

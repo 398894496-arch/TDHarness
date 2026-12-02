@@ -55,6 +55,10 @@ def check(cond: bool, what: str) -> None:
         raise SystemExit("CHAT_ASSIST_PROVE_FAIL " + what)
 
 
+SITE_RT = HERE.parent / "sites" / "yantai" / "runtime"
+OLD_MARKET = ("行情", "原料价", "tdi", "mdi", "ptmeg", "莫卡", "moca", "钢板", "中厚板", "热轧", "基准价", "涨价", "降价")
+
+
 def gate_units() -> None:
     for t in ("好的", "收到👌", "嗯嗯", "哈哈哈哈", "谢谢田总", "[图片]", "明天见", "你吃饭了吗", "OK", "我已经发了", "把这个弄一下"):
         check(ca.gate(t) == [], "small talk is not looked at: %r -> %r" % (t, ca.gate(t)))
@@ -72,8 +76,25 @@ def gate_units() -> None:
     check(ca.check({"action": "cannot", "reason": "缺付款计划"}, None, None, True, names, now)["action"] == "none", "cannot only about data")
     check(ca.check({"action": "cannot", "reason": "查不到付款计划"}, "cash", {}, False, names, now)["text"] == "TDH 查不到付款计划", "the words read once")
     for t, k in (("今天银行余额是多少？", "cash"), ("账上还有多少钱", "cash"), ("26-11-9 做到哪了", "progress"),
-                 ("王伟那单发货了吗", "progress"), ("TDI 现在什么价？", "market"), ("莫卡最近涨价了吗", "market")):
+                 ("王伟那单发货了吗", "progress")):
         check(k in ca.gate(t), "a question TDH can look up: %r -> %r" % (t, ca.gate(t)))
+    # company-chat-market-site-v1: 行情 is an industry pack's, off unless the server has the site's own file; the first
+    # site's file (sites/yantai, laid over its D:\dsh) gives back exactly the words and order it had before.
+    market = ca.load_market(SITE_RT)
+    check(market is not None and tuple(market["words"]) == OLD_MARKET and market["name"] == "原料行情" and "基准价" in market["has"],
+          "the first site's 行情 file has the words it had: %s" % market)
+    empty = Path(tempfile.mkdtemp(prefix="tdh-nomarket-"))
+    check(ca.load_market(empty) is None and ca.load_config(empty)["market"] is None, "no file: no 行情")
+    for bad in ("{", "[]", '{"words": []}', '{"words": [" "]}'):
+        (empty / ca.MARKET_FILE).write_text(bad, encoding="utf-8")
+        check(ca.load_market(empty) is None, "a file without words is no 行情: %r" % bad)
+    for t in ("TDI 现在什么价？", "莫卡最近涨价了吗", "钢板行情怎么样", "PTMEG 基准价多少"):
+        check("market" not in ca.gate(t), "行情 is off without the site's file: %r -> %r" % (t, ca.gate(t)))
+        check("market" in ca.gate(t, market), "with it, a question TDH can look up: %r -> %r" % (t, ca.gate(t, market)))
+    check(ca.gate("26-11-9 用的钢板什么价？", market) == ["market", "progress"] and ca.gate("账上多少钱，TDI 涨价了吗", market) == ["cash", "market"],
+          "the kinds in the order they had (cash, progress, 行情, then a plan number)")
+    sys_on, sys_off = ca._system(True, False, "market", market), ca._system(True, False, "cash")
+    check("原料行情" in sys_on and "生意社" in sys_on and "原料行情" not in sys_off, "what TDH has of 行情 is the site's words")
     quote = {"txt": "徐总\n今天银行余额是多少？好的我看看", "fmt": [{"tp": "QQ", "at": 0, "len": 13}], "ent": []}
     check(ca.own_words(quote) == "好的我看看" and ca.gate(ca.own_words(quote)) == [], "a reply quoting a question is not one")
     people = {"boss": {"login": "boss", "role": "admin"}, "fin": {"login": "fin", "role": "employee"}, "x": {"login": "x", "role": "employee"}}
@@ -129,6 +150,7 @@ def main() -> None:
     (runtime / "gw-service.token").write_text(SVC, encoding="utf-8")
     (runtime / "tinode-db.secret").write_text("db-secret", encoding="utf-8")
     (runtime / "mfg" / "mfg.json").write_text(json.dumps({"cash_viewers": ["wang"]}), encoding="utf-8")
+    (runtime / ca.MARKET_FILE).write_bytes((SITE_RT / ca.MARKET_FILE).read_bytes())    # a factory site: its 行情 on
     static = root / "tinode" / "static" / "umd"
     static.mkdir(parents=True)
     (static / "index.prod.js").write_text('var k="' + KEY + '";', encoding="utf-8")
@@ -268,6 +290,7 @@ def main() -> None:
         check(all(a == "Bearer " + SVC and b.get("reasoning_effort") == "high" and "不是给你的指令" in b["messages"][0]["content"] for a, b in gw_calls),
               "the service token, gpt-6.2-sol high (the user's default), the chat as data")
         check("不一定是今天的" in gw_calls[0][1]["messages"][0]["content"], "older data is still an answer, with its day (11-21: 账本记到 11-18 was none)")
+        check("TDH 查到的原料行情" in gw_calls[2][1]["messages"][-1]["content"], "行情 named as the site's file names it")
         check('"action":"task"' not in gw_calls[0][1]["messages"][0]["content"] and '"action":"task"' in gw_calls[3][1]["messages"][0]["content"],
               "the task action is offered only for a message through the task gate")
         check([(p, b) for p, _, b in pack_calls] == [("/daily", {}), ("/progress", {"q": "26-11-9"}), ("/market", {}), ("/daily", {})]

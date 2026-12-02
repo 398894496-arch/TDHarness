@@ -10,7 +10,7 @@ long. 好的、收到、表情、图片、闲聊 never reach a model. A message 
   1. the kinds everyone in that chat may see (资金: admins and the pack's cash_viewers; 生产进度, 行情: everyone),
      none: nothing more;
   2. the data from the extension pack with the service token: 资金 /daily, 生产 /progress (a plan number) or
-     /daily-production, 行情 /market;
+     /daily-production, 行情 /market (only on a server that turned 行情 on: see MARKET_FILE);
   3. one model call (gpt-6.2-sol, high reasoning: the user's default): an answer from the data in a sentence or
      three, or none;
   4. the answer goes into that chat as TDH 助手. In a one-to-one chat Tinode has no third party, so the person asked
@@ -42,15 +42,19 @@ KINDS = {
     "cash": ("余额", "账上", "账户", "资金", "存款", "银行", "多少钱", "承兑", "回款", "到账", "收款", "付款", "流水"),
     "progress": ("进度", "做到哪", "做完", "做好了", "完工", "排产", "产量", "合格", "废品", "在产", "待产", "计划单", "交货", "发货",
                  "出货", "生产"),
-    "market": ("行情", "原料价", "tdi", "mdi", "ptmeg", "莫卡", "moca", "钢板", "中厚板", "热轧", "基准价", "涨价", "降价"),
 }
-KIND_NAMES = {"cash": "资金", "progress": "生产进度", "market": "原料行情"}
+KIND_NAMES = {"cash": "资金", "progress": "生产进度"}
 # What TDH has of each kind, so that an answer it cannot give says what is missing (company-chat-assist-v1, 11-21:
 # 田总 asked "今天有哪些需要付款的事项?" and TDH, with no 付款计划, said nothing at all).
 KIND_HAS = {"cash": "财务拖进 TDH 的银行收付款表：各户余额、某天的收付、大额流水、手上的承兑、付了款没收到票和收了款没开票的金额；"
                     "聊天里认出的付款计划、没对上回单的账单、付款任务卡（「要付的款」）；没有应收账期",
-            "progress": "排产员拖进 TDH 的生产日报、排产明细、计划单：每张计划单做了多少、还差多少、预计哪天做完；没有库存、发货单",
-            "market": "生意社公开基准价（TDI、MDI、PTMEG、莫卡、中厚板、热轧板卷）；不是公司的采购价"}
+            "progress": "排产员拖进 TDH 的生产日报、排产明细、计划单：每张计划单做了多少、还差多少、预计哪天做完；没有库存、发货单"}
+# company-chat-market-site-v1 (2026-12-02): 行情 is an industry pack's (a factory's raw-material prices), not every
+# company's, and its words are that trade's. Off unless this server has runtime/chat-assist-market.json, a file of
+# the site's own layer (never in the base):
+#   {"name": "what it is called", "words": ["a word in a question about it", ...], "has": "what TDH has of it"}
+# With the file, a question with one of its words asks the pack's /market as it always did.
+MARKET_FILE = "chat-assist-market.json"
 ASK = re.compile(r"[?？]|多少|几[个张件天号点吨台套批]|[吗呢么嘛]|啥|什么|哪|怎么|怎样|如何|有没有|是不是|能不能|查一?下|看一?下|"
                  r"发我|给我|告诉|报一?下|统计|汇总|说一?下")
 PLAN = re.compile(r"(?<![\d-])\d{2}-\d{1,2}-\d{1,4}(?![\d-])")
@@ -80,7 +84,21 @@ def load_config(runtime: Path) -> dict:
     out.update({k: v for k, v in (cfg if isinstance(cfg, dict) else {}).items() if k in DEFAULTS})
     if os.environ.get("TDH_PSQL"):
         out["psql"] = os.environ["TDH_PSQL"]
+    out["market"] = load_market(runtime)
     return out
+
+
+def load_market(runtime: Path) -> dict | None:
+    """This server's 行情 (MARKET_FILE), None when it has none: then no message is about 行情."""
+    try:
+        m = json.loads((Path(runtime) / MARKET_FILE).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    words = [re.sub(r"\s+", "", str(w)).lower() for w in (m.get("words") if isinstance(m, dict) else None) or []]
+    words = [w for w in words if w]
+    if not words:
+        return None
+    return {"name": str(m.get("name") or "行情"), "words": words, "has": str(m.get("has") or "")}
 
 
 def load_state(runtime: Path) -> dict:
@@ -108,15 +126,17 @@ def cash_viewers(runtime: Path) -> set:
 
 # -- the gate (no model) -----------------------------------------------------------------------------------------
 
-def gate(text: str) -> list[str]:
+def gate(text: str, market: dict | None = None) -> list[str]:
     """The kinds a message is about, [] when it is not looked at further: data kinds (a question about 资金, 生产进度,
-    行情) and "task" (a time word and a thing to do)."""
+    and 行情 where this server has it: market, from load_market) and "task" (a time word and a thing to do)."""
     t = re.sub(r"\s+", "", str(text or "")).lower()
     if len(t) < SHORT:
         return []
     kinds = []
     if ASK.search(t):
         kinds = [k for k, words in KINDS.items() if any(w in t for w in words)]
+        if market and any(w in t for w in market["words"]):
+            kinds.append("market")
         if PLAN.search(t) and "progress" not in kinds:
             kinds.append("progress")
     if len(t) >= 6 and TIME.search(t) and ACTION.search(t):
@@ -149,7 +169,7 @@ def login_of(tags) -> str:
     return ""
 
 
-def candidate(row: dict, bots) -> dict | None:
+def candidate(row: dict, bots, market: dict | None = None) -> dict | None:
     """A new message from the database, if it is one to look at: who wrote it, who is in that chat, its words, kinds."""
     head = row.get("head") if isinstance(row.get("head"), dict) else {}
     if head.get("tdh_ai") or head.get("tdh_ai_ok") or head.get("tdh_card") or head.get("replace") or head.get("webrtc"):
@@ -158,7 +178,7 @@ def candidate(row: dict, bots) -> dict | None:
     if not sender or sender in bots:
         return None
     text = own_words(row.get("content"))
-    kinds = gate(text)
+    kinds = gate(text, market)
     if not kinds:
         return None
     members = sorted({login_of(t) for t in row.get("member_tags") or []} - {""} - set(bots))
@@ -197,14 +217,17 @@ def pack_data(cfg: dict, token: str, kind: str, text: str, timeout: float = 30) 
         return None
 
 
-def _system(with_data: bool, with_task: bool, kind: str | None = None) -> str:
+def _system(with_data: bool, with_task: bool, kind: str | None = None, market: dict | None = None) -> str:
+    names, has = dict(KIND_NAMES), dict(KIND_HAS)
+    if market:
+        names["market"], has["market"] = market["name"], market["has"] or "下面给的数据"
     acts = []
     if with_data:
         acts.append('这句话在问下面给的数据（数据不一定是今天的：照样用最新的回答，写明是哪天的）：{"action":"answer","answer":"一到三句中文，'
                     '先说数字或结论，写明数据是哪天的，不推测，不客套，不超过150字"}')
         acts.append('这句话在要%s方面的信息（比如问余额、收付、今天要付哪些款），但下面的数据里没有答案（TDH 的%s只有：%s）：'
                     '{"action":"cannot","reason":"一句话：查不到什么、缺什么资料、该谁拖进 TDH 对话，不超过60字"}' % (
-                        KIND_NAMES.get(kind or "", "数据"), KIND_NAMES.get(kind or "", "数据"), KIND_HAS.get(kind or "", "下面给的数据")))
+                        names.get(kind or "", "数据"), names.get(kind or "", "数据"), has.get(kind or "", "下面给的数据")))
     if with_task:
         acts.append('这句话说的是一件要人去做、而且能看出谁来做的事——派活（让某人做某事）、自己答应的事、约好的时间点（开会、交货、'
                     '来厂验货、付款等）：{"action":"task","type":"派活或答应或约定","owner":"负责人，必须是聊天成员里的一个名字",'
@@ -227,9 +250,11 @@ def decide(cfg: dict, token: str, asker: str, text: str, context: list, members:
         now.strftime("%Y-%m-%d"), WEEK[now.weekday()], now.strftime("%H:%M"), "、".join(members), asker, text,
         "\n".join("- " + c for c in context[-4:]) or "（没有）")
     if kind and data is not None:
-        user += "\n\nTDH 查到的%s（JSON）：\n%s" % (KIND_NAMES.get(kind, kind), json.dumps(data, ensure_ascii=False)[:9000])
+        name = (cfg.get("market") or {}).get("name") if kind == "market" else None
+        user += "\n\nTDH 查到的%s（JSON）：\n%s" % (name or KIND_NAMES.get(kind, kind), json.dumps(data, ensure_ascii=False)[:9000])
     body = {"model": cfg["model"], "temperature": 0,
-            "messages": [{"role": "system", "content": _system(bool(kind and data is not None), with_task, kind)}, {"role": "user", "content": user}]}
+            "messages": [{"role": "system", "content": _system(bool(kind and data is not None), with_task, kind, cfg.get("market"))},
+                         {"role": "user", "content": user}]}
     if cfg.get("effort"):
         body["reasoning_effort"] = cfg["effort"]
     req = urllib.request.Request(cfg["gateway"].rstrip("/") + "/v1/chat/completions", data=json.dumps(body).encode("utf-8"), method="POST")

@@ -94,6 +94,8 @@ jobs:
         run: python scripts/prove-site-brand.py
       - name: The company AGENTS.md template is no customer's (company-agents-generic-v1)
         run: python scripts/prove-company-agents.py
+      - name: The base names no customer, its city or its trade (company-base-neutral-v1)
+        run: python scripts/prove-base-neutral.py
       - name: Prove the company-share rights (throwaway accounts; fails if the share opens again)
         if: runner.os == 'Windows'
         shell: powershell
