@@ -4,6 +4,13 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02.2
+
+**TDH 运营版自动跟上各家客户发的新版**
+- 用户：「客户端更新以后 我的运营版也会自动更新！」。运营版的界面和 AI 本来就跑在客户服务器上，服务器发版后已经是新的；要补的是这台 Mac 上那家的包（登录、中转、连接）。原来经网关入口不查更新（入口不放行 `/client/` 下载），只能手动「换安装包」。现在（`company-operator-update-v1`）：进了一家、登录好以后，运营版在后台经那家的网关入口向服务器工作台要发版的 `version.json`、`version.sig`，和本机那家包的版本标记比；不一样就下载新的 Mac 包，用旧包里的 `pack-sign.pub` 验签（和员工一键更新同一套），大小、sha256 必须和签名里一致，公司根证书必须和旧包一样，放好等着；下次进这家时一步换上再启动。不弹窗，不打断正在用的这家；之后每 6 小时再查一次。客户列表上会写「这家发了新版客户端，已经下好，这次进入就换上」，每家后面显示客户端标记。
+- 下载要登录：服务器工作台（`server/desk_hub.js`）加了 `/desk-hub/_hub/pack/version.json`、`version.sig`、`CompanyDesk-mac.zip` 三条，只给已登录、在 `desk-hub-users.json` 里的人，原样给发版目录里的这三个文件，别的一概不给。云入口本来就放行 `/desk-hub/`，入口配置不用改，`/client/` 照旧不开到公网。员工的客户端行为不变。
+- 要生效：那家服务器升到这一版（2026.12.02.2 及以后）（工作台有这三条路），运营版换成这一版的「TDH 运营版.app」。旧服务器上运营版查不到新版，照旧手动「换安装包」。
+- 证明：`scripts/prove-operator-update.js`（CI：真的工作台和真签名，谁能取、取到的一字不差；运营版的校验和换包在源码里都在；员工外壳没有多出东西）；`scripts/prove-operator-update.sh`（本机：真包、真工作台、假入口，「服务器标记变了 → 运营版下载校验后换包 → 用新包启动到工作台」，以及签名不对、zip 被换、别家的包、不在名单、入口证书不对都不换）。
 ## 2026.12.02.1
 
 **Mac：在 dmg 里双击就能装好；dmg 窗口有「拖到这里安装」；zip 版不再「已损坏」**
