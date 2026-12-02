@@ -4,6 +4,14 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02.4
+
+**公司说明模板不再是某一家的：新客户的助手不会把别家的业务当成自己的**
+- 用户（BIGDAY 验收）：助手介绍公司时说的是另一家客户的业务。装机时 `scripts/setup-server.ps1` 把 `server/company-root/AGENTS.md` 放到公司盘根目录（每次对话都读它），这份模板写的是第一家客户的能力清单（聚氨酯筛板报价、排产、原料行情、内外销利润），婚礼策划公司的助手就说「我们公司做聚氨酯筛板」。
+- 模板改成通用的（`company-agents-generic-v1`）：「公司」一节是占位，装机后换成这家的介绍；还没换时助手说公司介绍还没录入，不猜、不拿别家的说。能力表只留各家都有的；ERP、邮箱写明开通了才介绍；工厂的报价、排产、原料行情、财务对账归行业扩展包，装了的那家在自己的这份里加。各家服务器上已有的这份不动（装机只在没有时放）。
+- 邮箱技能的例子不再用某一家的产品名。
+- 证明：`scripts/prove-company-agents.py`（CI）：模板里没有任何一家客户的名字和行业词，有「公司」占位，身份几条还在，装机仍只在没有时放。
+
 ## 2026.12.02.3
 
 **把烟台服务器上一直没进仓库的改动合回来（和烟台在用的版本对齐）**
