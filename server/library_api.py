@@ -274,6 +274,10 @@ def start_worker(runtime: Path, company: Path) -> str:
             py = ""
     if not py or not Path(py).exists():
         return "no-python"
+    try:
+        lock.write_text("starting", encoding="utf-8")  # taken before the start, so a second call right after waits
+    except OSError:
+        pass
     script = Path(__file__).with_name("library_ingest.py")
     kw = {}
     if os.name == "nt":

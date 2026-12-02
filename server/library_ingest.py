@@ -131,6 +131,71 @@ def paint_out(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
 
 
+def big_mark(mask: np.ndarray) -> bool:
+    """A mark OpenCV's inpainting cannot fill without a visible smear (BIGDAY test, 2026-12-03: a signature across the
+    grass came out as a blurred patch): more than 0.4% of the picture, or any part taller than 2.5% of it."""
+    h, w = mask.shape[:2]
+    if (mask > 0).mean() > 0.004:
+        return True
+    n, _, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8))
+    return any(stats[i, cv2.CC_STAT_HEIGHT] > 0.025 * h for i in range(1, n))
+
+
+def repaint(runtime: Path, cfg: dict, rgb: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
+    """Fill a big mark with the site's image model (the same edit with a mask the 局部修改 tool uses), on a crop
+    around it, and put back only the masked pixels (feathered): the rest of the picture is not touched."""
+    try:
+        token = (Path(runtime) / "gw-service.token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    h, w = mask.shape[:2]
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        return None
+    x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+    mw, mh = x1 - x0 + 1, y1 - y0 + 1
+    pad = int(max(mw, mh) * 0.6) + 48
+    cx0, cy0 = max(0, x0 - pad), max(0, y0 - pad)
+    cx1, cy1 = min(w, x1 + pad + 1), min(h, y1 + pad + 1)
+    crop = rgb[cy0:cy1, cx0:cx1]
+    cmask = mask[cy0:cy1, cx0:cx1]
+    ch, cw = crop.shape[:2]
+    r = cw / ch
+    size = (1536, 1024) if r > 1.2 else (1024, 1536) if r < 0.83 else (1024, 1024)
+    src = cv2.resize(crop, size, interpolation=cv2.INTER_CUBIC)
+    m = cv2.resize(cmask, size, interpolation=cv2.INTER_NEAREST)
+    rgba = np.dstack([np.zeros(size[::-1] + (3,), np.uint8), np.where(m > 0, 0, 255).astype(np.uint8)])  # transparent = change
+
+    def data_url(arr: np.ndarray, fmt: str) -> str:
+        buf = io.BytesIO()
+        Image.fromarray(arr).save(buf, fmt, **({"quality": 92} if fmt == "JPEG" else {}))
+        return ("data:image/jpeg;base64," if fmt == "JPEG" else "data:image/png;base64,") + base64.b64encode(buf.getvalue()).decode()
+    body = {"prompt": "Remove the watermark, signature, logo or caption text inside the transparent area of the mask and "
+                      "restore what would naturally be behind it (grass, fabric, flowers, wood, sky, wall), matching the "
+                      "surrounding texture, light and colour, so it looks untouched. Do not add any object or text. "
+                      "Everything outside the mask stays exactly as it is.",
+            "image": data_url(src, "JPEG"), "mask": data_url(rgba, "PNG"), "n": 1,
+            "aspect_ratio": "3:2" if size[0] > size[1] else "2:3" if size[1] > size[0] else "1:1"}
+    gw = (cfg.get("gateway") or "http://127.0.0.1:8450").rstrip("/")
+    req = urllib.request.Request(gw + "/images", data=json.dumps(body).encode("utf-8"), method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Authorization", "Bearer " + token)
+    try:
+        with _OPEN.open(req, timeout=200) as resp:
+            j = json.loads(resp.read().decode("utf-8", "replace"))
+        f = (j.get("files") or [{}])[0]
+        out = np.asarray(Image.open(io.BytesIO(base64.b64decode(f.get("b64") or ""))).convert("RGB"))
+    except Exception as e:  # noqa: BLE001
+        log("REPAINT failed", str(e)[:160])
+        return None
+    back = cv2.resize(out, (cw, ch), interpolation=cv2.INTER_AREA)
+    soft = cv2.GaussianBlur(cv2.dilate(cmask, np.ones((9, 9), np.uint8)), (0, 0), 4).astype(np.float32)[..., None] / 255.0
+    merged = (back.astype(np.float32) * soft + crop.astype(np.float32) * (1 - soft)).astype(np.uint8)
+    res = rgb.copy()
+    res[cy0:cy1, cx0:cx1] = merged
+    return res
+
+
 # ---- 4: size ------------------------------------------------------------------------------------------------------
 def upscale(im: Image.Image, target_short: int, esrgan: str) -> tuple[Image.Image, str]:
     w, h = im.size
@@ -267,7 +332,14 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
         rgb = np.asarray(im)
         mask, words = watermark_mask(rgb, tags.get("watermarks") if isinstance(tags.get("watermarks"), list) else None)
         if words:
-            rgb = paint_out(rgb, mask)
+            fixed = repaint(runtime, cfg, rgb, mask) if big_mark(mask) else None
+            if fixed is not None:
+                rgb = fixed
+                notes["watermark_how"] = "改图模型重画"
+            else:
+                rgb = paint_out(rgb, mask)
+                if big_mark(mask):
+                    notes["watermark_how"] = "OpenCV 修补（大水印，可能看得出）"
             notes["watermark"] = words
         im = Image.fromarray(rgb)
         im, how = upscale(im, int(cfg["target_short"]), str(cfg.get("esrgan") or ""))
@@ -381,11 +453,18 @@ def run_once(runtime: Path, company: Path) -> int:
             jobs = sorted(q.glob("*.json"))
             if not jobs:
                 break
-            jp = jobs[0]
+            # Claim the job by renaming it: a second worker (two people sent pictures at once) skips it.
+            src = jobs[0]
+            jp = src.with_suffix(".working")
+            try:
+                src.rename(jp)
+            except OSError:
+                time.sleep(1)
+                continue
             try:
                 job = json.loads(jp.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                jp.rename(done / (jp.name + ".bad"))
+                jp.rename(done / (src.name + ".bad"))
                 continue
             results = []
             for f in job.get("files", []):
@@ -396,7 +475,7 @@ def run_once(runtime: Path, company: Path) -> int:
                 n += 1
             job["results"] = results
             job["finished"] = int(time.time())
-            (done / jp.name).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+            (done / src.name).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
             jp.unlink(missing_ok=True)
         n += retry_pending(con, runtime, company, cfg, tax, lock)
     finally:
