@@ -35,12 +35,12 @@ whenToUse: 设计意向, 意向书, 找灵感, 找素材, 搜素材, 婚礼风�
 
 ## 3. 搜
 
-一次搜一个关键词，看完结果再搜下一个。
+一次搜一个关键词，看完结果再搜下一个。搜索、看详情、下载都带 `--window background`：Chrome 在后台窗口里跑，不弹到前面打扰人（很多同事不熟电脑，突然弹出一堆小红书页面会以为出错了）；只有登录（`opencli xiaohongshu login`）要让他扫码，才在前台。
 
-- 小红书（主力）：`opencli xiaohongshu search "<关键词>" --limit 20 --sort most-collected --note-type image -f json`。收藏多的更有参考价值；要新一点的加 `--publish-time half-year`。结果有标题、作者、点赞、发布时间、链接（链接带 token，后面看详情和下载都用它）。
-- 看一条的详情（正文、话题、互动）：`opencli xiaohongshu note "<链接>" -f json`。
-- Pinterest（这台电脑能打开 Pinterest 时）：`opencli pinterest search-pins "<英文关键词>" --limit 25 -f json`，结果自带图片地址。
-- 抖音（要动态的场景、灯光、走位时）：`opencli douyin search "<关键词>" --limit 10 -f json`。
+- 小红书（主力）：`opencli xiaohongshu search "<关键词>" --limit 20 --sort most-collected --note-type image --window background -f json`。收藏多的更有参考价值；要新一点的加 `--publish-time half-year`。结果有标题、作者、点赞、发布时间、链接（链接带 token，后面看详情和下载都用它）。
+- 看一条的详情（正文、话题、互动）：`opencli xiaohongshu note "<链接>" --window background -f json`。
+- Pinterest（这台电脑能打开 Pinterest 时）：`opencli pinterest search-pins "<英文关键词>" --limit 25 --window background -f json`，结果自带图片地址。
+- 抖音（要动态的场景、灯光、走位时）：`opencli douyin search "<关键词>" --limit 10 --window background -f json`。
 - 搜不到或报错：换个说法再搜一次；还不行就如实告诉他，不要编链接、标题和数据。
 
 ## 4. 挑
@@ -55,7 +55,7 @@ whenToUse: 设计意向, 意向书, 找灵感, 找素材, 搜素材, 婚礼风�
 
 素材放在公司盘这位新人的文件夹：`设计意向/<新人名字>/素材/<区>/`。
 
-- 下载图片：`opencli xiaohongshu download "<链接>" --output "<文件夹>"`（Pinterest 是 `opencli pinterest download <pin> --output "<文件夹>"`）。
+- 下载图片：`opencli xiaohongshu download "<链接>" --output "<文件夹>" --window background`（Pinterest 是 `opencli pinterest download <pin> --output "<文件夹>"`）。
 - 工作台上的人（`doctor` 的结果里有 `shareRoot`）：下载在他自己的电脑上执行，`--output` 写**他电脑上**的公司盘位置：`shareRoot` + 公司盘里的相对路径。例如服务器上是 `D:\dsh\company\emp-xxx\设计意向\张三李四\素材\仪式区`，`serverShare` 是 `D:\dsh\company`，`shareRoot` 是 `/Users/xxx/company`，就写 `/Users/xxx/company/emp-xxx/设计意向/张三李四/素材/仪式区`。
 - `shareRoot` 是空的（他电脑没挂公司盘）：先只做清单（带链接），告诉他图片要在公司盘挂上后再下。
 
