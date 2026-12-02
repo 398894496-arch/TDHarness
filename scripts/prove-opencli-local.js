@@ -124,7 +124,8 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
   const relay = src("desk/pack/common/desk-hub-relay.js");
   for (const s of ['"/_hub/local/next"', '"/_hub/local/result"', "local.remoteAllowed(job.argv)", 'req.url === "/company/opencli/local"', "localLoop().catch"]) assert.ok(relay.includes(s), "relay: " + s);
   const cmd = src("desk/pack/win/bin/opencli.cmd");
-  assert.ok(/^@if defined TDH_DESK_HUB "%~dp0\.\.\\node\\node\.exe" "%~dp0\.\.\\opencli-remote\.js" %\* & exit \/b$/m.test(cmd), "opencli.cmd goes remote on a server desk");
+  assert.ok(cmd.includes('@if defined TDH_DESK_HUB (set "TDH_OCL_ENTRY=%~dp0..\\opencli-remote.js")') && /^@"%~dp0\.\.\\node\\node\.exe" "%TDH_OCL_ENTRY%" %\*$/m.test(cmd.trim().split("\n").pop()), "opencli.cmd goes remote on a server desk; node runs last");
+  assert.ok(!cmd.split("\n").filter((l) => !/^@rem\b/i.test(l)).some((l) => /exit \/b/i.test(l)), "no EXIT /B: it dropped node's exit code");
   assert.ok(!/^:/m.test(cmd) && !/[^\x09\x0a\x0d\x20-\x7e]/.test(cmd), "opencli.cmd: no labels, ASCII");
   const hubSrc = src("server/desk_hub.js");
   assert.ok(hubSrc.includes('TDH_DESK_HUB: "http://127.0.0.1:" + CFG.port + CFG.prefix'), "the hub tells its kernels where it is");
