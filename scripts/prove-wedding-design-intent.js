@@ -30,7 +30,7 @@ const spec = {
     { groups: [{ title: "仪式参考", items: P.concat(P).map((p, i) => ({ image: p, label: "元素" + i })) }] },
     { groups: [{ title: "空的", items: [{ image: path.join(tmp, "missing2.jpg"), label: "x" }] }] },
     { divider: "· 主仪式区设计元素" },
-    { subtitle: "大型拱门架构", groups: [{ title: "设计方向", items: [{ image: P[6], label: "白色拱门" }] }] },
+    { subtitle: "大型拱门架构", groups: [{ title: "设计方向", items: [{ image: P[6], label: "白色拱门", focus: "30% 40%", zoom: 1.6 }, { image: P[7], label: "花艺", focus: "999% x", zoom: 9 }] }] },
   ],
   end: { qr: pic("qr") },
 };
@@ -46,6 +46,8 @@ assert.ok(!html.includes("<script>x</script>") && html.includes("&lt;script&gt;x
 assert.ok(html.includes("<figcaption>·指示标识</figcaption>") && html.includes("<figcaption>·原木迎宾牌</figcaption>"), "one ·label under each picture, never two dots");
 assert.strictEqual((html.match(/<h3>/g) || []).length, 4, "group titles: 指引参考, 签到参考, 仪式参考, 设计方向");
 assert.ok(html.includes('<div class="divider">· 主仪式区设计元素</div>') && html.includes('<div class="sub">大型拱门架构</div>'), "a section page; a direction named top right");
+assert.ok(html.includes("object-position:30% 40%;transform-origin:30% 40%;transform:scale(1.60)"), "the element framed: focus and zoom");
+assert.ok(html.includes("object-position:50% 50%;transform-origin:50% 50%;transform:scale(3.00)"), "a bad focus falls back to the middle, zoom at most 3");
 const ceremony = html.slice(html.indexOf("<h3>仪式参考</h3>"));
 assert.strictEqual((ceremony.slice(0, ceremony.indexOf("</section>")).match(/<figure>/g) || []).length, 6, "at most six pictures in a group");
 assert.ok(!html.includes("missing") && !html.includes("no-site") && !html.includes(">bad<"), "what is not there is left out, not invented");
@@ -53,7 +55,7 @@ for (const s of ["studio.example", "est 2000", "STUDIO", "<span>wedding</span>"]
 const js = fs.readFileSync(path.join(DIR, "make-pdf.js"), "utf8");
 assert.ok(!/bigday|big day|一通达|壹通达|廣州|珠海/i.test(js), "no company in the script");
 const skill = fs.readFileSync(path.join(DIR, "SKILL.md"), "utf8");
-for (const s of ["设计意向是什么", "视觉方向确认书", "只用真实照片", "不用 AI 生成", "元素短标签", "按区域组织", "不放座位图", "方向", "一定是 PDF", "make-pdf.js", "审美档案", "不要把案例 PDF 渲染成图片"]) {
+for (const s of ["设计意向是什么", "视觉方向确认书", "只用真实照片", "不用 AI 生成", "元素短标签", "按区域组织", "不放座位图", "方向", "截取有价值的部分", "只截取、不改图", "一定是 PDF", "make-pdf.js", "审美档案", "不要把案例 PDF 渲染成图片"]) {
   assert.ok(skill.includes(s), "the skill says: " + s);
 }
 fs.rmSync(tmp, { recursive: true, force: true });

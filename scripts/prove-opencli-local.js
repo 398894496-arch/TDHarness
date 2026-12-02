@@ -90,6 +90,7 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
 
   // 2. opencli-remote.js against a stand-in hub
   let mode = "ok";
+  let sentCollect = null;
   const hub = http.createServer((req, res) => {
     const c = []; req.on("data", (x) => c.push(x));
     req.on("end", () => {
@@ -98,6 +99,7 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
       assert.strictEqual(req.url, "/desk-hub/_hub/local/run");
       if (mode === "none") { res.writeHead(409, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ok: false, error: "no-relay", hint: "你电脑上的 TDH 现在没开" })); return; }
       if (b.op === "status") { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ok: true, code: 0, status: { state: "connected", extensionDir: "C:\\Users\\a\\TDH浏览器扩展\\opencli" } })); return; }
+      if (mode === "files") { sentCollect = b.collect; res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ok: true, code: 0, stdout: "done", stderr: "", files: [{ name: "note/1.jpg", b64: Buffer.from("JPG1").toString("base64") }, { name: "../../evil.jpg", b64: "eA==" }] })); return; }
       res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ok: true, code: 5, stdout: "OUT " + b.argv.join(" "), stderr: "ERR" }));
     });
   });
@@ -114,6 +116,14 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
   assert.ok(a1.code === 5 && a1.out === "OUT xiaohongshu search 花艺" && a1.err === "ERR", JSON.stringify(a1));
   const a2 = await runR(["--tdh-status"]);
   assert.ok(a2.code === 0 && JSON.parse(a2.out).state === "connected", JSON.stringify(a2));
+  // company-opencli-collect-v1: a download comes back and is written under the folder asked for, nothing outside it.
+  const dest = path.join(tmp, "server-share", "设计意向", "张三李四", "素材", "仪式区");
+  mode = "files";
+  const a4 = await runR(["xiaohongshu", "download", "https://www.xiaohongshu.com/explore/x?xsec_token=t", "--output", dest]);
+  assert.ok(a4.code === 0 && /SAVED /.test(a4.out), JSON.stringify(a4));
+  assert.ok(fs.existsSync(path.join(dest, "note", "1.jpg")) && fs.readFileSync(path.join(dest, "note", "1.jpg"), "utf8") === "JPG1", "written under the folder asked for");
+  assert.ok(!fs.existsSync(path.join(tmp, "server-share", "evil.jpg")) && !fs.existsSync(path.join(dest, "..", "evil.jpg")), "a name with .. stays inside the folder");
+  assert.ok(sentCollect === true, "asked the computer to send the files back");
   mode = "none";
   const a3 = await runR(["doctor"]);
   assert.ok(a3.code === 3 && /没开/.test(a3.err), JSON.stringify(a3));

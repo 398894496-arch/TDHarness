@@ -680,12 +680,13 @@ async function localRoute(req, res, login, p) {
   }
   if (p === "/_hub/local/result" && req.method === "POST") {
     L.seen = Date.now();
-    const b = await readBody(req, 9 * 1024 * 1024);
+    const b = await readBody(req, 72 * 1024 * 1024); // company-opencli-collect-v1: downloaded pictures come back here
     const hit = b && typeof b.id === "string" ? L.pending.get(b.id) : null;
     if (!hit) { fail(res, 404, "no-such-call", ""); return; }
     L.pending.delete(b.id);
     clearTimeout(hit.timer);
-    hit.done(200, { ok: true, code: Number(b.code) || 0, stdout: String(b.stdout || ""), stderr: String(b.stderr || ""), status: b.status && typeof b.status === "object" ? b.status : undefined, refused: b.refused ? String(b.refused) : undefined });
+    const files = Array.isArray(b.files) ? b.files.filter((f) => f && typeof f.name === "string" && typeof f.b64 === "string").slice(0, 200) : undefined;
+    hit.done(200, { ok: true, code: Number(b.code) || 0, stdout: String(b.stdout || ""), stderr: String(b.stderr || ""), status: b.status && typeof b.status === "object" ? b.status : undefined, refused: b.refused ? String(b.refused) : undefined, files });
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -714,7 +715,7 @@ async function localRoute(req, res, login, p) {
       timer: setTimeout(() => { if (L.pending.delete(id)) { log("LOCAL_TIMEOUT", login, op); fail(res, 504, "timeout", "你电脑上这一步没在时间内做完。"); } }, timeoutMs + 20000),
     });
     res.on("close", () => { const hit = L.pending.get(id); if (hit && res.destroyed) { clearTimeout(hit.timer); L.pending.delete(id); } });
-    L.queue.push({ id, op, argv: op === "status" ? [] : argv, timeoutMs });
+    L.queue.push({ id, op, argv: op === "status" ? [] : argv, timeoutMs, collect: op === "run" && b.collect === true });
     log("LOCAL_RUN", login, op, op === "run" ? String(argv[0] || "") : "");
     localGive(L);
     return;
@@ -1231,6 +1232,14 @@ async function selftest() {
     assert.strictEqual(got.status, 200);
     const gj = JSON.parse(got.body);
     assert.ok(gj.ok && gj.code === 3 && gj.stdout === "OUT" && gj.stderr === "ERR", "the relay's answer comes back as it was: " + got.body);
+    // company-opencli-collect-v1: a download asks the relay to send the files back; they come back to the kernel.
+    const next2 = get("/desk-hub/_hub/local/next", A);
+    await new Promise((r) => setTimeout(r, 100));
+    const run2 = postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["xiaohongshu", "download", "u", "--output", "D:/x"], collect: true, timeoutMs: 5000 });
+    const job2 = JSON.parse((await next2).body);
+    assert.strictEqual(job2.collect, true, "collect passed to the relay");
+    await postT("/desk-hub/_hub/local/result", A, { id: job2.id, code: 0, files: [{ name: "a.jpg", b64: "QQ==" }] });
+    assert.deepStrictEqual(JSON.parse((await run2).body).files, [{ name: "a.jpg", b64: "QQ==" }], "the files come back to the kernel");
     assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: [] })).status, 400, "no command");
     assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "shell", argv: ["ls"] })).status, 400, "only run, status and open");
     assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "open", argv: ["file:///etc/passwd"] })).status, 400, "open: web addresses only");

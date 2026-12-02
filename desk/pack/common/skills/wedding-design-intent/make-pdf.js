@@ -20,7 +20,7 @@
 //                "lines": ["两三句短句"], "photos": ["…/a.jpg", "…/b.jpg"] },
 //   "palette": { "colors": [{ "hex": "#2f3b26", "label": "可省" }], "photos": ["…"] },
 //   "layout":  { "photo": "…/site.jpg", "note": "可省" },
-//   "pages":   [ { "groups": [ { "title": "指引参考", "items": [{ "image": "…/1.jpg", "label": "指示标识" }] },
+//   "pages":   [ { "groups": [ { "title": "指引参考", "items": [{ "image": "…/1.jpg", "label": "指示标识", "focus": "35% 40%", "zoom": 1.6 }] },
 //                              { "title": "签到参考", "items": [ … ] } ] },
 //                { "subtitle": "大型拱门架构", "groups": [ { "title": "设计方向", "items": [ … ] } ] },   ← one direction, named top right
 //                { "divider": "· 主仪式区设计元素" } ],                                                   ← a section page
@@ -59,11 +59,21 @@ function frame(spec, inner, cls) {
     esc(b.footerCenter || "") + "</b><small>" + esc(b.footerSub || "") + "</small></div><i>" + esc(b.footerRight || "") + "</i></footer></section>";
 }
 
+// The part of a picture that matters (the user, 2026-12-02: 「截取有用和有价值的部分」): focus = where that element is in
+// the picture (x% y%), zoom = how much to enlarge it (1–3); the picture itself is not altered.
+function framed(x) {
+  if (!isPic(x.image)) return "";
+  const f = /^\s*(\d{1,3}(?:\.\d+)?)%\s+(\d{1,3}(?:\.\d+)?)%\s*$/.exec(String(x.focus || ""));
+  const pos = f ? Math.min(100, +f[1]) + "% " + Math.min(100, +f[2]) + "%" : "50% 50%";
+  const z = Math.min(3, Math.max(1, Number(x.zoom) || 1));
+  return '<div class="pic"><img src="' + fileUrl(x.image) + '" style="object-position:' + pos + ";transform-origin:" + pos + (z > 1 ? ";transform:scale(" + z.toFixed(2) + ")" : "") + '"></div>';
+}
+
 function group(g) {
   const items = (Array.isArray(g.items) ? g.items : []).filter((x) => x && isPic(x.image)).slice(0, 6);
   if (!items.length) return "";
   return '<div class="group"><h3>' + esc(g.title || "") + '</h3><div class="row">' +
-    items.map((x) => '<figure>' + img(x.image) + (x.label ? "<figcaption>·" + esc(String(x.label).replace(/^[·・\s]+/, "")) + "</figcaption>" : "") + "</figure>").join("") +
+    items.map((x) => '<figure>' + framed(x) + (x.label ? "<figcaption>·" + esc(String(x.label).replace(/^[·・\s]+/, "")) + "</figcaption>" : "") + "</figure>").join("") +
     "</div></div>";
 }
 
@@ -146,8 +156,10 @@ footer .mid small { font-size: 14px; letter-spacing: 3px; }
 .palette .dot { text-align: center; } .palette .dot span { display: block; width: 110px; height: 110px; border-radius: 50%; }
 .palette .dot small { display: block; font-size: 16px; color: #888; margin-top: 8px; }
 .row { flex: 1; display: flex; gap: 14px; min-height: 0; }
-figure { flex: 1 1 0; margin: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+figure { flex: 1 1 0; margin: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 figure img { width: 100%; flex: 1; min-height: 0; object-fit: cover; display: block; }
+figure .pic { flex: 1; min-height: 0; overflow: hidden; display: flex; }
+figure .pic img { width: 100%; height: 100%; }
 figcaption { text-align: center; font-size: 22px; color: #333; padding-top: 14px; height: 50px; }
 .layout { flex: 1; display: flex; flex-direction: column; align-items: center; min-height: 0; }
 .layout img { flex: 1; min-height: 0; max-width: 100%; object-fit: contain; }
