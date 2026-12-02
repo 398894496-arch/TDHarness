@@ -11,6 +11,7 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - 电脑端界面（`desk/plugins/company-shell`）：设置只留「通用设置 / 账号 / 同事 / 人员」，通用设置去掉权限和代码工作视图，头像菜单不再有「插件」；附件要求存进知识库时，没存完不收尾（`company-kb-save-check-v1`）。
 - 服务器工作台中转（`desk/pack/common/desk-hub-relay.js`）：工件「打开」用这台电脑自己的默认程序（`company-local-open-v1`）；聊天里的截图在这台电脑上截（`company-chat-shot-local-v1`）。
 - 人员服务（`server/people-api.py`）：手机在前台也算在线（`company-phone-presence-v1`）；手机 App 的更新提示（`company-phone-update-v1`）。另有聊天网页、日报、知识库整理与检索、任务卡、权限整理、站点补丁的同批改动。
+- 聊天页（`server/chat/tdh-web`）：烟台服务器上直接改在装好的文件里、没回到源文件的几处补回来：右上角「+」里有「通讯录」和「发起群聊」（`company-chat-plus-menu-v1`，窄栏没有左侧导航，从这里进通讯录、再「‹ 消息」回来）；聊天里的截图点开能放大、拖动、保存（`company-chat-viewer-zoom-v1`）；点开的聊天红点不消（`company-chat-read-race-v1`）；AI 卡片点「不用」不再算成「用」（`company-chat-ai-no-v1`）。
 - 证明：`prove-site-brand.py`、`prove-chat-auth.py`、`prove-kb-organize.py`、`prove-drawing-watch.py`、`prove-operator-entry.js`、`prove-krouter-semantic.js`、`prove-krouter-memory.js` 本地已过。
 
 ## 2026.12.02.2
