@@ -593,6 +593,23 @@
 		bump();
 		focusInput();
 	}
+	// company-chat-pend-fit-v1: what is dropped on the box. A file from the computer comes as files; a picture dragged
+	// out of another app or a page often comes as an item only, or only as its address — fetched here when it can be.
+	function dropIn(name, dt) {
+		if (!dt) return;
+		let list = Array.from(dt.files || []);
+		if (!list.length) list = Array.from(dt.items || []).filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter(Boolean);
+		if (list.length) { addPending(name, list); return; }
+		const html = dt.getData("text/html") || "";
+		const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
+		const src = (m && m[1]) || (dt.getData("text/uri-list") || "").split(/\r?\n/).find((l) => l && l.charAt(0) !== "#") || "";
+		if (!/^(data:image\/|blob:|https?:)/i.test(src)) { if (src || html) toast("这个拖不进来：先复制它，再在这里粘贴"); return; }
+		fetch(src).then((r) => (r.ok ? r.blob() : null)).then((b) => {
+			if (!b || !/^image\//.test(b.type)) { toast("这张图拖不进来：在图上右键「复制图片」，再在这里粘贴"); return; }
+			const ext = (b.type.split("/")[1] || "png").replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "");
+			addPending(name, [new File([b], "图片." + ext, { type: b.type })]);
+		}).catch(() => toast("这张图拖不进来：在图上右键「复制图片」，再在这里粘贴"));
+	}
 	function dropPending(name, i) {
 		const cur = S.pending[name] || [];
 		const gone = cur.splice(i, 1)[0];
@@ -1675,7 +1692,7 @@
 		const dropProps = {
 			onDragOver: (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) { e.preventDefault(); setDrop(true); } },
 			onDragLeave: () => setDrop(false),
-			onDrop: (e) => { e.preventDefault(); setDrop(false); addPending(t.name, e.dataTransfer.files); },
+			onDrop: (e) => { e.preventDefault(); setDrop(false); dropIn(t.name, e.dataTransfer); },
 		};
 		return h("div", Object.assign({ className: "composer" + (drop ? " drop" : "") + (pend.length ? " has-pend" : "") }, dropProps),
 			panel === "emoji" ? h("div", { className: "emoji", onMouseLeave: () => setPanel(null) }, EMOJI.map((em) => h("button", { key: em, onClick: () => { set(text + em); setPanel(null); focusInput(); } }, em))) : null,

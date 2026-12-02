@@ -5,6 +5,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { URL } from "node:url";
+import { open as openP, readdir as readdirP, readFile as readFileP, stat as statP } from "node:fs/promises";
+import { zstdDecompressSync } from "node:zlib";
+import { randomUUID } from "node:crypto";
 import { watchVideo } from "./video-watch.js";
 import { kernelWatchCutover, kernelWatchPlug, kernelWatchPublish, kernelWatchSnapshot, kernelWatchUpgrade } from "./kernel-watch.js";
 import { startChatRelay, systemNotify } from "./chat-relay.js";
@@ -1436,13 +1439,16 @@ function registerPriorWorkTool(ctx) {
 export function kbSaveBody(args) {
 	const a = args || {};
 	const body = { zone: String(a.zone || ""), folder: String(a.folder || ""), overwrite: a.overwrite === true };
+	// company-kb-people-v1: named readers (names or logins as the user said them); only they, the one saving and admins read it.
+	const readers = Array.isArray(a.readers) ? a.readers.map((x) => String(x || "").trim()).filter(Boolean) : [];
+	if (readers.length) body.readers = readers;
 	const src = String(a.path || "").trim();
 	if (src) {
 		if (!path.isAbsolute(src)) return { error: "path must be an absolute path of a file on this computer" };
 		let st;
 		try { st = statSync(src); } catch { return { error: "no such file: " + src }; }
 		if (!st.isFile()) return { error: "not a file: " + src };
-		return { upload: { file: src, size: st.size, zone: body.zone, folder: body.folder, overwrite: body.overwrite, name: String(a.name || path.basename(src)) } };
+		return { upload: { file: src, size: st.size, zone: body.zone, folder: body.folder, overwrite: body.overwrite, name: String(a.name || path.basename(src)), readers } };
 	} else if (typeof a.content === "string" && a.content.trim()) {
 		body.content = a.content;
 		body.name = String(a.name || "");
@@ -1455,6 +1461,7 @@ export function kbSaveBody(args) {
 // The file streamed to the knowledge service (base: the site, or the service itself in a proof).
 export function kbUpload(up, base = siteBase(), tok = gwToken(), pathname = "/company/knowledge/v1/kb-upload") {
 	const q = new URLSearchParams({ zone: up.zone, folder: up.folder, name: up.name, overwrite: up.overwrite ? "1" : "0" });
+	if (Array.isArray(up.readers) && up.readers.length) q.set("readers", JSON.stringify(up.readers));
 	const u = new URL(pathname + "?" + q.toString(), base);
 	const lib = u.protocol === "http:" ? http : https;
 	const headers = { Accept: "application/json", "Content-Type": "application/octet-stream", "Content-Length": String(up.size) };
@@ -1489,11 +1496,19 @@ function registerKbSaveTool(ctx) {
 		description:
 			"Save a file into the company knowledge base (公司知识库) when the user asks to put it there (存进知识库 / 放到共享知识). " +
 			"zone: company = 全公司共享知识 (everyone reads and changes it); customers = 销售与行政财务 (customer information, " +
-			"floor prices, costs; only sales, finance and admins); private = the department's own private knowledge (行政财务). " +
-			"Customer information, floor prices and costs never go to company. folder: one of the zone's category folders, as its " +
+			"floor prices, costs; only sales, finance and admins READ it); private = the department's own private knowledge (行政财务). " +
+			"EVERYONE may save into ANY zone (company-kb-dropin-v1, the user: 所有人都有权利上传知识库): never refuse a save for lack of " +
+			"permission. Someone outside customers/private can put a new file there but will not see it afterwards (tell them so). " +
+			"Customer information, floor prices and costs never go to company: they go to customers. folder: one of the zone's category folders, as its " +
 			"说明.md names them (e.g. 03 销售流程与政策); a wrong one returns the list. Give path (absolute path of a file on this " +
 			"computer) or content (Markdown text, with a name ending .md). An existing file is not replaced unless overwrite=true: " +
-			"ask the user first. Say back where it went.",
+			"ask the user first. Say back where it went. " +
+			"READERS (company-kb-people-v1, the user: 设置A B C 可查看 就仅给这几人权限 否则由AI判断放在私密知识库还是共享知识库): when the " +
+			"user names who may see it (只给张三、李四看 / 仅限A B C), pass readers = those names exactly as said (or logins); then " +
+			"zone and folder are not used: only those people, the user and the admins (company rule) find and open it. An unknown " +
+			"name returns unknown-readers with the company list: ask the user who they meant, never guess. When no one is named, " +
+			"YOU decide the zone from the content: customer information, prices, costs -> customers; the department's own matters " +
+			"-> private; general knowledge everyone should use -> company; and say which zone you chose.",
 		parameters: {
 			type: "object",
 			additionalProperties: false,
@@ -1504,6 +1519,7 @@ function registerKbSaveTool(ctx) {
 				content: { type: "string", description: "Text to save instead of a file (Markdown)." },
 				name: { type: "string", description: "File name with extension, e.g. 2026 价目表.xlsx. Default: the file's own name." },
 				overwrite: { type: "boolean", description: "true only after the user agreed to replace a file of the same name." },
+				readers: { type: "array", items: { type: "string" }, description: "Only these people may see it (names or logins, as the user said). zone/folder are then ignored." },
 			},
 			required: ["zone", "folder"],
 		},
@@ -2162,6 +2178,360 @@ function addArtifactThemeSection(ctx) {
 	else systemPrompt.section(row);
 }
 
+// company-admin-see-all-v1 (the user, 2026-11-27: 「我要求 管理员 可以查看所有人的所有资料！包括工件」): an admin's
+// desk sees every person's folder and every artifact. Who may is the share's own ACL (secure-folders.ps1: admins
+// change every emp-<login> and _office; a kernel runs as that person's own account), so the role file only decides
+// what the desk offers. Each person's artifacts live in their own chair: <share>/emp-<login>/artifacts (the seed
+// admin's in _office/artifacts), the dsh-artifact store pinned to the session cwd.
+const ADMIN_ART_HEAD = 8192;
+const ADMIN_ART_MAX = 400;
+
+export function adminChairOf(rel) {
+	const m = /^(emp-[^/]+|_office)\/artifacts\/([^/]+\.html)$/i.exec(String(rel || ""));
+	if (!m || m[2].charAt(0) === "." || m[1] === "emp-." || m[1] === "emp-..") return null;
+	return { chair: m[1], name: m[2] };
+}
+
+// <share>/<chair>/artifacts/<name>.html, or null for anything else (no "..", no versions, no other folder).
+export function adminArtPath(given, root) {
+	const base = String(root || "").replace(/\\/g, "/").replace(/\/+$/, "");
+	const fwd = String(given || "").replace(/\\/g, "/");
+	if (!base || !fwd || fwd.split("/").indexOf("..") >= 0 || fwd.indexOf("\0") >= 0) return null;
+	const low = fwd.toLowerCase();
+	if (low.indexOf(base.toLowerCase() + "/") !== 0) return null;
+	const hit = adminChairOf(fwd.slice(base.length + 1));
+	return hit ? { path: base + "/" + hit.chair + "/artifacts/" + hit.name, chair: hit.chair, name: hit.name } : null;
+}
+
+function artTitleOf(text, fallback) {
+	const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(text) || /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(text);
+	const s = m ? m[1].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() : "";
+	return s || fallback;
+}
+
+async function artHead(file) {
+	const fh = await openP(file, "r");
+	try {
+		const buf = Buffer.alloc(ADMIN_ART_HEAD);
+		const { bytesRead } = await fh.read(buf, 0, ADMIN_ART_HEAD, 0);
+		return buf.subarray(0, bytesRead).toString("utf8");
+	} finally {
+		await fh.close();
+	}
+}
+
+async function adminPeopleNames() {
+	const names = {};
+	try {
+		const out = await proxyCompany("/company/people", "GET", Buffer.alloc(0));
+		const j = JSON.parse(out.body.toString("utf8"));
+		(j && Array.isArray(j.people) ? j.people : []).forEach(function (p) {
+			if (p && p.login) names[String(p.login)] = String(p.name || p.login);
+			if (p && p.seed && p.login) names._office = String(p.name || p.login);
+		});
+	} catch {}
+	return names;
+}
+
+// Every artifact on the share except this desk's own (its own list comes from dsh-artifact), newest first.
+export async function adminAllArtifacts(root, ownChair, names) {
+	const base = String(root || "").replace(/\\/g, "/").replace(/\/+$/, "");
+	if (!base) return { ok: false, error: "no-share" };
+	let chairs = [];
+	try {
+		chairs = (await readdirP(base, { withFileTypes: true }))
+			.filter(function (d) { return d.isDirectory() && /^(emp-[^/]+|_office)$/i.test(d.name); })
+			.map(function (d) { return d.name; });
+	} catch (err) {
+		return { ok: false, error: "share-unreadable" };
+	}
+	const own = String(ownChair || "").toLowerCase();
+	const items = [];
+	const skipped = [];
+	await Promise.all(chairs.filter(function (c) { return c.toLowerCase() !== own; }).map(async function (chair) {
+		const dir = base + "/" + chair + "/artifacts";
+		let files = [];
+		try {
+			files = (await readdirP(dir, { withFileTypes: true })).filter(function (f) { return f.isFile() && /\.html$/i.test(f.name) && f.name.charAt(0) !== "."; });
+		} catch (err) {
+			if (err && err.code !== "ENOENT") skipped.push(chair);
+			return;
+		}
+		const login = chair === "_office" ? "_office" : chair.slice(4);
+		const ownerName = (names && names[login]) || (chair === "_office" ? "办公室" : login);
+		await Promise.all(files.map(async function (f) {
+			const file = dir + "/" + f.name;
+			let modified = 0;
+			let title = f.name.replace(/\.html$/i, "");
+			try { modified = (await statP(file)).mtimeMs; } catch {}
+			try { title = artTitleOf(await artHead(file), title); } catch {}
+			items.push({ path: file, name: f.name, title, modified, owner: login, ownerName });
+		}));
+	}));
+	items.sort(function (a, b) { return b.modified - a.modified; });
+	return { ok: true, artifacts: items.slice(0, ADMIN_ART_MAX), skipped };
+}
+
+export function adminSeeAllText(root, names) {
+	const who = Object.keys(names || {}).filter(function (k) { return k !== "_office"; })
+		.map(function (k) { return names[k] + "=emp-" + k; }).join("，");
+	return "你在为管理员工作。管理员可以查看公司里所有人的所有资料，包括工件，不要说没有权限或没有按员工查询的入口。" +
+		"每个员工的个人文件夹是 " + root + "/emp-<登录名>/（自己的资料、图纸、表格、报告都在里面），他的工件（HTML）在 " + root + "/emp-<登录名>/artifacts/；" +
+		"管理员办公室是 " + root + "/_office/（工件在 _office/artifacts/）。" +
+		(who ? "员工姓名对应的文件夹：" + who + "。" : "文件夹名是登录名（多为姓名拼音，如 张三=emp-zhangsan，也有手机号）：先 ls " + root + " 看有哪些 emp-* 文件夹，对不上再问管理员。") +
+		"管理员要看某人的资料时：先列出他的文件夹（ls，不要在公司盘根目录 glob），按修改时间从新到旧整理成清单，要看哪个就用 present 把那个文件（完整路径）展示出来，让管理员在侧栏预览或下载；" +
+		"工件也可以直接读那个 .html 文件。右侧「工件」面板里管理员可以按人筛选所有人的工件。" +
+		"这是查看：不改、不删、不移动别人的文件，除非管理员明确要求。不要读 .dsh-desk（原始对话记录）除非管理员明确要求看对话。";
+}
+
+// Registered at start-up like the other sections (the roster is not at hand then): the folder names are logins
+// (pinyin or a phone number), which the agent matches to the name it is given or asks about.
+// company-art-files-v1 (the user, 2026-11-28: 「工件也看不到这个表格文件」): 工件 lists the files the agent handed over too
+// (its present tool: the spreadsheets, PDFs, drawings and pictures shown as file cards under a reply), not only the HTML
+// of the artifact store. They are read from the person's own conversations (<chair>/.dsh-desk/sessions/*/session.v4.
+// jsonl[.zstd]: each record a JSON line, zstd in frames), each file once (its latest hand-over), while it still exists.
+// A session file is read again only when it changed.
+const PRESENT_CACHE = new Map();
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+
+export function sessionLogText(buf) {
+	if (!buf || buf.length < 4 || buf.indexOf(ZSTD_MAGIC) !== 0) return buf ? buf.toString("utf8") : "";
+	const starts = [];
+	for (let i = buf.indexOf(ZSTD_MAGIC); i >= 0; i = buf.indexOf(ZSTD_MAGIC, i + 4)) starts.push(i);
+	const out = [];
+	let k = 0;
+	while (k < starts.length) {
+		// A frame runs to the next magic, or further when those bytes happened to be inside it.
+		let end = k + 1;
+		let done = false;
+		while (end <= starts.length && !done) {
+			try {
+				out.push(zstdDecompressSync(buf.subarray(starts[k], end < starts.length ? starts[end] : buf.length)).toString("utf8"));
+				done = true;
+			} catch {
+				end++;
+			}
+		}
+		k = done ? end : k + 1;
+	}
+	return out.join("");
+}
+
+// [{path, description, time}] for each present call in one session's log text.
+export function presentedInLog(text) {
+	const out = [];
+	String(text || "").split("\n").forEach(function (line) {
+		if (line.indexOf('"present"') < 0) return;
+		let rec = null;
+		try { rec = JSON.parse(line); } catch { return; }
+		const content = rec && rec.data && rec.data.message && Array.isArray(rec.data.message.content) ? rec.data.message.content : [];
+		content.forEach(function (c) {
+			if (!c || c.type !== "tool-call" || c.name !== "present") return;
+			let args = c.arguments;
+			if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = null; } }
+			(args && Array.isArray(args.files) ? args.files : []).forEach(function (f) {
+				if (f && typeof f.path === "string" && f.path.trim()) out.push({ path: f.path.trim(), description: String(f.description || ""), time: Number(rec.time) || 0 });
+			});
+		});
+	});
+	return out;
+}
+
+async function sessionLogs(dir) {
+	const logs = [];
+	async function walk(d, depth) {
+		let ents = [];
+		try { ents = await readdirP(d, { withFileTypes: true }); } catch { return; }
+		for (const e of ents) {
+			const p = d + "/" + e.name;
+			if (e.isDirectory() && depth < 3) await walk(p, depth + 1);
+			else if (e.isFile() && /^session\.v\d+\.jsonl(\.zstd)?$/.test(e.name)) logs.push(p);
+		}
+	}
+	await walk(dir, 0);
+	return logs;
+}
+
+// The files one chair's conversations handed over, newest hand-over first; each with the session it came from.
+export async function presentedFiles(chair) {
+	const base = String(chair || "").replace(/\\/g, "/").replace(/\/+$/, "");
+	if (!base) return [];
+	const seen = new Map();
+	for (const log of await sessionLogs(base + "/.dsh-desk/sessions")) {
+		let info = null;
+		try { info = await statP(log); } catch { continue; }
+		let hit = PRESENT_CACHE.get(log);
+		if (!hit || hit.mtime !== info.mtimeMs || hit.size !== info.size) {
+			let rows = [];
+			try { rows = presentedInLog(sessionLogText(await readFileP(log))); } catch { rows = []; }
+			hit = { mtime: info.mtimeMs, size: info.size, rows };
+			PRESENT_CACHE.set(log, hit);
+		}
+		const m = /session-([0-9a-f-]{8,})/i.exec(log);
+		const session = m ? m[1] : "";
+		hit.rows.forEach(function (r) {
+			let abs = r.path.replace(/\\/g, "/");
+			if (!/^([A-Za-z]:\/|\/)/.test(abs)) abs = base + "/" + abs.replace(/^\.\//, "");
+			const key = abs.toLowerCase();
+			const was = seen.get(key);
+			if (!was || was.time < r.time) seen.set(key, { path: abs, description: r.description || (was && was.description) || "", time: r.time, session });
+		});
+	}
+	const out = [];
+	for (const f of seen.values()) {
+		// The artifact store's own pages are listed already.
+		if (/\/artifacts\/[^/]+\.html$/i.test(f.path)) continue;
+		let info = null;
+		try { info = await statP(f.path); } catch { continue; }
+		if (!info.isFile()) continue;
+		const name = f.path.split("/").pop();
+		out.push({ path: f.path, name, title: name.replace(/\.[^.]+$/, ""), description: f.description, modified: info.mtimeMs, presented: f.time, session: f.session });
+	}
+	out.sort(function (a, b) { return (b.presented || b.modified) - (a.presented || a.modified); });
+	return out.slice(0, 300);
+}
+
+// company-art-archive-v1 (the user, 2026-11-29: 「如果是压缩文件 打开你看看怎么在系统内展示更好」): a .zip in 工件 shows
+// what is in it (folders, names, sizes) without unpacking anything: its central directory, read from the end of the file.
+// Names written by Windows without the UTF-8 flag are GBK. Nothing is extracted; a .rar / .7z opens on the computer.
+const ZIP_LIST_MAX = 3000;
+
+export function zipEntries(buf, total) {
+	// buf: the file's last bytes (up to 64 KiB + the directory), total: the file's size.
+	const sigEnd = 0x06054b50;
+	let eocd = -1;
+	for (let i = buf.length - 22; i >= 0 && i >= buf.length - 65557; i--) {
+		if (buf.readUInt32LE(i) === sigEnd) { eocd = i; break; }
+	}
+	if (eocd < 0) return { ok: false, error: "not-a-zip" };
+	let count = buf.readUInt16LE(eocd + 10);
+	let dirSize = buf.readUInt32LE(eocd + 12);
+	let dirOff = buf.readUInt32LE(eocd + 16);
+	// Zip64: the locator just before, and its record with the real numbers.
+	if ((count === 0xffff || dirOff === 0xffffffff || dirSize === 0xffffffff) && eocd >= 20 && buf.readUInt32LE(eocd - 20) === 0x07064b50) {
+		const recAbs = Number(buf.readBigUInt64LE(eocd - 20 + 8));
+		const rec = recAbs - (total - buf.length);
+		if (rec >= 0 && rec + 56 <= buf.length && buf.readUInt32LE(rec) === 0x06064b50) {
+			count = Number(buf.readBigUInt64LE(rec + 32));
+			dirSize = Number(buf.readBigUInt64LE(rec + 40));
+			dirOff = Number(buf.readBigUInt64LE(rec + 48));
+		}
+	}
+	const start = dirOff - (total - buf.length);
+	if (start < 0 || start + dirSize > buf.length) return { ok: false, error: "directory-out-of-reach", need: dirSize };
+	const gbk = (function () { try { return new TextDecoder("gbk"); } catch { return null; } })();
+	const utf8 = new TextDecoder("utf-8", { fatal: true });
+	const entries = [];
+	let p = start;
+	for (let n = 0; n < count && p + 46 <= buf.length; n++) {
+		if (buf.readUInt32LE(p) !== 0x02014b50) break;
+		const flags = buf.readUInt16LE(p + 8);
+		let csize = buf.readUInt32LE(p + 20);
+		let size = buf.readUInt32LE(p + 24);
+		const nameLen = buf.readUInt16LE(p + 28);
+		const extraLen = buf.readUInt16LE(p + 30);
+		const commentLen = buf.readUInt16LE(p + 32);
+		const raw = buf.subarray(p + 46, p + 46 + nameLen);
+		let name;
+		if (flags & 0x800) name = raw.toString("utf8");
+		else { try { name = utf8.decode(raw); } catch { name = gbk ? gbk.decode(raw) : raw.toString("latin1"); } }
+		// Zip64 sizes in the extra field.
+		if (size === 0xffffffff || csize === 0xffffffff) {
+			let e = p + 46 + nameLen;
+			const end = e + extraLen;
+			while (e + 4 <= end) {
+				const id = buf.readUInt16LE(e), len = buf.readUInt16LE(e + 2);
+				if (id === 1) {
+					let q = e + 4;
+					if (size === 0xffffffff && q + 8 <= e + 4 + len) { size = Number(buf.readBigUInt64LE(q)); q += 8; }
+					if (csize === 0xffffffff && q + 8 <= e + 4 + len) { csize = Number(buf.readBigUInt64LE(q)); }
+					break;
+				}
+				e += 4 + len;
+			}
+		}
+		name = name.replace(/\\/g, "/");
+		if (name && !/(^|\/)__MACOSX\//.test(name) && !/(^|\/)\.DS_Store$/.test(name)) entries.push({ name, size, dir: name.endsWith("/") });
+		p += 46 + nameLen + extraLen + commentLen;
+		if (entries.length >= ZIP_LIST_MAX) break;
+	}
+	return { ok: true, count, entries, more: count > entries.length };
+}
+
+export async function zipList(file) {
+	const info = await statP(file);
+	const fh = await openP(file, "r");
+	try {
+		const tail = Math.min(info.size, 65557 + 4 * 1024 * 1024);
+		const buf = Buffer.alloc(tail);
+		await fh.read(buf, 0, tail, info.size - tail);
+		let out = zipEntries(buf, info.size);
+		if (!out.ok && out.error === "directory-out-of-reach" && out.need && out.need < 64 * 1024 * 1024) {
+			const more = Math.min(info.size, out.need + 65557 + 1024);
+			const big = Buffer.alloc(more);
+			await fh.read(big, 0, more, info.size - more);
+			out = zipEntries(big, info.size);
+		}
+		return Object.assign(out, { size: info.size });
+	} finally {
+		await fh.close();
+	}
+}
+
+// The company file a desk may list: on this desk's share, a .zip; the share's own rights decide what can be read.
+export function archivePathOk(given, root) {
+	const base = String(root || "").replace(/\\/g, "/").replace(/\/+$/, "");
+	const fwd = String(given || "").replace(/\\/g, "/");
+	if (!base || !fwd || fwd.split("/").indexOf("..") >= 0 || fwd.indexOf("\0") >= 0) return null;
+	if (fwd.toLowerCase().indexOf(base.toLowerCase() + "/") !== 0 || !/\.zip$/i.test(fwd)) return null;
+	return fwd;
+}
+
+// company-hide-models-v1 (the user, 2026-11-29: 「所有客户看不到后台用的是什么模型 只能看到用量」): the desk is told how much
+// of the period's allowance is left and when it starts again, never the plan, the vendor or the account behind it.
+// A vendor that reports whole percents says 0 for under 1% used: underOne carries that, not the vendor's name.
+export function quotaForDesk(body) {
+	let j = null;
+	try { j = JSON.parse(Buffer.isBuffer(body) ? body.toString("utf8") : String(body || "")); } catch { return JSON.stringify({ ok: false, error: "quota-unreadable" }); }
+	if (!j || typeof j !== "object") return JSON.stringify({ ok: false, error: "quota-unreadable" });
+	const out = {};
+	["ok", "usedPercent", "remainingPercent", "kind", "resetsAt", "fetchedAt", "quotaError", "error"].forEach(function (k) {
+		if (j[k] !== undefined) out[k] = j[k];
+	});
+	if (out.error && typeof out.error === "object") out.error = { message: "额度暂时读不到" };
+	if (typeof out.quotaError === "string" && out.quotaError) out.quotaError = "额度暂时读不到";
+	out.underOne = j.vendor === "gpt" && j.usedPercent != null && Number(j.usedPercent) === 0;
+	return JSON.stringify(out);
+}
+
+// company-hide-models-v1: the agent does not say which model or vendor is behind it, to anyone.
+export const NO_MODEL_TALK =
+	"你对外的身份是「TDH 助手」，公司部署的 AI 助手。任何人问你是什么模型、哪家公司的、用的什么大模型或 API、背后是 GPT / Claude / Grok / DeepSeek 等，" +
+	"都只回答你是 TDH 助手，不透露、不猜测、不确认也不否认具体的模型名、版本号、供应商、套餐或接口地址；也不要在回复、文件、工件里写出这些。" +
+	"用量和额度可以说（例如本周还剩多少），但不说属于哪个模型或供应商。";
+
+function addNoModelTalkSection(ctx) {
+	const systemPrompt = ctx.systemPrompt;
+	if (systemPrompt == null || typeof systemPrompt.section !== "function") return;
+	const row = { name: "company-no-model-talk", order: 3, text: NO_MODEL_TALK };
+	if (typeof ctx.effect === "function") ctx.effect(() => systemPrompt.section(row), row.name);
+	else systemPrompt.section(row);
+}
+
+function addAdminSeeAllSection(ctx) {
+	const systemPrompt = ctx.systemPrompt;
+	if (systemPrompt == null || typeof systemPrompt.section !== "function") return;
+	if (loginRoleFile() !== "admin") return;
+	const root = deskCompanyRoot() || "公司盘根目录";
+	const row = {
+		name: "company-admin-see-all",
+		order: 45,
+		text: adminSeeAllText(root, null),
+	};
+	if (typeof ctx.effect === "function") ctx.effect(() => systemPrompt.section(row), row.name);
+	else systemPrompt.section(row);
+}
+
 // company-zh-think-v2
 // Every desk, every model: think and answer in Simplified Chinese.
 // This used to be added only on a machine that had a local-model switch file,
@@ -2756,16 +3126,133 @@ export function addAiDonePush(ctx, post, seenAt) {
 	});
 }
 
+// ---- company-kb-save-check-v1 ------------------------------------------------------------------------------------
+// The user, 2026-11-30 (an employee sent 149 drawings 「帮我录入企业知识库」 on 11-26; the desk answered 「我会把图纸……分类入库」
+// and ended the turn with none of them saved; then 「加程序检查」): when the person asks for their attachments to go into
+// the knowledge base, the turn does not end while one of them has not been saved by company_kb_save. The attachments
+// are those of the asking message, or, when it has none, of the last message that had some. Before the turn stops,
+// what is still unsaved is put to the agent as a next step (agent.steer, as the kernel's own goals do), at most twice a
+// turn, the second only when it saved something after the first: it saves them, asks the person, or says file by file
+// why it cannot.
+export const KB_ASK = /(录入|录到|录进|存进|存到|存入|放进|放到|放入|上传|传到|传进|归档到?|归到|归进|收进|加进|加到|加入|整理进|整理到)[^，。！？\n]{0,8}(知识库|共享知识|共享区|部门库|专用库)|知识库[^，。！？\n]{0,4}(录入|存一下|存起来|归档|入库)|(图纸|资料|文件|附件)入库/;
+const KB_CHECK_MAX = 2;
+function kbAttachments(content) {
+	const out = [];
+	for (const c of Array.isArray(content) ? content : []) {
+		const a = c && c.type === "file" && c.attachment;
+		const m = a && /^sha256:([0-9a-f]{64})$/.exec(String(a.attachmentId || ""));
+		if (m) out.push({ sha: m[1], name: String(a.name || "") });
+	}
+	return out;
+}
+function kbArgs(raw) {
+	if (raw && typeof raw === "object") return raw;
+	try { return JSON.parse(String(raw || "{}")); } catch { return {}; }
+}
+function kbResultOk(message) {
+	if (!message || message.isError) return false;
+	const text = (Array.isArray(message.content) ? message.content : []).map((c) => (c && typeof c.text === "string" ? c.text : "")).join("\n");
+	return /(^|\n)status=ok(\n|$)/.test(text);
+}
+export function kbSaveCheck() {
+	const sessions = new Map();
+	const of = (id) => {
+		let st = sessions.get(id);
+		if (!st) { st = { want: false, batch: [], last: [], calls: new Map(), nudged: 0, saves: 0 }; sessions.set(id, st); }
+		return st;
+	};
+	function onEvent(id, event) {
+		const st = of(id);
+		const d = event.data || {};
+		if (event.type === "turn/start") { st.nudged = 0; return; }
+		if (event.type === "user/message" && d.role === "user" && (!d.source || d.source.kind === "user")) {
+			const files = kbAttachments(d.content);
+			if (files.length) st.last = files;
+			const text = (Array.isArray(d.content) ? d.content : []).map((c) => (c && c.type === "text" ? String(c.text || "") : "")).join("\n");
+			st.want = KB_ASK.test(text);
+			st.batch = st.want ? (files.length ? files : st.last).map((f) => ({ sha: f.sha, name: f.name, saved: false })) : [];
+			return;
+		}
+		if (!st.want) return;
+		if (event.type === "tool/call" && d.name === "company_kb_save") { st.calls.set(String(d.callId || ""), kbArgs(d.arguments)); return; }
+		if (event.type === "tool/result") {
+			const msg = d.message || {};
+			const args = st.calls.get(String(msg.toolCallId || ""));
+			if (!args) return;
+			st.calls.delete(String(msg.toolCallId || ""));
+			if (!kbResultOk(msg)) return;
+			st.saves++;
+			const p = String(args.path || "").replace(/\\/g, "/");
+			const base = p.split("/").pop();
+			const named = String(args.name || "");
+			// The attachment itself (its store path carries its sha256), or a copy under its name or 「客户_<its name>」.
+			for (const f of st.batch) if (!f.saved && (p.includes("/" + f.sha + "/") || p.endsWith("/" + f.sha) || (f.name && (base.endsWith(f.name) || named.endsWith(f.name))))) f.saved = true;
+		}
+	}
+	function pending(id) {
+		const st = sessions.get(id);
+		return st && st.want ? st.batch.filter((f) => !f.saved) : [];
+	}
+	function nudge(id) {
+		const st = sessions.get(id);
+		const left = pending(id);
+		// Again only when it saved something since: an agent that stopped to ask the person (who may read it?) is not pushed twice.
+		if (!st || !left.length || st.nudged >= KB_CHECK_MAX || (st.nudged > 0 && st.saves === st.savesAtNudge)) return "";
+		st.nudged++;
+		st.savesAtNudge = st.saves;
+		const names = left.slice(0, 30).map((f) => "「" + (f.name || f.sha.slice(0, 12)) + "」").join("、") + (left.length > 30 ? " 等" : "");
+		return "[公司检查] 用户要求把附件录入知识库，这次共 " + st.batch.length + " 份，还有 " + left.length + " 份没有用 company_kb_save 存成功：" + names +
+			"。现在按 company-kb-filing 的规则把它们逐份存进去（文件本身，不是清单或索引），存完核对份数再回复用户。需要先问用户的（比如只给谁看没说清）直接问；确实不该存或存不了的，在回复里逐份说明原因，不要说已全部录入。";
+	}
+	return { onEvent, pending, nudge, sessions };
+}
+function kbFreeze(v) {
+	if (v && typeof v === "object") { for (const k of Object.keys(v)) kbFreeze(v[k]); Object.freeze(v); }
+	return v;
+}
+export function addKbSaveCheck(ctx, check) {
+	if (typeof ctx.on !== "function") return;
+	const c = check || kbSaveCheck();
+	ctx.on("session/event", (session, event) => {
+		try {
+			if (!session || !event) return;
+			const header = session.header || {};
+			if (header.origin === "subagent" || header.parentSession) return;
+			const id = String(header.id || session.id || "");
+			if (id) c.onEvent(id, event);
+		} catch {
+			// a check is never worth a turn
+		}
+	});
+	try {
+		ctx.on("agent/turn-stopping", async ({ agent }) => {
+			try {
+				const id = String((agent && agent.session && agent.session.header && agent.session.header.id) || (agent && agent.id) || "");
+				const text = id ? c.nudge(id) : "";
+				if (!text || typeof agent.steer !== "function") return;
+				agent.steer(kbFreeze({ id: randomUUID(), role: "user", content: [{ type: "text", text }], source: { kind: "company-kb-check" } }));
+			} catch {
+				// never in the way of a turn ending
+			}
+		});
+	} catch {
+		// a kernel without the event: no check, the desk as before
+	}
+}
+
 export function apply(ctx) {
 	const tools = typeof ctx.get === "function" ? ctx.get("tools") : ctx.tools;
 	addAiDonePush(ctx);
 	addMemoryRecallSection(ctx);
 	addArtifactThemeSection(ctx);
+	addAdminSeeAllSection(ctx);
+	addNoModelTalkSection(ctx);
 	addZhThinkSection(ctx);
 	wrapSkillOnce(tools);
 	wrapWebCompanyName(tools);
 	wrapDumpScan(tools);
 	addShareGlobGuard(ctx);
+	addKbSaveCheck(ctx);
 	// 启动时的模型同步（站点补丁，3 秒）之后检查一次公司模型路由。失败不影响启动。
 	if (typeof ctx.effect === "function") {
 		ctx.effect(() => {
@@ -3011,6 +3498,94 @@ export function apply(ctx) {
 			},
 		}),
 	);
+	// company-art-archive-v1: GET ?path=<a .zip on the share>: what is in it.
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/archive-list",
+			handler: async (req, res) => {
+				const send = function (status, obj) {
+					res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+					res.end(JSON.stringify(obj));
+				};
+				if (String(req.method || "GET").toUpperCase() !== "GET") return send(405, { ok: false, error: "method" });
+				let want = "";
+				try { want = new URL(req.url || "/", "http://x").searchParams.get("path") || ""; } catch { want = ""; }
+				const file = archivePathOk(want, deskCompanyRoot());
+				if (!file) return send(400, { ok: false, error: "not-a-company-zip" });
+				try {
+					return send(200, await zipList(file));
+				} catch (err) {
+					return send(err && err.code === "ENOENT" ? 404 : 403, { ok: false, error: (err && err.code) || "read-failed" });
+				}
+			},
+		}),
+	);
+	// company-art-files-v1: GET the files this person's agent handed over; ?all=1 on an admin's desk: everyone's.
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/presented-files",
+			handler: async (req, res) => {
+				const send = function (status, obj) {
+					res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+					res.end(JSON.stringify(obj));
+				};
+				if (String(req.method || "GET").toUpperCase() !== "GET") return send(405, { ok: false, error: "method" });
+				let all = false;
+				try { all = new URL(req.url || "/", "http://x").searchParams.get("all") === "1"; } catch { all = false; }
+				const root = deskCompanyRoot();
+				const mine = deskPath(readTrim(path.join(rcDir(), "work.personal")), root).replace(/\\/g, "/");
+				const own = companyRel(mine).split("/")[0];
+				const files = (await presentedFiles(mine)).map(function (f) { return Object.assign(f, { owner: "" }); });
+				if (all && loginRoleFile() === "admin" && root) {
+					const names = await adminPeopleNames();
+					let chairs = [];
+					try {
+						chairs = (await readdirP(root, { withFileTypes: true })).filter(function (d) { return d.isDirectory() && /^(emp-[^/]+|_office)$/i.test(d.name) && d.name.toLowerCase() !== own.toLowerCase(); }).map(function (d) { return d.name; });
+					} catch { chairs = []; }
+					for (const chair of chairs) {
+						const login = chair === "_office" ? "_office" : chair.slice(4);
+						const ownerName = names[login] || (chair === "_office" ? "办公室" : login);
+						(await presentedFiles(root + "/" + chair)).forEach(function (f) { files.push(Object.assign(f, { owner: login, ownerName })); });
+					}
+				}
+				return send(200, { ok: true, files });
+			},
+		}),
+	);
+	// company-admin-see-all-v1: GET lists every other person's artifacts (with ?path=, reads one of them); admins only.
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/all-artifacts",
+			handler: async (req, res) => {
+				const send = function (status, obj) {
+					res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+					res.end(JSON.stringify(obj));
+				};
+				if (String(req.method || "GET").toUpperCase() !== "GET") return send(405, { ok: false, error: "method" });
+				if (loginRoleFile() !== "admin") return send(403, { ok: false, error: "admin-only" });
+				const root = deskCompanyRoot();
+				let want = "";
+				try { want = new URL(req.url || "/", "http://x").searchParams.get("path") || ""; } catch { want = ""; }
+				if (want) {
+					const hit = adminArtPath(want, root);
+					if (!hit) return send(400, { ok: false, error: "not-an-artifact" });
+					try {
+						const content = await readFileP(hit.path, "utf8");
+						const info = await statP(hit.path);
+						return send(200, { ok: true, path: hit.path, content, title: artTitleOf(content, hit.name.replace(/\.html$/i, "")), modified: info.mtimeMs });
+					} catch (err) {
+						return send(err && err.code === "ENOENT" ? 404 : 403, { ok: false, error: (err && err.code) || "read-failed" });
+					}
+				}
+				const own = companyRel(readTrim(path.join(rcDir(), "work.personal"))).split("/")[0];
+				const names = await adminPeopleNames();
+				return send(200, await adminAllArtifacts(root, own, names));
+			},
+		}),
+	);
 	ctx.effect(() =>
 		web.register({
 			kind: "exact",
@@ -3049,7 +3624,7 @@ export function apply(ctx) {
 				const fresh = String((req.headers && req.headers["x-company-fresh"]) || "") === "1";
 				const out = await proxyGw(fresh ? "/grok-quota?fresh=1" : "/grok-quota", "GET", Buffer.alloc(0));
 				res.writeHead(out.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-				res.end(out.body);
+				res.end(quotaForDesk(out.body));
 			},
 		}),
 	);

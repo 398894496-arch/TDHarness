@@ -127,6 +127,7 @@ window.__ModuleLoader__.load({
 			version: svgUrl("<path d='M13.2 8a5.2 5.2 0 1 1-1.5-3.7'/><path d='M13.2 2.6v2.2H11'/><path d='M8 5.4V8l1.8 1.2'/>")
 		};
 		const NAV_GLYPH = { "账号": "account", "同事": "floor", "人员": "people", "版本": "version" };
+		const SETTINGS_HIDDEN_ROWS = ["上传 Session Log", "帮助改进 DeepSeek", "当前版本：", "当前版本:", "选择新会话的默认权限模式", "显示代码工作视图", "Upload Session Log", "Current version"];
 		const CHEVRON = svgUrl("<path d='M4.5 6.25 8 9.75l3.5-3.5'/>");
 		const LOOK_CSS = [
 			// Settings nav glyphs for the sections this shell adds (the host falls
@@ -141,7 +142,12 @@ window.__ModuleLoader__.load({
 			".VOzbGW_navCell[data-cs-nav=\"people\"] { --cs-ico: " + NAV_ICONS.people + "; }",
 			".VOzbGW_navCell[data-cs-nav=\"version\"] { --cs-ico: " + NAV_ICONS.version + "; }",
 
-			".cs-set { padding: 2px 0 28px; color: " + T.label + "; font-size: 13px; line-height: 20px; }",
+			// company-settings-look-v3 (the user, 2026-11-29: 「整体视觉与排版统一」): the window as wide as the screen allows
+			// (800 px held 人员's rows to three lines a person); the page's column reads at most 760 px.
+			// company-hide-models-v1: a reply's 用量 details list the model it went to (模型 · office/…): that row goes.
+			"[class*=\"_details\"] dt:has(+ dd[class*=\"_route\"]), dd[class*=\"_route\"] { display: none !important; }",
+			".VOzbGW_panel { width: min(1040px, calc(100vw - 48px)) !important; max-width: none !important; height: min(820px, calc(100vh - 48px)) !important; }",
+			".cs-set { max-width: 760px; padding: 2px 0 28px; color: " + T.label + "; font-size: 13px; line-height: 20px; }",
 			".cs-set *, .cs-set *::before, .cs-set *::after { box-sizing: border-box; }",
 			".cs-set-title { margin: 0 0 4px; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; color: " + T.label + "; }",
 			".cs-set-desc { margin: 0 0 22px; font-size: 13px; line-height: 20px; color: " + T.label2 + "; }",
@@ -559,6 +565,30 @@ window.__ModuleLoader__.load({
 			"@keyframes cs-art-spin { to { transform: rotate(360deg); } }",
 			".cs-art-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 16px; display: flex; flex-direction: column; gap: 8px; }",
 			".cs-art-group { margin: 8px 6px 0; font-size: 12px; color: var(--look-ink2); }",
+			".cs-art-card.is-file .cs-art-icon b { font-size: 9.5px; font-weight: 700; letter-spacing: .02em; }",
+			".cs-art-card[data-kind='sheet'] .cs-art-icon { color: #188038; background: rgba(24,128,56,.12); } .cs-art-card[data-kind='pdf'] .cs-art-icon { color: #d93025; background: rgba(217,48,37,.11); }",
+			".cs-art-card[data-kind='image'] .cs-art-icon { color: #a142f4; background: rgba(161,66,244,.11); } .cs-art-card[data-kind='cad'] .cs-art-icon { color: #e37400; background: rgba(227,116,0,.12); }",
+			".cs-art-card[data-kind='doc'] .cs-art-icon { color: #1a73e8; background: rgba(26,115,232,.11); } .cs-art-card[data-kind='slides'] .cs-art-icon { color: #c5221f; background: rgba(197,34,31,.1); }",
+			".cs-zip-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px; } .cs-zip-sum { flex: 1; min-width: 0; font-size: 12.5px; color: var(--look-ink2); }",
+			".cs-zip-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 8px; }",
+			".cs-zip-group { border-radius: 16px; border: 1px solid var(--look-glass-line); background: var(--look-glass); overflow: hidden; }",
+			".cs-zip-dir { padding: 8px 14px; font-size: 12px; color: var(--look-ink2); border-bottom: 1px solid var(--look-glass-line); }",
+			".cs-zip-row { display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-size: 13px; color: var(--look-ink); } .cs-zip-row + .cs-zip-row { border-top: 1px solid var(--look-glass-line); }",
+			".cs-zip-ext { flex: none; width: 34px; font-size: 9.5px; font-weight: 700; text-align: center; color: var(--look-ink2); } .cs-zip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".cs-zip-size { flex: none; font-size: 12px; color: var(--look-ink3); font-variant-numeric: tabular-nums; }",
+			".cs-zip-row[data-kind='cad'] .cs-zip-ext { color: #e37400; } .cs-zip-row[data-kind='pdf'] .cs-zip-ext { color: #d93025; } .cs-zip-row[data-kind='sheet'] .cs-zip-ext { color: #188038; } .cs-zip-row[data-kind='image'] .cs-zip-ext { color: #a142f4; }",
+			".cs-art-card[data-kind='archive'] .cs-art-icon { color: #8d6e63; background: rgba(141,110,99,.14); }",
+			// company-no-guide-v1 (the user, 2026-11-29: 「我从这个位置关闭工件以后 会出现这个界面 我要求永远不要再出现」): the column's
+			// 开始 tab is not shown; when it would be all that is left the column closes (back to 全部工件).
+			"[data-dockkit-tab-quiet], [data-dockkit-tab][data-cs-guide-tab] { display: none !important; }",
+			// company-dock-max-v1 (the user, 2026-11-29: 「全屏要做」): the column's 全屏 button lays the column over the window,
+			// only when pressed (data-cs-col-max, set by the click, never by the kernel's own narrow-column fullscreen).
+			"html[data-company-chat-dock][data-cs-col-max] [data-rightbar-col] { top: 11px !important; left: 11px !important; right: 11px !important; bottom: 11px !important; width: auto !important;",
+			"  z-index: 1600; border-radius: 23px; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }",
+			".cs-art-who { flex: none; display: flex; gap: 6px; padding: 0 16px 10px; overflow-x: auto; scrollbar-width: none; } .cs-art-who::-webkit-scrollbar { display: none; }",
+			".cs-art-who-chip { flex: none; height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--look-glass-line); background: var(--look-glass); color: var(--look-ink2);",
+			"  font: inherit; font-size: 12.5px; cursor: pointer; transition: background .2s, color .2s; }",
+			".cs-art-who-chip:hover { color: var(--look-ink); } .cs-art-who-chip.is-on { background: var(--look-accent); border-color: transparent; color: #fff; }",
 			".cs-art-card { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border-radius: 18px; text-align: left; cursor: pointer;",
 			"  border: 1px solid var(--look-glass-line); background: var(--look-glass); box-shadow: var(--look-shadow); color: var(--look-ink); font: inherit;",
 			"  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); transition: transform .4s " + LOOK_SPRING + ", background .2s; animation: cs-flow-in .55s cubic-bezier(.22,1,.36,1) both; }",
@@ -665,9 +695,18 @@ window.__ModuleLoader__.load({
 			"html.cs-dock-dragging .cs-look-dock, html.cs-dock-dragging #root, html.cs-dock-dragging [class*='_frame'] { transition: none !important; view-transition-name: none !important; }",
 			".cs-art-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 13.5px; color: var(--look-ink2); }",
 			".cs-art-lava { position: relative; display: inline-block; width: 34px; height: 20px; }",
-			".cs-art-back { position: absolute; z-index: 7; top: 0; left: 12px; right: 12px; height: 34px; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-radius: 17px;",
-			"  border: 1px solid var(--look-glass-line); background: var(--look-glass); color: var(--look-ink); font: 500 13.5px/1 " + FONT + "; cursor: pointer; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }",
-			".cs-art-back:hover { background: var(--look-card); }",
+			".cs-art-back { position: absolute; z-index: 7; top: 0; left: 12px; right: 12px; height: 34px; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 0; border-radius: 17px;",
+			"  border: 1px solid var(--look-glass-line); background: var(--look-card); color: var(--look-ink); font: 500 13.5px/1 " + FONT + "; box-shadow: var(--look-shadow); }",
+			".cs-art-back-go { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 4px; padding: 0 12px; border: 0; border-radius: 17px; background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; }",
+			".cs-art-back-go:hover { background: var(--look-card); }",
+			".cs-art-back-act { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 14px; background: transparent; color: var(--look-ink2); cursor: pointer; }",
+			".cs-art-back-act:hover { background: var(--look-card); color: var(--look-ink); }",
+			// company-art-bare-v1: the column in the dock is the file alone: no tab row, no path row, never the start page.
+			"html[data-company-chat-dock] [data-rightbar-col] [class*=\"_tabHostHeader_\"] { display: none !important; }",
+			"html[data-company-chat-dock] [data-rightbar-col] [class*=\"_preview\"] > [class*=\"_header\"] { display: none !important; }",
+			"html[data-company-chat-dock] [data-rightbar-col] [data-sidebar-right-guide] { visibility: hidden !important; }",
+			".cs-max-exit { position: fixed; z-index: 1700; top: 20px; right: 24px; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 17px;",
+			"  border: 1px solid var(--look-glass-line); background: var(--look-card); color: var(--look-ink); font: 500 13px/1 " + FONT + "; cursor: pointer; box-shadow: var(--look-shadow); }",
 			"html.cs-vt-on .cs-side { view-transition-name: cs-side; }",
 			"html.cs-vt-on .cs-look-dock { view-transition-name: cs-dock; }",
 			"::view-transition-old(root), ::view-transition-new(root) { animation: none; }",
@@ -1365,20 +1404,12 @@ window.__ModuleLoader__.load({
 					keep["Account"] = 1;
 					keep["同事"] = 1;
 					keep["Team"] = 1;
+					// company-hide-models-v1 (the user, 2026-11-29: 「所有客户看不到后台用的是什么模型」「精简菜单，只留必要的
+					// 页」, nobody, admins included): 模型、订阅、快速推理、内核、版本、Agent 预设 are gone from every desk;
+					// models and kernels are changed on the server.
 					if (canManagePeople()) {
 						keep["人员"] = 1;
 						keep["People"] = 1;
-						keep["Agent 预设"] = 1;
-						keep["Agent presets"] = 1;
-					}
-					if (shellRole === "admin") {
-						keep["快速推理"] = 1;
-						keep["Fast"] = 1;
-						keep["Subscriptions"] = 1;
-						keep["模型"] = 1;
-						keep["订阅"] = 1;
-						keep["内核"] = 1;
-						keep["版本"] = 1;
 					}
 					return keep;
 				}
@@ -1448,6 +1479,8 @@ window.__ModuleLoader__.load({
 				}
 				function hideSettingsChrome() {
 					if (typeof document === "undefined") return;
+					// company-hide-models-v1: the page's own name is the product's, not the kernel's.
+					try { if (document.title !== "TDHarness") document.title = "TDHarness"; } catch (err) {}
 					try { document.documentElement.setAttribute("data-company-desk-role", shellRole); } catch (err) {}
 					const cells = document.querySelectorAll(".VOzbGW_navCell, .VOzbGW_navList button");
 					for (let i = 0; i < cells.length; i++) {
@@ -1474,7 +1507,10 @@ window.__ModuleLoader__.load({
 						while ((n = walk.nextNode())) {
 							const v = (n.nodeValue || "").replace(/\s+/g, " ").trim();
 							if (!v) continue;
-							if (v.indexOf("Catppuccin") === -1 && v.indexOf("检查 Catppuccin") === -1) continue;
+							// company-hide-models-v1: the rows that name the kernel or its vendor (the session-log upload
+							// that 帮助改进 DeepSeek, 当前版本) or are a developer's (权限 mode, 代码工作视图 with Agent 预设).
+							const hideRow = v.indexOf("Catppuccin") !== -1 || SETTINGS_HIDDEN_ROWS.some(function (w) { return v.indexOf(w) !== -1; });
+							if (!hideRow) continue;
 							const row = rowOf(n.parentElement);
 							if (row && row !== dialogs[i]) row.style.display = "none";
 						}
@@ -4041,7 +4077,8 @@ window.__ModuleLoader__.load({
 			const me = deskSelf() || {};
 			const name = String(me.name || deskLogin() || "我");
 			const role = shellRole === "admin" ? "管理员" : shellRole === "director" ? "总监" : "员工";
-			const hasPlugins = shellRole === "admin" && (props.panels || []).some(function (p) { return p && p.id === "plugins"; });
+			// company-hide-models-v1: 插件 names the kernel's parts (grok-fast-mode, company-grok-media…): nobody's menu.
+			const hasPlugins = false;
 			// The rail is a glass card (backdrop-filter, overflow hidden), so the menu is put on the body
 			// and placed from the button: above it when the rail is open, beside it when folded.
 			function toggle(ev) {
@@ -5514,7 +5551,7 @@ window.__ModuleLoader__.load({
 		}
 		// OpenAI reports used_percent as a whole number: 0 means under 1% used, not nothing.
 		function quotaUnderOne(q) {
-			return !!(q && q.loaded && !q.err && q.vendor === "gpt" && q.usedPercent != null && Number(q.usedPercent) === 0);
+			return !!(q && q.loaded && !q.err && q.underOne);
 		}
 		function quotaPctText(q, pct) {
 			if (pct == null) return "—";
@@ -5524,14 +5561,13 @@ window.__ModuleLoader__.load({
 			if (!q || !q.loaded) return "正在读取…";
 			if (quotaUnderOne(q)) {
 				const w = quotaWhen(q.resetsAt);
-				return (q.plan ? String(q.plan) + " · " : "") + "本周已用不到 1%（OpenAI 按整数报）" + (w ? " · " + w + " 重置" : "") + quotaAt(q);
+				return "本周已用不到 1%" + (w ? " · " + w + " 重置" : "");
 			}
-			if (q.err) return "额度接口没接通";
-			if (q.kind === "key" && quotaPercent(q) == null) return "走 API key，没有订阅额度";
-			if (quotaPercent(q) == null) return "订阅没有返回额度数据";
+			if (q.err) return "额度暂时读不到";
+			if (quotaPercent(q) == null) return "暂时没有额度数据";
 			const kind = q.kind === "weekly" ? "本周" : (q.kind === "monthly" ? "本月" : "本期");
 			const when = quotaWhen(q.resetsAt);
-			return (q.plan ? String(q.plan) + " · " : "") + kind + (when ? " · " + when + " 重置" : "") + quotaAt(q);
+			return kind + (when ? " · " + when + " 重置" : "");
 		}
 		function quotaAt(q) {
 			const n = Date.parse((q && q.fetchedAt) || "");
@@ -5561,7 +5597,7 @@ window.__ModuleLoader__.load({
 						kind: (out.ok && j.kind) || "",
 						resetsAt: (out.ok && j.resetsAt) || "",
 						fetchedAt: (out.ok && j.fetchedAt) || "",
-						vendor: (out.ok && j.vendor) || "grok",
+						underOne: !!(out.ok && j.underOne),
 						err: out.ok ? (j.quotaError || "") : ((j.error && j.error.message) || j.error || ("http-" + out.status))
 					});
 				});
@@ -5571,7 +5607,7 @@ window.__ModuleLoader__.load({
 		}
 		function quotaRefresh(q) {
 			if (!q || typeof q.reload !== "function") return null;
-			return el("button", { type: "button", className: "cs-chip", disabled: !!q.busy, title: "向 OpenAI 要一次最新的额度", onClick: function () { q.reload(); } }, q.busy ? "刷新中…" : "刷新");
+			return el("button", { type: "button", className: "cs-chip", disabled: !!q.busy, title: "读一次最新的额度", onClick: function () { q.reload(); } }, q.busy ? "刷新中…" : "刷新");
 		}
 		function contextText(n) {
 			n = Number(n) || 0;
@@ -5937,11 +5973,11 @@ window.__ModuleLoader__.load({
 			const editing = editHook[0] !== null;
 			const armed = armHook[0] === "logout";
 			if (!me) {
-				return setPage("账号", null, setGroup("me", null, null, [
+				return setPage("账号", "你的名字、登录密码和退出登录。", setGroup("me", null, null, [
 					setRow("me", { className: "cs-set-row-tall", lead: avatar("?", undefined, true), title: "未登录", desc: "当前没有登录令牌" })
 				]), setNote(noteHook[0]));
 			}
-			return setPage("账号", null,
+			return setPage("账号", "你的名字、登录密码和退出登录。",
 				setGroup("me", null, null, [
 					el("div", { className: "cs-set-row cs-set-row-tall", key: "me" },
 						el("button", {
@@ -6602,7 +6638,7 @@ window.__ModuleLoader__.load({
 						plan: (out.ok && j.plan) || "",
 						kind: (out.ok && j.kind) || "",
 						resetsAt: (out.ok && j.resetsAt) || "",
-						vendor: (out.ok && j.vendor) || "grok",
+						underOne: !!(out.ok && j.underOne),
 						err: out.ok ? "" : ((j.error && j.error.message) || j.error || ("http-" + out.status))
 					});
 				});
@@ -6958,18 +6994,17 @@ window.__ModuleLoader__.load({
 				if (!!b.online !== !!a.online) return a.online ? -1 : 1;
 				return (Number(b.tokens_7d) || 0) - (Number(a.tokens_7d) || 0);
 			});
-			const models = (spendSnap && spendSnap.by_model) || [];
 			const total = spendSnap && spendSnap.total ? spendSnap.total : { calls: 0, input: 0, output: 0, cached: 0 };
 			const totalTokens = spendSnap && typeof spendSnap.total_tokens === "number" ? spendSnap.total_tokens : 0;
 			const days = spendSnap && spendSnap.days ? spendSnap.days : 7;
 			const online = rows.filter(function (r) { return r.online; }).length;
 			const pct = quotaPercent(q);
 			const hit = total.input ? Math.round((total.cached || 0) * 100 / total.input) : 0;
-			return setPage("同事", "谁在线、最近用了多少 token。用量来自服务器网关，经网关的模型调用都算在内。",
+			return setPage("同事", "谁在线，最近用了多少。电脑和手机上的 AI 用量都算在内。",
 				el("div", { className: "cs-stats" },
 					el("div", { className: "cs-stat" },
 						el("div", { className: "cs-stat-k", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
-							el("span", null, q.vendor === "gpt" ? "GPT 订阅剩余" : "订阅剩余"), quotaRefresh(q)),
+							el("span", null, "AI 额度剩余"), quotaRefresh(q)),
 						el("div", { className: "cs-stat-v" }, pct == null ? "—" : quotaPctText(q, pct), pct == null ? null : el("small", null, "%")),
 						meter(pct),
 						el("div", { className: "cs-stat-s" }, quotaSub(q))
@@ -6980,9 +7015,9 @@ window.__ModuleLoader__.load({
 						el("div", { className: "cs-stat-s" }, rows.length ? "按在线、用量排序" : "还没有花名册")
 					),
 					el("div", { className: "cs-stat" },
-						el("div", { className: "cs-stat-k" }, "近 " + days + " 天 token"),
+						el("div", { className: "cs-stat-k" }, "近 " + days + " 天用量"),
 						el("div", { className: "cs-stat-v" }, tokText(totalTokens)),
-						el("div", { className: "cs-stat-s" }, (total.calls || 0) + " 次调用" + (total.input ? " · 缓存命中 " + hit + "%" : ""))
+						el("div", { className: "cs-stat-s" }, (total.calls || 0) + " 次 AI 调用")
 					)
 				),
 				setGroup("people", "成员", rows.length ? rows.length + " 人" : null, rows.length ? rows.map(function (r) {
@@ -6991,18 +7026,10 @@ window.__ModuleLoader__.load({
 						lead: avatar(displayName(who), !!r.online, false, who.avatar),
 						title: displayName(who),
 						badges: el("span", { key: "role" }, badge(peopleRoleText(r.role), r.role === "admin" ? "brand" : "")),
-						desc: (r.online ? "在线" : "离线") + "  ·  " + deptName(who.dept || r.dept) + "  ·  最后登录 " + (fmtLoginAt(r.last_login_unix) || "—"),
+						desc: (r.online ? "在线" + (r.online_on ? "（" + r.online_on + "）" : "") : "离线") + "  ·  " + deptName(who.dept || r.dept) + "  ·  最后登录 " + (fmtLoginAt(r.last_login_unix) || "—"),
 						side: el("span", { className: "cs-num cs-strong", title: (r.calls_7d || 0) + " 次调用" }, tokText(r.tokens_7d) + " tok")
 					});
-				}) : setEmpty("none", "还没有花名册回包")),
-				setGroup("models", "按模型", "近 " + days + " 天", models.length ? models.map(function (m) {
-					const mh = m.input ? Math.round((m.cached || 0) * 100 / m.input) : 0;
-					return setRow(m.key, {
-						title: m.key,
-						desc: (m.calls || 0) + " 次  ·  输入 " + tokText(m.input) + "  ·  输出 " + tokText(m.output) + (m.input ? "  ·  缓存命中 " + mh + "%" : ""),
-						side: el("span", { className: "cs-num cs-strong" }, tokText(m.tokens) + " tok")
-					});
-				}) : setEmpty("none", "近 " + days + " 天还没有经过网关的调用"))
+				}) : setEmpty("none", "还没有花名册回包"))
 			);
 		}
 
@@ -7172,7 +7199,7 @@ window.__ModuleLoader__.load({
 					let body = null;
 					let okNote = "";
 					if (pending === "disable") {
-						text = "停用后 " + p.login + " 不能登录，模型令牌立刻作废。";
+						text = "停用后 " + p.login + " 不能登录，已登录的电脑和手机立刻下线。";
 						go = "确定停用";
 						body = { action: "disable", login: p.login };
 						okNote = "已停用 " + p.login;
@@ -7231,7 +7258,7 @@ window.__ModuleLoader__.load({
 				nameHook[1]("");
 				newPhoneHook[1]("");
 			}
-			return setPage("人员", "发放账号，管理部门，调整角色。停用会同时吊销这个人的模型令牌。",
+			return setPage("人员", "发放账号，管理部门，调整角色。停用后这个人立刻不能再登录。",
 				groupedRows().map(function (g) {
 					return setGroup(g.dept || "none", "部门 · " + deptName(g.dept), g.people.length + " 人",
 						g.people.reduce(function (acc, p) { return acc.concat(personRows(p)); }, []));
@@ -8158,6 +8185,50 @@ window.__ModuleLoader__.load({
 			// openTab places the tab but does not unfold a folded column: unfold it first, then show the list.
 			if (!rightbarOpen()) { rightbarToggle(true); setTimeout(show, 150); } else show();
 		}
+		const colMaxSubs = new Set();
+		function colMaxNow() { try { return document.documentElement.hasAttribute("data-cs-col-max"); } catch (err) { return false; } }
+		function colMaxSubscribe(f) { colMaxSubs.add(f); return function () { colMaxSubs.delete(f); }; }
+		function colMax(on) {
+			try {
+				const root = document.documentElement;
+				if (!!on === root.hasAttribute("data-cs-col-max")) return;
+				if (on) root.setAttribute("data-cs-col-max", "1");
+				else root.removeAttribute("data-cs-col-max");
+			} catch (err) {}
+			colMaxSubs.forEach(function (f) { try { f(); } catch (err) {} });
+		}
+		// The file the column shows (for 下载 beside 全部工件): {path, name, session}.
+		let artCurrent = null;
+		// company-no-guide-v1: the column's start page (文件、终端、浏览器…) is never left on screen: once it has been all
+		// the column shows for a moment (its last tab closed), the column closes; not while a card here is opening.
+		let artOpeningAt = 0;
+		let guideSince = 0;
+		let guidePrefix = "geFEbW_";
+		function guideWatch() {
+			// The 开始 tab: its title icon carries the start page's own style prefix (geFEbW_titleIcon beside geFEbW_guide;
+			// read again from the start page whenever it is on screen, so a new kernel's prefix follows). Tab ids are
+			// used again for the next file opened, so the mark is set and taken off on each look.
+			try {
+				const gp = document.querySelector("[data-sidebar-right-guide]");
+				const m = gp ? /(?:^|\s)([A-Za-z0-9]+_)guide(?:\s|$)/.exec(String(gp.getAttribute("class") || "")) : null;
+				if (m) guidePrefix = m[1];
+				const tabs = document.querySelectorAll("[data-dockkit-tab]");
+				for (let k = 0; k < tabs.length; k++) {
+					const want = !!tabs[k].querySelector('svg[class*="' + guidePrefix + 'titleIcon"]');
+					if (want && !tabs[k].hasAttribute("data-cs-guide-tab")) tabs[k].setAttribute("data-cs-guide-tab", "1");
+					else if (!want && tabs[k].hasAttribute("data-cs-guide-tab")) tabs[k].removeAttribute("data-cs-guide-tab");
+				}
+			} catch (err) {}
+			let g = null;
+			try { g = document.querySelector("[data-sidebar-right-guide]"); } catch (err) { g = null; }
+			const shown = !!(g && g.offsetParent !== null && g.getBoundingClientRect().width > 0 && rightbarOpen());
+			if (!shown) { guideSince = 0; return; }
+			if (!guideSince) guideSince = Date.now();
+			if (Date.now() - guideSince < 350 || Date.now() - artOpeningAt < 2000) return;
+			guideSince = 0;
+			colMax(false);
+			rightbarToggle(false);
+		}
 		function rightbarOpen() {
 			try { return !!document.querySelector('[data-sidebar-right-open="true"]'); } catch (err) { return false; }
 		}
@@ -8207,7 +8278,145 @@ window.__ModuleLoader__.load({
 				return items.filter(function (a) { return a && typeof a.path === "string"; }).map(function (a) {
 					return { path: a.path, name: String(a.name || ""), title: String(a.title || a.name || ""), modified: Number(a.modified) || 0 };
 				});
+			}).then(function (mine) {
+				return Promise.all([artOthersFetch(), artFilesFetch()]).then(function (got) {
+					const seen = new Set();
+					return mine.concat(got[0], got[1]).filter(function (a) {
+						const k = String(a.path).replace(/\\/g, "/").toLowerCase();
+						if (seen.has(k)) return false;
+						seen.add(k);
+						return true;
+					}).sort(function (x, y) { return y.modified - x.modified; });
+				});
 			});
+		}
+		// company-art-files-v1 (the user, 2026-11-28: 「工件也看不到这个表格文件」): the files the agent handed over (its
+		// present tool: spreadsheets, PDFs, drawings, pictures), from this person's conversations (on an admin's desk
+		// everyone's); a card opens the file in the column's own preview, as a file card under a reply does.
+		function artFilesFetch() {
+			return fetch("/company/presented-files?all=1", { credentials: "same-origin", headers: { "Accept": "application/json" } }).then(function (res) {
+				if (!res.ok) return [];
+				return res.json().then(function (j) {
+					return (j && j.ok === true && Array.isArray(j.files) ? j.files : []).filter(function (f) { return f && typeof f.path === "string"; }).map(function (f) {
+						return { path: f.path, name: String(f.name || ""), title: String(f.title || f.name || ""), note: String(f.description || ""),
+							modified: Number(f.presented) || Number(f.modified) || 0, file: true, session: String(f.session || ""),
+							owner: String(f.owner || ""), ownerName: String(f.ownerName || f.owner || "") };
+					});
+				});
+			}).catch(function () { return []; });
+		}
+		function artFileAddress(a, sid) {
+			const enc = function (s) { return encodeURIComponent(s).replace(/%3A/gi, ":"); };
+			const p = String(a.path || "").replace(/\\/g, "/");
+			return "dsh-resource://file/session/" + enc(sid || "") + "/" + p.split("/").map(enc).join("/");
+		}
+		// A file is read, by its full path, through a conversation this desk's kernel has (its file scope is per
+		// conversation: 「workspaceFileScope did not resolve the requested identity」 for someone else's, or for one of
+		// one's own deleted since): the one on screen, the one last open, the file's own if still here, else any.
+		function artOwnSession(fileSession) {
+			let byId = {};
+			let ids = [];
+			try { const snap = sessionListFn() || {}; byId = snap.byId || {}; ids = Array.isArray(snap.ids) ? snap.ids : Object.keys(byId); } catch (err) {}
+			const known = function (id) { return !!id && (!!byId[id] || ids.indexOf(id) >= 0); };
+			let shown = "";
+			try { const el = document.querySelector("[data-conversation-session]"); shown = el ? String(el.getAttribute("data-conversation-session") || "") : ""; } catch (err) {}
+			if (known(shown)) return shown;
+			if (liveSession && known(liveSession.id)) return liveSession.id;
+			if (known(fileSession)) return fileSession;
+			return ids[0] || shown || (liveSession && liveSession.id) || fileSession || "";
+		}
+		// company-art-open-kinds-v1 (the user, 2026-11-29: 「有的工件打不开 有的工件打开又是代码」): what the column previews
+		// (pictures, PDF, spreadsheets, plain text) opens there; a .zip shows what is in it; anything else (drawings,
+		// 3D models, Office documents, other archives) opens with this computer's own program, else it is downloaded.
+		// Plain text the column shows as it is (scripts, pages, settings) stays there too; a STEP model is text as well
+		// but is no use as such, so it is not on this list.
+		const ART_PREVIEW = /^(png|jpe?g|gif|webp|bmp|svg|pdf|xlsx?|csv|md|txt|json|log|html?|js|mjs|ts|py|ps1|sh|bat|cmd|ya?ml|xml|ini|cfg|conf|toml|sql|css)$/;
+		const ART_ARCHIVE = /^(zip|rar|7z|tar|gz|tgz)$/;
+		// "" for a name with no dot (a folder, README): those stay with the column.
+		function artExt(name) {
+			const base = String(name || "").split(/[\\/]/).pop();
+			const dot = base.lastIndexOf(".");
+			return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+		}
+		function artOpenFile(a) {
+			const ext = artExt(a.name || a.path);
+			if (!ext || ART_PREVIEW.test(ext)) {
+				artOpeningAt = Date.now();
+				const sid = artOwnSession(a.session);
+				// openResource places the file and reveals the column itself: no start page shows in between.
+				try { if (rightbarService && typeof rightbarService.openResource === "function") rightbarService.openResource(artFileAddress(a, sid)); } catch (err) {}
+				artCurrent = { path: String(a.path || ""), name: a.name || String(a.path || "").split(/[\\/]/).pop(), session: sid };
+				return "preview";
+			}
+			artOpenHere(a);
+			return "here";
+		}
+		function artDownloadUrl(a) {
+			const q = new URLSearchParams({ sessionId: a.session && artOwnSession(a.session) === a.session ? a.session : artOwnSession(a.session), path: String(a.path || ""), download: "1" });
+			return "/sidebar/file?" + q.toString();
+		}
+		function artDownloadFile(a) {
+			try {
+				const link = document.createElement("a");
+				link.href = artDownloadUrl(a);
+				link.download = String(a.name || "");
+				link.style.display = "none";
+				document.body.appendChild(link);
+				link.click();
+				link.remove();
+				csToast("已开始下载：" + (a.name || "文件"));
+			} catch (err) {}
+		}
+		// This computer's relay (desk-hub-relay.js) opens a company file with its own default program; "none" where
+		// there is no relay (a kernel on this computer), "fail" when the computer could not.
+		function artLocalOpen(path) {
+			return fetch("/_tdh/reveal", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-TDH-Local": "1" },
+				body: JSON.stringify({ path: String(path || ""), open: true })
+			}).then(function (r) { return r.json().catch(function () { return null; }); }).then(function (j) {
+				if (j && j.tdhLocal === true) return j.ok === true ? "ok" : "fail";
+				return "none";
+			}, function () { return "none"; });
+		}
+		// An archive is downloaded, never opened where it lies: a Mac's Archive Utility unpacks next to it, onto the share.
+		function artOpenHere(a) {
+			if (ART_ARCHIVE.test(artExt(a.name || a.path))) { artDownloadFile(a); return Promise.resolve("download"); }
+			return artLocalOpen(a.path).then(function (how) {
+				if (how === "ok") { csToast("已用这台电脑的程序打开：" + (a.name || "文件")); return how; }
+				artDownloadFile(a);
+				return how;
+			});
+		}
+		function artFileKind(name) {
+			const ext = artExt(name);
+			if (/^(xlsx?|csv|ods)$/.test(ext)) return "sheet";
+			if (/^(png|jpe?g|gif|webp|bmp|svg|heic)$/.test(ext)) return "image";
+			if (ext === "pdf") return "pdf";
+			if (/^(docx?|odt|rtf|md|txt)$/.test(ext)) return "doc";
+			if (/^(pptx?|key)$/.test(ext)) return "slides";
+			if (/^(dwg|dxf|step|stp|igs|iges|stl|glb|obj|3dm|sldprt|sldasm|x_t|ipt|iam)$/.test(ext)) return "cad";
+			if (/^(zip|rar|7z|tar|gz|tgz)$/.test(ext)) return "archive";
+			return "file";
+		}
+		// company-admin-see-all-v1 (the user, 2026-11-27: 「我要求 管理员 可以查看所有人的所有资料！包括工件」): on an admin's
+		// desk the list also holds every other person's artifacts (/company/all-artifacts, the kernel reading the share
+		// as the admin's own account), each with its owner; they are read through the same route. Anyone else gets 403
+		// there and sees only their own, as before.
+		const artOthers = new Set();
+		function artOthersFetch() {
+			return fetch("/company/all-artifacts", { credentials: "same-origin", headers: { "Accept": "application/json" } }).then(function (res) {
+				if (!res.ok) return [];
+				return res.json().then(function (j) {
+					const rows = (j && j.ok === true && Array.isArray(j.artifacts)) ? j.artifacts : [];
+					artOthers.clear();
+					return rows.filter(function (a) { return a && typeof a.path === "string"; }).map(function (a) {
+						artOthers.add(a.path);
+						return { path: a.path, name: String(a.name || ""), title: String(a.title || a.name || ""), modified: Number(a.modified) || 0,
+							owner: String(a.owner || ""), ownerName: String(a.ownerName || a.owner || "") };
+					});
+				});
+			}).catch(function () { return []; });
 		}
 		// The user (2026-11-24: 「缓存时间还是好久啊」): the list is fetched in the background from start-up (and every
 		// 5 minutes, and on coming back to the window at most once a minute), so 工件 opens on a list already there.
@@ -8285,6 +8494,17 @@ window.__ModuleLoader__.load({
 			});
 		}
 		function artRemote(path, modified) {
+			if (artOthers.has(path)) {
+				return fetch("/company/all-artifacts?path=" + encodeURIComponent(path), { credentials: "same-origin", headers: { "Accept": "application/json" } }).then(function (res) {
+					return res.json().then(function (j) {
+						if (!res.ok || !j || j.ok !== true || typeof j.content !== "string") throw new Error((j && j.error) || "read-failed");
+						const body = { path: path, modified: Number(modified) || 0, content: j.content, title: String(j.title || ""), at: Date.now() };
+						artKeep(body);
+						artDbPut(body);
+						return body;
+					});
+				});
+			}
 			let remote = null;
 			try { remote = artifactRemoteGet ? artifactRemoteGet() : null; } catch (err) { remote = null; }
 			if (!remote || typeof remote.readArtifact !== "function") return Promise.reject(new Error("no-artifacts"));
@@ -8315,7 +8535,7 @@ window.__ModuleLoader__.load({
 		let artAheadRun = 0;
 		function artPrefetch(list) {
 			const run = ++artAheadRun;
-			const items = (list || []).slice(0, ART_AHEAD);
+			const items = (list || []).filter(function (a) { return !a.file; }).slice(0, ART_AHEAD);
 			artDbPrune(new Set((list || []).slice(0, ART_KEEP).map(function (a) { return a.path; })));
 			let i = 0;
 			(function next() {
@@ -8841,12 +9061,69 @@ window.__ModuleLoader__.load({
 			if (ms >= today.getTime() - 6 * 86400000) return "最近一周";
 			return "更早";
 		}
+		function artSize(n) {
+			n = Number(n) || 0;
+			if (n < 1024) return n + " B";
+			if (n < 1024 * 1024) return (Math.round(n / 102.4) / 10) + " KB";
+			if (n < 1024 * 1024 * 1024) return (Math.round(n / 104857.6) / 10) + " MB";
+			return (Math.round(n / 107374182.4) / 10) + " GB";
+		}
+		// company-art-archive-v1: what is in a .zip, by folder, with the archive's 下载 (never opened on the share: unpacking would write there).
+		function ArtZip(props) {
+			const a = props.item;
+			const stHook = React.useState(null);
+			React.useEffect(function () {
+				let live = true;
+				fetch("/company/archive-list?path=" + encodeURIComponent(a.path), { credentials: "same-origin", headers: { "Accept": "application/json" } })
+					.then(function (r) { return r.json(); })
+					.then(function (j) { if (live) stHook[1](j || { ok: false }); }, function () { if (live) stHook[1]({ ok: false }); });
+				return function () { live = false; };
+			}, [a.path]);
+			const st = stHook[0];
+			const files = st && st.ok ? (st.entries || []).filter(function (e) { return !e.dir; }) : [];
+			const groups = [];
+			files.forEach(function (e) {
+				const cut = e.name.lastIndexOf("/");
+				const dir = cut > 0 ? e.name.slice(0, cut) : "";
+				let g = groups.find(function (x) { return x.dir === dir; });
+				if (!g) { g = { dir: dir, items: [] }; groups.push(g); }
+				g.items.push({ name: e.name.slice(cut + 1), size: e.size });
+			});
+			groups.sort(function (x, y) { return x.dir < y.dir ? -1 : (x.dir > y.dir ? 1 : 0); });
+			const total = files.reduce(function (n, e) { return n + (Number(e.size) || 0); }, 0);
+			const back = React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M15 18l-6-6 6-6" }));
+			return React.createElement("div", { className: "cs-art-view cs-zip", "data-mark": "company-art-archive-v1" },
+				React.createElement("div", { className: "cs-art-bar" },
+					React.createElement("button", { type: "button", className: "cs-art-bar-back", "aria-label": "返回全部工件", title: "返回全部工件", onClick: props.onBack }, back),
+					React.createElement("span", { className: "cs-art-bar-title", title: a.path }, a.title || a.name)),
+				React.createElement("div", { className: "cs-zip-head" },
+					React.createElement("span", { className: "cs-zip-sum" }, !st ? "正在读取压缩包…" : (st.ok ? files.length + " 个文件 · 解压后约 " + artSize(total) + " · 压缩包 " + artSize(st.size) + (st.more ? "（只列出前 " + files.length + " 个）" : "") : "这个压缩包读不出来")),
+					React.createElement("button", { type: "button", className: "cs-chip", onClick: function () { artDownloadFile(a); } }, "下载")),
+				React.createElement("div", { className: "cs-zip-list" },
+					groups.map(function (g) {
+						return React.createElement("div", { key: g.dir || "/", className: "cs-zip-group" },
+							React.createElement("div", { className: "cs-zip-dir" }, g.dir ? g.dir + "/" : "（根目录）"),
+							g.items.map(function (f, i) {
+								return React.createElement("div", { key: g.dir + "/" + f.name + i, className: "cs-zip-row", "data-kind": artFileKind(f.name) },
+									React.createElement("span", { className: "cs-zip-ext" }, (artExt(f.name) || "").slice(0, 4).toUpperCase()),
+									React.createElement("span", { className: "cs-zip-name", title: f.name }, f.name),
+									React.createElement("span", { className: "cs-zip-size" }, artSize(f.size)));
+							}));
+					})));
+		}
 		function ArtPane() {
 			const snap = React.useSyncExternalStore(artSubscribe, artSnapshot);
 			const openHook = React.useState(null);
 			const refresh = artRefresh;
 			React.useEffect(function () { if (Date.now() - artStore.at > 60000) artRefresh(); }, []);
-			const list = snap.list;
+			const whoHook = React.useState("");
+			const zipHook = React.useState(null);
+			const owners = [];
+			(snap.list || []).forEach(function (a) {
+				if (a.owner && !owners.some(function (o) { return o.id === a.owner; })) owners.push({ id: a.owner, name: a.ownerName || a.owner });
+			});
+			const who = owners.length && (whoHook[0] === "" || whoHook[0] === "me" || owners.some(function (o) { return o.id === whoHook[0]; })) ? whoHook[0] : "";
+			const list = snap.list && who ? snap.list.filter(function (a) { return who === "me" ? !a.owner : a.owner === who; }) : snap.list;
 			const busy = snap.busy;
 			const failHook = [snap.fail];
 			const groups = [];
@@ -8857,6 +9134,7 @@ window.__ModuleLoader__.load({
 				row.items.push(a);
 			});
 			if (openHook[0]) return React.createElement(ArtView, { item: openHook[0], onBack: function () { flowSwap(function () { openHook[1](null); }); } });
+			if (zipHook[0]) return React.createElement(ArtZip, { item: zipHook[0], onBack: function () { flowSwap(function () { zipHook[1](null); }); } });
 			return React.createElement("div", { className: "cs-art" },
 				React.createElement("div", { className: "cs-art-head" },
 					React.createElement("b", null, "全部工件"),
@@ -8864,6 +9142,11 @@ window.__ModuleLoader__.load({
 					React.createElement("button", { type: "button", className: "cs-art-refresh" + (busy ? " is-busy" : ""), "aria-label": "刷新工件", title: "刷新", onClick: refresh },
 						React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" },
 							React.createElement("path", { d: "M20 11a8 8 0 1 0-2.3 5.7" }), React.createElement("path", { d: "M20 4v7h-7" })))),
+				owners.length ? React.createElement("div", { className: "cs-art-who", role: "tablist", "aria-label": "按人查看" },
+					[{ id: "", name: "全部" }, { id: "me", name: "我的" }].concat(owners).map(function (o) {
+						return React.createElement("button", { key: o.id || "all", type: "button", role: "tab", "aria-selected": who === o.id,
+							className: "cs-art-who-chip" + (who === o.id ? " is-on" : ""), onClick: function () { whoHook[1](o.id); } }, o.name);
+					})) : null,
 				!list && busy ? React.createElement("div", { className: "cs-art-list" },
 					[0, 1, 2, 3].map(function (i) { return React.createElement("div", { key: i, className: "cs-art-card is-ghost" }, React.createElement("i"), React.createElement("i")); })) : null,
 				list && list.length === 0 && !busy ? React.createElement("div", { className: "cs-art-empty" },
@@ -8877,6 +9160,18 @@ window.__ModuleLoader__.load({
 						return React.createElement(React.Fragment, { key: g.name },
 							React.createElement("div", { className: "cs-art-group" }, g.name),
 							g.items.map(function (a) {
+								if (a.file) {
+									return React.createElement("button", { key: a.path, type: "button", className: "cs-art-card is-file", title: (a.note || a.name) + "\n" + a.path,
+										"data-kind": artFileKind(a.name), onClick: function () {
+											if (artExt(a.name) === "zip") flowSwap(function () { zipHook[1](a); });
+											else artOpenFile(a);
+										} },
+										React.createElement("span", { className: "cs-art-icon", "aria-hidden": "true" }, React.createElement("b", null, (String(a.name).split(".").pop() || "").slice(0, 4).toUpperCase())),
+										React.createElement("span", { className: "cs-art-text" },
+											React.createElement("b", null, a.title),
+											React.createElement("small", null, (a.owner ? (a.ownerName || a.owner) + " · " : "") + (a.note || a.name))),
+										React.createElement("span", { className: "cs-art-when" }, artWhen(a.modified)));
+								}
 								return React.createElement("button", { key: a.path, type: "button", className: "cs-art-card", title: a.title + "（可拖进对话框或聊天）", draggable: true,
 									onDragStart: function (e) { artDragStart(e, a); }, onDragEnd: artDragEnd,
 									onClick: function () { flowSwap(function () { openHook[1](a); }); } },
@@ -8885,13 +9180,14 @@ window.__ModuleLoader__.load({
 											React.createElement("path", { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" }), React.createElement("path", { d: "M14 3v5h5M9 13h6M9 17h4" }))),
 									React.createElement("span", { className: "cs-art-text" },
 										React.createElement("b", null, a.title),
-										React.createElement("small", null, a.name)),
+										React.createElement("small", null, a.owner ? (a.ownerName || a.owner) + " · " + a.name : a.name)),
 									React.createElement("span", { className: "cs-art-when" }, artWhen(a.modified)));
 							}));
 					})) : null);
 		}
 		function ChatDock(props) {
 			const wide = React.useSyncExternalStore(chatDockSubscribe, chatDockWide);
+			const maxed = React.useSyncExternalStore(colMaxSubscribe, colMaxNow);
 			React.useEffect(function () {
 				if (!wide) return undefined;
 				const root = document.documentElement;
@@ -8935,6 +9231,7 @@ window.__ModuleLoader__.load({
 					if (now === was) return;
 					was = now;
 					artHook[1](now);
+					if (!now) colMax(false);
 					if (!now || pageRef.current === "art") return;
 					if (Date.now() - lastUserAct < 1500) flowSwap(function () { pageHook[1]("art"); });
 					else rightbarToggle(false);
@@ -8962,8 +9259,27 @@ window.__ModuleLoader__.load({
 				}
 				squeeze();
 				const tick = setInterval(squeeze, 1500);
-				return function () { mo.disconnect(); if (fmo) fmo.disconnect(); clearInterval(tick); clearTimeout(first); clearInterval(every); window.removeEventListener("focus", onFocus); };
+				// company-dock-max-v1: the column's 全屏 button is this page's: it lays the column over the window and back
+				// (the kernel's own fullscreen cannot widen the dock's fixed column). Esc, closing the column or leaving
+				// 工件 puts it back.
+				const onMaxClick = function (e) {
+					const b = e.target && e.target.closest ? e.target.closest("[data-rightbar-col] button[data-sidebar-right-mode]") : null;
+					if (!b || !document.documentElement.hasAttribute("data-company-chat-dock")) return;
+					e.preventDefault();
+					e.stopPropagation();
+					colMax(!document.documentElement.hasAttribute("data-cs-col-max"));
+				};
+				const onMaxKey = function (e) { if (e.key === "Escape" && document.documentElement.hasAttribute("data-cs-col-max")) colMax(false); };
+				document.addEventListener("click", onMaxClick, true);
+				document.addEventListener("keydown", onMaxKey, true);
+				return function () {
+					mo.disconnect(); if (fmo) fmo.disconnect(); clearInterval(tick); clearTimeout(first); clearInterval(every); window.removeEventListener("focus", onFocus);
+					document.removeEventListener("click", onMaxClick, true);
+					document.removeEventListener("keydown", onMaxKey, true);
+					colMax(false);
+				};
 			}, [wide]);
+			React.useEffect(function () { if (page !== "art") colMax(false); }, [page]);
 			const segBox = React.useRef(null);
 			const segThumb = React.useRef(null);
 			React.useLayoutEffect(function () {
@@ -9042,10 +9358,20 @@ window.__ModuleLoader__.load({
 					React.createElement("div", { className: "cs-dock-body" + (page === "today" ? " is-today" : "") },
 						page === "today" ? React.createElement(TodayPane) : null,
 						page === "art" ? React.createElement(ArtPane) : null,
-						page === "art" && artHook[0] ? React.createElement("button", { type: "button", className: "cs-art-back", onClick: function () { rightbarToggle(false); } },
-							React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M15 18l-6-6 6-6" })),
-							"全部工件") : null,
-						React.createElement("div", { className: "cs-dock-chat", style: page === "chat" ? null : { visibility: "hidden" } }, React.createElement(ChatFrame)))
+						// company-art-bare-v1 (the user, 2026-11-29: 「能不能不展示这一块 只展示工件」): the column shows the file alone
+						// (its tab row and path row are hidden); 全屏 and 下载 live here, beside 全部工件.
+						page === "art" && artHook[0] ? React.createElement("div", { className: "cs-art-back" },
+							React.createElement("button", { type: "button", className: "cs-art-back-go", onClick: function () { colMax(false); rightbarToggle(false); } },
+								React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M15 18l-6-6 6-6" })),
+								"全部工件"),
+							artCurrent ? React.createElement("button", { type: "button", className: "cs-art-back-act", title: "下载这个文件", "aria-label": "下载", onClick: function () { artDownloadFile(artCurrent); } },
+								React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }))) : null,
+							React.createElement("button", { type: "button", className: "cs-art-back-act", title: "全屏（Esc 退出）", "aria-label": "全屏", onClick: function () { colMax(true); } },
+								React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" })))) : null,
+						React.createElement("div", { className: "cs-dock-chat", style: page === "chat" ? null : { visibility: "hidden" } }, React.createElement(ChatFrame)),
+						maxed ? ReactDOM.createPortal(React.createElement("button", { type: "button", className: "cs-max-exit", title: "退出全屏（Esc）", onClick: function () { colMax(false); } },
+							React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" })),
+							"退出全屏"), document.body) : null)
 				),
 				document.body
 			);
@@ -9802,6 +10128,68 @@ window.__ModuleLoader__.load({
 		const PHONE = (function () {
 			try { return /TDH-iOS/.test(String(navigator.userAgent || "")); } catch (err) { return false; }
 		})();
+		// company-phone-file-open-v1 (the user, 2026-11-28: 「手机端 有一个蓝色的链接文件名 手机端点击也打不开」): a file named in
+		// a reply (its blue link) or a file card opens in the right column on a computer; the phone page has no column,
+		// so the tap did nothing. On the phone the file is fetched instead (the kernel's /sidebar/file, as a download):
+		// the app takes the download and shows it full screen (iPhone) or hands it to the phone's apps (Android).
+		function phoneFileUrl(address) {
+			const m = /^dsh-resource:\/\/file\/session\/([^/]*)\/(.+)$/.exec(String(address || ""));
+			if (!m) return "";
+			let sid = "";
+			let file = "";
+			try { sid = decodeURIComponent(m[1]); file = m[2].split("/").map(decodeURIComponent).join("/"); } catch (err) { return ""; }
+			if (!file) return "";
+			const q = new URLSearchParams({ sessionId: sid, path: file, download: "1" });
+			return "/sidebar/file?" + q.toString();
+		}
+		// company-art-open-kinds-v1, on the computer: a file named in a reply or on a file card that the column cannot show
+		// (a drawing, a 3D model, an Office document, an archive) opens with this computer's own program, else it is
+		// downloaded, instead of a 「不支持预览」 page or a page of its bytes as code. What the column shows opens there.
+		function fileAddressParts(address) {
+			const m = /^dsh-resource:\/\/file\/session\/([^/]*)\/(.+)$/.exec(String(address || ""));
+			if (!m) return null;
+			try { return { sid: decodeURIComponent(m[1]), path: m[2].split("/").map(decodeURIComponent).join("/") }; } catch (err) { return null; }
+		}
+		function deskFileOpens(service) {
+			if (!service || service.__csDeskFiles || typeof service.openResource !== "function") return;
+			const real = service.openResource.bind(service);
+			service.openResource = function (address) {
+				const parts = fileAddressParts(address);
+				const name = parts ? parts.path.split("/").pop() : "";
+				const ext = artExt(name);
+				if (parts && name && ext && ART_PREVIEW.test(ext)) artCurrent = { path: parts.path, name: name, session: parts.sid };
+				if (!parts || !name || !ext || ART_PREVIEW.test(ext)) return real.apply(null, arguments);
+				let abs = parts.path;
+				if (!/^([A-Za-z]:\/|\/)/.test(abs)) {
+					let cwd = "";
+					try { const snap = sessionListFn() || {}; cwd = String(((snap.byId || {})[parts.sid] || {}).cwd || ""); } catch (err) {}
+					if (!cwd) return real.apply(null, arguments);
+					abs = cwd.replace(/\\/g, "/").replace(/\/+$/, "") + "/" + abs.replace(/^\.\//, "");
+				}
+				artOpenHere({ path: abs, name: name, session: parts.sid });
+				return undefined;
+			};
+			service.__csDeskFiles = true;
+		}
+		function phoneFileOpens(service) {
+			if (!service || service.__csPhoneFiles || typeof service.openResource !== "function") return;
+			const real = service.openResource.bind(service);
+			service.openResource = function (address) {
+				const url = phoneFileUrl(address);
+				if (!url) return real.apply(null, arguments);
+				try {
+					const a = document.createElement("a");
+					a.href = url;
+					a.download = "";
+					a.style.display = "none";
+					document.body.appendChild(a);
+					a.click();
+					a.remove();
+				} catch (err) {}
+				return undefined;
+			};
+			service.__csPhoneFiles = true;
+		}
 		function installPhone(ctx) {
 			if (!PHONE || window.tdhPhone) return;
 			try {
@@ -9948,9 +10336,9 @@ window.__ModuleLoader__.load({
 					return artFetch().then(function (list) {
 						artStore.list = list;
 						artCacheWrite(list);
-						return list.map(function (a) { return { id: a.path, title: a.title || a.name, kind: "html", path: a.path, name: a.name, updated: a.modified }; });
+						return list.filter(function (a) { return !a.file; }).map(function (a) { return { id: a.path, title: a.title || a.name, kind: "html", path: a.path, name: a.name, updated: a.modified }; });
 					}).catch(function () {
-						return (artStore.list || []).map(function (a) { return { id: a.path, title: a.title || a.name, kind: "html", path: a.path, name: a.name, updated: a.modified }; });
+						return (artStore.list || []).filter(function (a) { return !a.file; }).map(function (a) { return { id: a.path, title: a.title || a.name, kind: "html", path: a.path, name: a.name, updated: a.modified }; });
 					});
 				},
 				readArtifact: function (path) {
@@ -10355,6 +10743,12 @@ window.__ModuleLoader__.load({
 				artifactRemoteGet = function () { return typeof ctx.get === "function" ? ctx.get("remote.artifact") : null; };
 				ctx.inject(["sidebarRight"], function (sctx) {
 					rightbarService = sctx.sidebarRight || null;
+					if (PHONE && rightbarService) phoneFileOpens(rightbarService);
+					if (!PHONE && rightbarService) deskFileOpens(rightbarService);
+					if (!PHONE && rightbarService && !window.__csGuideWatch) {
+						window.__csGuideWatch = setInterval(guideWatch, 200);
+						if (typeof sctx.effect === "function") sctx.effect(function () { return function () { clearInterval(window.__csGuideWatch); window.__csGuideWatch = null; }; }, "company-shell: no start page");
+					}
 					if (typeof sctx.effect === "function") sctx.effect(function () { return function () { rightbarService = null; }; }, "company-shell: right sidebar service");
 				});
 				ctx.inject(["slots", "theme"], function (tctx) {
@@ -10407,21 +10801,6 @@ window.__ModuleLoader__.load({
 					label: "同事"
 				}, FloorSection);
 			});
-			ctx.slots.inject("settings.models.header", function () {
-				return ctx.slots.register({
-					name: "settings.models.header",
-					id: "company-proxy-fold",
-					order: 0
-				}, ProxyFold);
-			});
-			ctx.slots.inject("settings.section", function () {
-				return ctx.slots.register({
-					name: "settings.section",
-					id: "company-kernel-watch",
-					order: 58,
-					label: "版本"
-				}, KernelWatchSection);
-			});
 
 			ctx.slots.inject("sidebar.brand.mark", function () {
 				return ctx.slots.register({
@@ -10463,7 +10842,7 @@ window.__ModuleLoader__.load({
 		// admin's, and an employee's desk (seen on Windows) had no 聊天 in the left column at all.
 		function panelsForRole(role, panels) {
 			const list = Array.isArray(panels) ? panels : [];
-			return role === "admin" ? list : list.filter(function (p) { return p && p.id !== "plugins"; });
+			return list.filter(function (p) { return p && p.id !== "plugins"; });
 		}
 		// company-chat-dock-v1: and while 聊天 has its own column at the right edge, the left column does not list it
 		// a second time.

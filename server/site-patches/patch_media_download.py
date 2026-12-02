@@ -21,6 +21,12 @@
 8. 下载按钮回来，和文件夹按钮并排（company-download-beside-folder-v1，用户 2026-11-26：「如果想保存在本地怎么办」
    「加回下载按钮」）：6 修好以后下载能用了。卡片在电脑上也给下载；侧边栏预览顶栏在「在文件夹中显示」旁边加回
    「下载到本机」。已经打过 7 的包只补这一处。
+9. 打开也在本机（company-local-open-v1，用户 2026-11-27：「Ai生成的工件……打不开」，录屏里 Mac 上的卡片列出的是
+   「Windows 照片查看器 / Word」——服务器上的程序，点了在服务器上打开）：有本机中转时，交付卡片和侧边栏预览的
+   「打开」由本机中转（/_tdh/reveal {open: true}）用这台电脑的默认程序打开公司盘里的文件；打开方式列表只给
+   「本机默认程序」，不再列服务器的程序；没有本机中转（电脑自己跑内核）时照旧交给内核。手机上（TDH-iOS 标识，
+   安卓的 AI 页也带）：「打开」就是取下文件交给手机打开（侧边栏的下载按钮，预览不了的文件也给），列表只给
+   「用手机上的应用打开」。
 """
 import sys
 from pathlib import Path
@@ -33,6 +39,7 @@ MARK_ASPECT = "company-inline-media-aspect-v1"
 MARK_UNC = "company-server-share-path-v1"
 MARK_REVEAL = "company-local-reveal-v1"
 MARK_BOTH = "company-download-beside-folder-v1"
+MARK_OPEN = "company-local-open-v1"
 
 BOX_V1 = '\t\t\tconst box = { display: "block", maxWidth: "100%", maxHeight: 360, borderRadius: 8, marginTop: 6, background: "#000" };\n'
 BOX_V2 = (
@@ -109,7 +116,24 @@ def patch_sidebar_resolve(t: str) -> tuple[str, str]:
 
 
 def patch_sidebar_client(t: str) -> tuple[str, str]:
-    return chain(t, patch_sidebar_button, patch_sidebar_reveal, patch_sidebar_both)
+    return chain(t, patch_sidebar_button, patch_sidebar_reveal, patch_sidebar_both, patch_sidebar_phone_any)
+
+
+def patch_sidebar_phone_any(t: str) -> tuple[str, str]:
+    """company-local-open-v1: on the phone the download button also for a file the sidebar cannot preview (a DWG)."""
+    if MARK_OPEN in t:
+        return t, "already"
+    if MARK_REVEAL not in t:
+        return t, "no-sidebar"
+    old = ("\t\t\t\t\t\t!showEmpty && !isDir && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(\"button\", {\n"
+           "\t\t\t\t\t\t\ttype: \"button\",\n"
+           "\t\t\t\t\t\t\tclassName: sidebar_module_css_default.iconButton,\n"
+           "\t\t\t\t\t\t\t\"aria-label\": companyIsPhone() ? \"下载到本机\" : \"在文件夹中显示\",\n")
+    if t.count(old) != 1:
+        raise SystemExit("anchor-missing:" + MARK_OPEN + ":sidebar-phone")
+    new = ("\t\t\t\t\t\t// " + MARK_OPEN + ": the phone downloads (and opens) any file, the ones it cannot preview too.\n"
+           + old.replace("!showEmpty && !isDir", "(!showEmpty || companyIsPhone()) && !isDir", 1))
+    return t.replace(old, new, 1), "patched"
 
 
 def patch_sidebar_both(t: str) -> tuple[str, str]:
@@ -268,7 +292,90 @@ CARD_HELPERS = """		// company-presented-inline-media-v1: inline image/video and
 
 
 def patch_presented_card(t: str) -> tuple[str, str]:
-    return chain(t, patch_presented_media, patch_presented_reveal, patch_presented_both)
+    return chain(t, patch_presented_media, patch_presented_reveal, patch_presented_both, patch_presented_open)
+
+
+def patch_presented_open(t: str) -> tuple[str, str]:
+    if MARK_OPEN in t:
+        return t, "already"
+    if MARK_REVEAL not in t:
+        return t, "no-card"
+    steps = [
+        ("\t\tasync function companyRevealLocal(path) {\n",
+         "\t\t// " + MARK_OPEN + ": open=true opens the file itself with this computer's default application.\n"
+         "\t\tasync function companyRevealLocal(path, open) {\n"),
+        ("\t\t\t\t\tbody: JSON.stringify({ path: String(path || \"\") })\n",
+         "\t\t\t\t\tbody: JSON.stringify({ path: String(path || \"\"), open: open === true })\n"),
+        ("\t\t\t\t\tconst companyLocal = action === \"reveal\" && localPath ? await companyRevealLocal(localPath) : \"none\";\n",
+         "\t\t\t\t\t// " + MARK_OPEN + ": opening too, here, not on the server the kernel runs on.\n"
+         "\t\t\t\t\tconst companyLocal = localPath ? await companyRevealLocal(localPath, action === \"open\") : \"none\";\n"),
+    ]
+    for old, new in steps:
+        if t.count(old) != 1:
+            raise SystemExit("anchor-missing:" + MARK_OPEN + ":" + old[:60].replace("\n", "|"))
+        t = t.replace(old, new, 1)
+    return t, "patched"
+
+
+OPEN_HELPER = """		// company-local-open-v1: on a server desk the kernel's "open" ran on the server (its Windows applications listed, the
+		// file opened there). This computer's relay (desk-hub-relay.js) answers /_tdh/reveal with {tdhLocal: true}: then the
+		// list is this computer's default application, and opening and showing happen here. "none" without a relay.
+		const COMPANY_LOCAL_APPS = [{ id: "tdh-local", name: "本机默认程序", default: true, icon: null }];
+		let companyRelay = null;
+		async function companyLocalCall(body) {
+			try {
+				const response = await fetch("/_tdh/reveal", {
+					method: "POST",
+					headers: { "Content-Type": "application/json", "X-TDH-Local": "1" },
+					body: JSON.stringify(body)
+				});
+				const answer = await response.json().catch(() => null);
+				if (answer && answer.tdhLocal === true) { companyRelay = true; return answer.ok === true ? "ok" : "fail"; }
+			} catch {}
+			companyRelay = false;
+			return "none";
+		}
+		async function companyHasRelay() {
+			if (companyRelay === null) await companyLocalCall({ probe: true });
+			return companyRelay === true;
+		}
+		// The phone: no folder, no relay of this kind; "open" is the sidebar's download, which the app opens itself.
+		const COMPANY_PHONE_APPS = [{ id: "tdh-local", name: "用手机上的应用打开", default: true, icon: null }];
+		function companyOnPhone() {
+			return typeof navigator !== "undefined" && /TDH-iOS/.test(navigator.userAgent || "");
+		}
+		function companyPhoneDownload() {
+			const b = typeof document !== "undefined" ? document.querySelector('[aria-label="下载到本机"]') : null;
+			if (!b) return false;
+			b.click();
+			return true;
+		}
+"""
+
+
+def patch_open_in_app(t: str) -> tuple[str, str]:
+    if MARK_OPEN in t:
+        return t, "already"
+    steps = [
+        ("\t\t//#region lib/types/client/FileRouteAction.js\n\t\tasync function queryRoute(url, signal) {\n",
+         OPEN_HELPER + "\t\t//#region lib/types/client/FileRouteAction.js\n\t\tasync function queryRoute(url, signal) {\n"
+         "\t\t\tif (companyOnPhone()) return COMPANY_PHONE_APPS;\n"
+         "\t\t\tif (await companyHasRelay()) return COMPANY_LOCAL_APPS;\n"),
+        ("\t\t\tasync openPath(path, action, application) {\n",
+         "\t\t\tasync openPath(path, action, application) {\n"
+         "\t\t\t\tif (companyOnPhone() && companyPhoneDownload()) return null;\n"
+         "\t\t\t\tconst companyLocal = await companyLocalCall({ path: String(path || \"\"), open: action === \"open\" });\n"
+         "\t\t\t\tif (companyLocal !== \"none\") return companyLocal === \"ok\" ? null : action === \"open\" ? \"openError\" : \"revealError\";\n"),
+        ("\t\t\tasync applications(path, signal) {\n",
+         "\t\t\tasync applications(path, signal) {\n"
+         "\t\t\t\tif (companyOnPhone()) return COMPANY_PHONE_APPS;\n"
+         "\t\t\t\tif (await companyHasRelay()) return COMPANY_LOCAL_APPS;\n"),
+    ]
+    for old, new in steps:
+        if t.count(old) != 1:
+            raise SystemExit("anchor-missing:" + MARK_OPEN + ":" + old[:60].replace("\n", "|"))
+        t = t.replace(old, new, 1)
+    return t, "patched"
 
 
 def patch_presented_both(t: str) -> tuple[str, str]:
@@ -400,6 +507,7 @@ TARGETS = (
     ("dsh-better-sidebar/lib/client.js", patch_sidebar_client),
     ("company-grok-media/lib/index.js", patch_grok_media),
     ("@deepseek-ai/dsh-client-ui-deliverables/lib/client.js", patch_presented_card),
+    ("@deepseek-ai/dsh-client-ui-open-in-app/lib/client.js", patch_open_in_app),
 )
 
 

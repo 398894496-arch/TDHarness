@@ -138,6 +138,24 @@ if (-not $ServerOnly) {
     foreach ($s in $admins) { Grant $gp $s 'M' }
     Write-Output ('KB_GROUP=' + $gd + ':' + ($gdepts -join ','))
   }
+  # company-kb-people-v1: files for named people (knowledge-search.js peopleZone). _handbook\_people: everyone lists it
+  # (only hashed folder names; access-based enumeration hides the ones a person cannot open), admins change it. Each
+  # _handbook\_people\p-<hash>: the readers in its readers.json, with their own accounts only (never dshshare), and
+  # admins. Written here so a reset of what is below _handbook gives each its own rule back on its turn, instead of
+  # leaving it to inherit "everyone reads"; a folder whose readers.json cannot be read is left to the admins.
+  $pplRoot = Join-Path $Company '_handbook\_people'
+  if (Test-Path -LiteralPath $pplRoot) {
+    foreach ($s in $staff) { Grant $pplRoot $s 'R' }
+    foreach ($s in $admins) { Grant $pplRoot $s 'M' }
+    foreach ($pd in @(Get-ChildItem -LiteralPath $pplRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^p-[0-9a-f]{10}$' })) {
+      $readers = @()
+      try { $readers = @(@((Get-Content -LiteralPath (Join-Path $pd.FullName 'readers.json') -Raw -Encoding UTF8 | ConvertFrom-Json).readers) | ForEach-Object { [string]$_ } | Where-Object { $_ }) } catch { $readers = @() }
+      foreach ($l in $readers) { if ($own.ContainsKey($l)) { Grant $pd.FullName $own[$l] 'M' } }
+      foreach ($s in $admins) { Grant $pd.FullName $s 'M' }
+      if (-not $rules.Contains([IO.Path]::GetFullPath($pd.FullName).TrimEnd('\'))) { $rules[[IO.Path]::GetFullPath($pd.FullName).TrimEnd('\')] = @{} }
+      Write-Output ('KB_PEOPLE=' + $pd.Name + ':' + ($readers -join ','))
+    }
+  }
   $companyFull = [IO.Path]::GetFullPath($Company).TrimEnd('\')
   foreach ($p in $people) {
     $login = [string]$p.login

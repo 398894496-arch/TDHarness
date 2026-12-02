@@ -365,6 +365,9 @@ svg { display: block; flex: none; }
 :root[data-look="today"] .send { border-radius: 16px; }
 :root[data-look="today"] .send[disabled] { background: light-dark(rgba(0, 0, 0, .06), rgba(255, 255, 255, .08)); }
 :root[data-look="today"] .narrow .composer { height: 136px; }
+/* company-chat-pend-fit-v1 (an employee, 2026-11-27: 「拖动进去以后就没有发送按钮了」): with pictures or files waiting, the box grows to
+   hold them — the narrow column's fixed height came later and cut off the text box and 发送. */
+.composer.has-pend, .narrow .composer.has-pend, :root[data-look="today"] .composer.has-pend, :root[data-look="today"] .narrow .composer.has-pend { height: auto; }
 :root[data-look="today"] .pop, :root[data-look="today"] .emoji, :root[data-look="today"] .atpick, :root[data-look="today"] .tip { border-radius: 16px; }
 :root[data-look="today"] .dialog { border-radius: 20px; }
 :root[data-look="today"] .btn, :root[data-look="today"] .dialog .field { border-radius: 10px; }

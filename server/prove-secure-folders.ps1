@@ -90,6 +90,16 @@ if (Test-Path -LiteralPath $zonesFile) {
   $finance = [string]::new([char[]](0x8D22, 0x52A1))
   foreach ($dd in @($roster.depts)) { if ($dd -and ([string]$dd.name).Contains($finance)) { $apart[[string]$dd.id] = $true } }
 }
+# company-kb-people-v1: folders for named people, _handbook\_people\p-<hash> with readers.json.
+$peopleDirs = @()
+$pplRoot = Join-Path $Company '_handbook\_people'
+if (Test-Path -LiteralPath $pplRoot) {
+  foreach ($pd in @(Get-ChildItem -LiteralPath $pplRoot -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^p-[0-9a-f]{10}$' })) {
+    $rd = @()
+    try { $rd = @(@((Get-Content -LiteralPath (Join-Path $pd.FullName 'readers.json') -Raw -Encoding UTF8 | ConvertFrom-Json).readers) | ForEach-Object { [string]$_ } | Where-Object { $_ }) } catch { $rd = @() }
+    $peopleDirs += @{ dir = $pd.FullName; readers = $rd }
+  }
+}
 $withOwn = @($people | Where-Object { Sid-Of ('smb-' + $_.login) })
 foreach ($p in $withOwn) {
   $sid = Sid-Of ('smb-' + $p.login)
@@ -127,6 +137,11 @@ foreach ($p in $withOwn) {
     $in = $admin -or (@(@($g.depts) | ForEach-Object { [string]$_ }) -contains [string]$p.dept)
     $gp = Join-Path $Company ('_handbook\' + [string]$g.dir)
     if (Test-Path -LiteralPath $gp) { Expect $who $sid $gp 'read' $in; Expect $who $sid $gp 'write' $in }
+  }
+  foreach ($pd in $peopleDirs) {
+    $in = $admin -or ($pd.readers -contains [string]$p.login)
+    Expect $who $sid $pd.dir 'read' $in
+    Expect $who $sid $pd.dir 'write' $in
   }
 }
 # Each local administrator by name on runtime and brain: their unelevated programs (the
@@ -173,6 +188,7 @@ if ($ds) {
   # A shared password never opens a department kept apart, or a zone some departments share.
   foreach ($d in @($apart.Keys)) { $hb = Join-Path $Company ('_handbook\' + $d); if (Test-Path -LiteralPath $hb) { Expect 'dshshare' $ds $hb 'read' $false } }
   foreach ($g in $groups) { $gp = Join-Path $Company ('_handbook\' + [string]$g.dir); if (Test-Path -LiteralPath $gp) { Expect 'dshshare' $ds $gp 'read' $false } }
+  foreach ($pd in $peopleDirs) { Expect 'dshshare' $ds $pd.dir 'read' $false }
 }
 Write-Output ('CHECKS=' + $checks + ' FAILS=' + $fails + ' PEOPLE_WITH_OWN_ACCOUNT=' + $withOwn.Count)
 if ($fails -eq 0) { Write-Output 'SECURE_FOLDERS_PROVE_OK=1' } else { exit 1 }

@@ -4,6 +4,15 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02.3
+
+**把烟台服务器上一直没进仓库的改动合回来（和烟台在用的版本对齐）**
+- 用户（BIGDAY 部署）：「设置跟烟台同步」「按照烟台的最新版本匹配」。烟台服务器跑的是 2026.11.25.4 加本机改动，新客户按仓库装出来少了这些。这一版把那些改动和 main 三方合并（main 之后的运营版、标签开关、KRouter v3.1.0 都保留），客户机路径、备份文件和编译产物不进仓库，注释里的员工姓名换成了泛指。
+- 电脑端界面（`desk/plugins/company-shell`）：设置只留「通用设置 / 账号 / 同事 / 人员」，通用设置去掉权限和代码工作视图，头像菜单不再有「插件」；附件要求存进知识库时，没存完不收尾（`company-kb-save-check-v1`）。
+- 服务器工作台中转（`desk/pack/common/desk-hub-relay.js`）：工件「打开」用这台电脑自己的默认程序（`company-local-open-v1`）；聊天里的截图在这台电脑上截（`company-chat-shot-local-v1`）。
+- 人员服务（`server/people-api.py`）：手机在前台也算在线（`company-phone-presence-v1`）；手机 App 的更新提示（`company-phone-update-v1`）。另有聊天网页、日报、知识库整理与检索、任务卡、权限整理、站点补丁的同批改动。
+- 证明：`prove-site-brand.py`、`prove-chat-auth.py`、`prove-kb-organize.py`、`prove-drawing-watch.py`、`prove-operator-entry.js`、`prove-krouter-semantic.js`、`prove-krouter-memory.js` 本地已过。
+
 ## 2026.12.02
 
 **助手自称「TDH 助手」，不说背后的模型和厂商**

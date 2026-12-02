@@ -260,6 +260,13 @@ class Board:
         top = parts[0]
         if top == "_office":
             return False
+        if top == "_handbook" and len(parts) > 3 and parts[1] == "_people":
+            # company-kb-people-v1: a folder for named people opens to the readers in its readers.json only.
+            try:
+                j = json.loads((self.company / "_handbook" / "_people" / parts[2] / "readers.json").read_text(encoding="utf-8"))
+                return who.get("login") in [str(x) for x in (j.get("readers") or [])]
+            except (OSError, ValueError, AttributeError):
+                return False
         if top == "_handbook" and len(parts) > 2 and parts[1] != "_company":
             return parts[1] == who.get("dept")
         if top == "_control" and len(parts) > 2 and parts[1] == "tickets":
