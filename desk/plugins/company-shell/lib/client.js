@@ -521,6 +521,17 @@ window.__ModuleLoader__.load({
 			".cs-today-card:hover { transform: translateY(-2px); }",
 			".cs-today-card h3 { display: flex; justify-content: space-between; margin: 0 0 6px; font-size: 15px; font-weight: 600; }",
 			".cs-today-card h3 small { font-weight: 400; color: var(--look-ink3); font-size: 12px; }",
+			// company-opencli-local-v1: 连接浏览器
+			".cs-browser p { margin: 0 0 6px; font-size: 12.5px; line-height: 1.55; color: var(--look-ink2); }",
+			".cs-browser ol { margin: 4px 0 10px; padding-left: 18px; font-size: 12.5px; line-height: 1.6; color: var(--look-ink); }",
+			".cs-browser ol li { margin: 2px 0; }",
+			".cs-browser code { font-size: 11.5px; word-break: break-all; color: var(--look-ink2); }",
+			".cs-browser-btns { display: flex; flex-wrap: wrap; gap: 6px; }",
+			".cs-browser-btn { border: 1px solid var(--look-glass-line); background: transparent; color: var(--look-ink); border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; font-family: inherit; }",
+			".cs-browser-btn:hover { background: var(--look-soft); }",
+			".cs-browser-btn.is-main { background: var(--look-accent); border-color: transparent; color: #fff; }",
+			".cs-browser-btn:disabled { opacity: .55; cursor: default; }",
+			".cs-browser-ok { margin: 0 0 12px; text-align: center; font-size: 12px; color: var(--look-ink3); }",
 			".cs-today-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 2px; border: 0; border-top: 1px solid var(--look-soft); background: transparent;",
 			"  color: var(--look-ink); font: 400 14px/1.4 " + FONT + "; text-align: left; cursor: pointer; }",
 			".cs-today-row:first-of-type { border-top: 0; }",
@@ -4282,6 +4293,142 @@ window.__ModuleLoader__.load({
 				onClick: function () { flowSwap(function () { try { props.theme.setTheme(dark ? "light" : "dark"); } catch (err) {} }); }
 			}, icon), document.body);
 		}
+		// company-opencli-local-v1 (the user, 2026-12-02: 「给TDH一个功能 教每一个用户安装openCLI」): 连接浏览器. The assistant
+		// uses the person's own Chrome (signed in to their sites) through OpenCLI; putting its extension into that Chrome
+		// is the one step each person does. The card asks this computer how it stands — the desk's own route, or on a desk
+		// the company server runs, this computer's relay (same address: /company/opencli/local) — shows the steps until
+		// it is connected, then a quiet line. Checked when 今天 opens, when the window comes back, and on 重新检查.
+		let browserSeen = { at: 0, st: null };
+		function browserAsk(op) {
+			return fetch("/company/opencli/local", { method: "POST", headers: { "Content-Type": "application/json", "X-TDH-Local": "1" }, body: JSON.stringify({ op: op }) })
+				.then(function (r) { return r.ok ? r.json() : { ok: false, state: "error" }; }, function () { return { ok: false, state: "error" }; });
+		}
+		function copyText(text) {
+			try { if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return copyTextOld(text); }); } catch (err) {}
+			return Promise.resolve(copyTextOld(text));
+		}
+		function copyTextOld(text) {
+			try {
+				const ta = document.createElement("textarea");
+				ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+				document.body.appendChild(ta); ta.select();
+				const ok = document.execCommand("copy");
+				ta.remove();
+				return ok;
+			} catch (err) { return false; }
+		}
+		// company-chrome-only-v1 (the user, 2026-12-02: 「链接默认打开chrome浏览器」「如果要让我查看 就默认让我打开chrome」): the
+		// desk's sidebar browser is off (overlay ui-sidebar-browser), so a web link goes to window.open; that opens in Chrome
+		// on this computer (the desk's own route, or this computer's relay on a desk the server runs). When that cannot be
+		// done (an older relay, no route) the link opens the way it did before.
+		function installChromeLinks() {
+			if (PHONE || window.__tdhChromeLinks) return;
+			window.__tdhChromeLinks = true;
+			const orig = window.open;
+			window.open = function (url, target, features) {
+				let u = "";
+				try { u = new URL(String(url == null ? "" : url), location.href).href; } catch (err) { u = ""; }
+				if (!/^https?:\/\//i.test(u) || u.indexOf(location.origin + "/") === 0) return orig.apply(window, arguments);
+				fetch("/company/open-url", { method: "POST", headers: { "Content-Type": "application/json", "X-TDH-Local": "1" }, body: JSON.stringify({ url: u }) })
+					.then(function (r) { return r.ok ? r.json() : null; }, function () { return null; })
+					.then(function (j) {
+						if (!j || !j.ok) { orig.call(window, u, target, features); return; }
+						if (!j.chrome) csToast("这台电脑还没有 Chrome，先用默认浏览器打开了；正在为你安装 Chrome，见「今天」");
+					});
+				return null;
+			};
+		}
+		function BrowserCard() {
+			const stHook = React.useState(browserSeen.st);
+			const busyHook = React.useState(false);
+			const st = stHook[0];
+			const check = React.useCallback(function () {
+				busyHook[1](true);
+				return browserAsk("status").then(function (j) { browserSeen = { at: Date.now(), st: j }; stHook[1](j); busyHook[1](false); return j; });
+			}, []);
+			React.useEffect(function () {
+				if (!browserSeen.st || Date.now() - browserSeen.at > 5 * 60 * 1000) check();
+				function back() { if (document.visibilityState === "visible" && !(browserSeen.st && browserSeen.st.state === "connected")) check(); }
+				document.addEventListener("visibilitychange", back);
+				return function () { document.removeEventListener("visibilitychange", back); };
+			}, []);
+			React.useEffect(function () {
+				if (!(st && st.chrome === false && st.chromeInstall === "installing")) return undefined;
+				const t = setTimeout(check, 20000);
+				return function () { clearTimeout(t); };
+			}, [st]);
+			if (PHONE) return null;
+			if (!st) return React.createElement("p", { className: "cs-browser-ok" }, busyHook[0] ? "正在检查浏览器连接…" : "");
+			if (st.state === "connected") return React.createElement("p", { className: "cs-browser-ok" }, "浏览器已连接：助手能用你的 Chrome 上网站查资料");
+			// company-chrome-only-v1: no Chrome yet: that comes first (it is being installed already at start).
+			if (st.chrome === false) {
+				const inst = st.chromeInstall;
+				return React.createElement("section", { className: "cs-today-card cs-browser" },
+					React.createElement("h3", null, "连接浏览器", React.createElement("small", null, inst === "installing" ? "正在装 Chrome" : "先装 Chrome")),
+					React.createElement("p", null, inst === "installing"
+						? "这台电脑还没有 Chrome，正在从 Google 官方下载安装（大约 1–3 分钟）。装好后助手和链接都用 Chrome 打开。"
+						: inst === "failed"
+							? "Chrome 没装上：" + (st.chromeInstallWhy || "原因不明") + "。可以再试一次，或者自己从 google.cn/chrome 下载安装。"
+							: "TDH 用你电脑上的 Chrome 打开网页、帮你查资料。这台电脑还没有 Chrome，点下面一键安装（从 Google 官方下载）。"),
+					React.createElement("div", { className: "cs-browser-btns" },
+						inst === "installing" ? null : btn(inst === "failed" ? "重新安装 Chrome" : "安装 Chrome", function () {
+							browserAsk("install-chrome").then(function () { csToast("开始安装 Chrome，装好后点「重新检查」"); check(); });
+						}, true),
+						btn(busyHook[0] ? "检查中…" : "重新检查", function () { check(); })));
+			}
+			const win = st.platform === "win32";
+			const dir = st.extensionDir || (win ? "%USERPROFILE%\\TDH浏览器扩展\\opencli" : "~/TDH浏览器扩展/opencli");
+			const btn = function (label, onClick, main) {
+				return React.createElement("button", { type: "button", className: "cs-browser-btn" + (main ? " is-main" : ""), disabled: busyHook[0], onClick: onClick }, label);
+			};
+			const copyBtn = btn("复制扩展页地址", function () { copyText("chrome://extensions").then(function (ok) { csToast(ok ? "已复制，到 Chrome 地址栏粘贴后回车" : "没复制上，请手动输入 chrome://extensions"); }); });
+			const recheck = btn(busyHook[0] ? "检查中…" : "重新检查", function () { check().then(function (j) { csToast(j && j.state === "connected" ? "浏览器连上了" : "还没连上，按上面的步骤再看看"); }); }, true);
+			if (st.state === "relay-old" || st.state === "error") {
+				return React.createElement("section", { className: "cs-today-card cs-browser" },
+					React.createElement("h3", null, "连接浏览器", React.createElement("small", null, st.state === "relay-old" ? "要先更新" : "没查到")),
+					React.createElement("p", null, st.state === "relay-old"
+						? "这台电脑上的 TDH 还是旧版，先更新：退出 TDH 再打开，按提示更新（运营版：⇧⌘K 切换客户后再进入这家）。更新好以后这里会显示接下来的步骤。"
+						: "这次没查到这台电脑的浏览器状态，过一会儿点「重新检查」。"),
+					React.createElement("div", { className: "cs-browser-btns" }, recheck));
+			}
+			if (st.state === "no-opencli") {
+				return React.createElement("section", { className: "cs-today-card cs-browser" },
+					React.createElement("h3", null, "连接浏览器", React.createElement("small", null, "要先更新")),
+					React.createElement("p", null, "这台电脑上的 TDH 还没带浏览器连接。关掉 TDH 再打开，按提示更新到最新版。"));
+			}
+			if (st.state === "extension-outdated") {
+				return React.createElement("section", { className: "cs-today-card cs-browser" },
+					React.createElement("h3", null, "连接浏览器", React.createElement("small", null, "扩展要刷新")),
+					React.createElement("p", null, "TDH 更新带来了新版浏览器扩展，Chrome 还在用旧的。"),
+					React.createElement("ol", null,
+						React.createElement("li", null, "在 Chrome 地址栏输入 chrome://extensions 回车"),
+						React.createElement("li", null, "找到 OpenCLI，点右下角的刷新按钮（圆形箭头）")),
+					React.createElement("div", { className: "cs-browser-btns" }, copyBtn, recheck));
+			}
+			return React.createElement("section", { className: "cs-today-card cs-browser" },
+				React.createElement("h3", null, "连接浏览器", React.createElement("small", null, "还没连上")),
+				React.createElement("p", null, "连上以后，助手能用你自己的 Chrome（你已经登录的小红书、Instagram 等）帮你查资料。每台电脑只要装一次。"),
+				// The easy way first, for people who rarely touch settings: the store page, one 「添加至 Chrome」. Most computers
+				// here cannot open the store; for them the four steps below.
+				// Someone whose extension is already there (only the bridge behind it restarted, after an update): the
+				// refresh button, not the install steps (BIGDAY 2026-12-02: 「我本机本来就有openCLI 重新检查他还是说连不上」).
+				React.createElement("p", null, React.createElement("b", null, "已经装过 OpenCLI 扩展？"), "在 Chrome 打开 chrome://extensions，点 OpenCLI 右下角的刷新按钮（圆形箭头），再回来点「重新检查」。"),
+				React.createElement("p", null, "还没装：最简单是点「从应用商店添加」，在打开的页面点「添加至 Chrome」。页面打不开，就按下面四步装。"),
+				React.createElement("div", { className: "cs-browser-btns", style: { marginBottom: "6px" } },
+					btn("从应用商店添加", function () { window.open("https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk", "_blank"); }, true)),
+				React.createElement("ol", null,
+					React.createElement("li", null, "打开 Chrome，地址栏输入 chrome://extensions 回车（可以点下面「复制扩展页地址」）"),
+					React.createElement("li", null, "打开页面右上角的「开发者模式」"),
+					React.createElement("li", null, "点左上角「加载已解压的扩展程序」，选个人文件夹里的「TDH浏览器扩展」→「opencli」",
+						React.createElement("br", null), React.createElement("code", null, dir)),
+					React.createElement("li", null, "列表里出现 OpenCLI、开关开着，回来点「重新检查」")),
+				React.createElement("div", { className: "cs-browser-btns" },
+					copyBtn,
+					btn("打开扩展文件夹", function () { browserAsk("reveal").then(function (j) { csToast(j && j.ok ? (win ? "已在资源管理器里选中这个文件夹" : "已在访达里选中这个文件夹") : "没打开，路径是 " + dir); }); }),
+					recheck,
+					btn("让助手带我装", function () { artNewChat().then(function () { deskInsertComposer("帮我把浏览器连接（OpenCLI）装好，一步一步教我"); }); })));
+		}
+
 		// 今天, the chat column's first page: what is due today or late, and what waits for my verdict.
 		function TodayPane() {
 			useShellPulse();
@@ -4308,6 +4455,7 @@ window.__ModuleLoader__.load({
 			const d = new Date();
 			return React.createElement("div", { className: "cs-today" },
 				React.createElement("div", { className: "cs-today-date" }, (d.getMonth() + 1) + " 月 " + d.getDate() + " 日 · 星期" + "日一二三四五六".charAt(d.getDay())),
+				React.createElement(BrowserCard, null),
 				card("今天要做的", due, "今天没有到期的事"),
 				verdict.length ? card("等我审批", verdict, "") : null,
 				later.length ? card("接下来", later, "") : null,
@@ -10802,6 +10950,7 @@ window.__ModuleLoader__.load({
 				}, FloorSection);
 			});
 
+			installChromeLinks();
 			ctx.slots.inject("sidebar.brand.mark", function () {
 				return ctx.slots.register({
 					name: "sidebar.brand.mark",

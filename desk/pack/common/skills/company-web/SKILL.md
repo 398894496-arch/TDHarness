@@ -1,7 +1,7 @@
 ---
 name: company-web
 description: How this complete agent splits public pages and OpenCLI click.
-whenToUse: 公开网, 打开网址, 浏览器.
+whenToUse: 公开网, 打开网址, 浏览器, 连接浏览器, OpenCLI, 浏览器扩展, 登录的网站, 小红书, Instagram.
 ---
 
 # company-web
@@ -32,19 +32,23 @@ whenToUse: 公开网, 打开网址, 浏览器.
 | 点已开的日常网页、走登录态流程 | OpenCLI 2.0（`opencli browser --session work open <url>`；会话名写在 `--session` 后面） | 不要调 `ego_*` / `browser_*` |
 | 工具表没有 OpenCLI / `opencli` 不在 PATH | HOST 工具 `opencli` `action=ensure` | 不要找旧点选手，不要装 Playwright |
 
-## 4. 代装 OpenCLI
+## 4. 带人装好 OpenCLI（连接浏览器）
 
-员工机还没有这只手时，调 HOST 工具 `opencli`，不要只丢 npm 命令给人。不要改 overlay。不要把 OpenCLI 打进 zip。
+OpenCLI 操作的是**这个人自己电脑上的 Chrome**（用他已经登录的小红书、Instagram 等账号）。在服务器工作台上的人也一样：`opencli` 命令会被转到他自己的电脑上执行（company-opencli-local-v1），执行时会写文件的命令（截图等），文件留在他电脑上；`browser upload` 和装插件、外部命令从服务器上调不过去。
 
-1. `opencli` `action=ensure`：客户端自带 OpenCLI 2.0.3，一般直接就有；格子里没有才 `npm install @jackwener/opencli@2.0.3`（`OPENCLI_BIN` 可覆盖）
-2. `opencli` `action=doctor`（格子里等同 `opencli doctor`）
-3. Chrome 扩展不能静默装，要员工点一次。先用客户端自带的扩展，不依赖能不能上 Google（国内多数电脑打不开应用商店）：
-   - `doctor` 结果里的 `extensionDir` 就是自带扩展的文件夹（客户端安装目录下的 `opencli/extension`），把这个路径原样发给员工；
-   - 请员工在 Chrome（或 Edge）地址栏打开 `chrome://extensions`（Edge 是 `edge://extensions`），打开右上角「开发者模式」，点「加载已解压的扩展程序」，选这个文件夹；
-   - 能打开 Google 的电脑也可以直接装商店版：`https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk`，点「添加」。
-   装好后再跑一次 `doctor`，看到扩展已连接（`extensionConnected` 为真）才算好。
-4. 关桌，开新会话。之后用 `opencli browser --session <名字> <命令>`（bash / 侧栏终端）。2.0 的结果都是 JSON：`{"ok":true,"data":…}`，失败是 `{"ok":false,"error":…}`。
-5. `doctor` 说扩展版本旧了（`extension-outdated`）：客户端更新换了新扩展，请员工在 `chrome://extensions` 里点 OpenCLI 的刷新按钮
+每个人只差一步：把 OpenCLI 扩展装进他自己的 Chrome。不能静默装，要本人点。
+
+1. 第一次有人让你上需要登录的网站、在网页上点选或采集时，先调 HOST 工具 `opencli` `action=doctor`：
+   - `doctor-ok`：直接做事。
+   - `extension-missing`：先带他装好再做事。
+   - `extension-outdated`：请他在 `chrome://extensions` 里点 OpenCLI 的刷新按钮。
+   - `no-relay`：他电脑上的 TDH 没开，请他打开 TDH 再试。
+   - `no-opencli`：请他重开 TDH，按提示更新到最新版。
+2. 带装时，按 `doctor` 返回的 `guide` **一次只说一步**，等他回「好了」再说下一步。扩展文件夹是 `extensionDir`（他个人文件夹里的「TDH浏览器扩展」→「opencli」，路径原样告诉他）。告诉他右栏「今天」里有「连接浏览器」卡片：能一键复制 `chrome://extensions`、一键打开扩展文件夹、点「重新检查」。
+3. 他说装好了，再调一次 `action=doctor`，是 `doctor-ok` 才算好。还不行：确认 Chrome 开着；在扩展列表里点 OpenCLI 的刷新按钮；或关掉 Chrome 再打开。
+4. 能打开 Google 的电脑也可以装商店版：`https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk`，点「添加」。
+5. 之后用 `opencli browser --session <名字> <命令>` 或 `opencli <网站> <命令>`（bash / 侧栏终端）。查资料、搜索、看详情、下载加 `--window background`，Chrome 在后台窗口里跑，不弹到前面打扰人；要他本人看或操作（扫码登录、确认页面）才用前台。要给他看一个网页：`sidebar_open` 这个网址，会在他自己的 Chrome 里打开。2.0 的结果都是 JSON：`{"ok":true,"data":…}`，失败是 `{"ok":false,"error":…}`。
+6. `action=ensure` 只在 `opencli` 不在时用：客户端自带 OpenCLI，一般直接就有。不要只丢 npm 命令给人，不要改 overlay。
 
 公开搜仍然只走 8450，不要用 OpenCLI 当搜索引擎。被挡的 `ego_*` / `browser_*` 会回 `click-retired`，下一步是 `opencli` `action=ensure`。
 

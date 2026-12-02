@@ -139,6 +139,19 @@ if (Test-Path -LiteralPath $CuaCur) {
 #     Chrome extension of the same release.
 $OclRoot = 'D:\dsh\runtime\vendor\opencli'
 $OclCur = Join-Path $OclRoot 'current.txt'
+# company-opencli-fetch-auto-v1: a site that never ran fetch-opencli.ps1 kept publishing the old OpenCLI its packs were
+# built with (BIGDAY 2026-12-02: OPENCLI_SKIP=not-fetched, 1.8.8 and extension 1.0.24 in every pack). Fetch it here once,
+# through the site's own proxy when one listens on 7890 (TDH_FETCH_PROXY overrides); a failure only skips, as before.
+if (-not (Test-Path -LiteralPath $OclCur)) {
+  $fa = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Server 'fetch-opencli.ps1'))
+  $px = [string]$env:TDH_FETCH_PROXY
+  if (-not $px -and (Get-NetTCPConnection -LocalPort 7890 -State Listen -ErrorAction SilentlyContinue)) { $px = 'http://127.0.0.1:7890' }
+  if ($px) { $fa += @('-Proxy', $px) }
+  $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $fo = & powershell.exe @fa 2>&1 | ForEach-Object { "$_" }
+  $ErrorActionPreference = $prevEap
+  if (($fo -join "`n") -match 'OPENCLI_FETCH_OK=1') { Write-Output 'OPENCLI_FETCHED=1' } else { Write-Output ('OPENCLI_FETCH_FAIL ' + (($fo | Select-Object -Last 2) -join ' ')) }
+}
 if (Test-Path -LiteralPath $OclCur) {
   $ov = (Get-Content -LiteralPath $OclCur -Raw).Trim()
   $odir = Join-Path $OclRoot ($ov + '\opencli')

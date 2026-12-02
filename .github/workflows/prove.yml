@@ -163,6 +163,12 @@ jobs:
       - name: The operator app's own copy of a site's Mac pack follows the site, through the desk hub behind the sign-in (company-operator-update-v1)
         if: runner.os != 'Windows'
         run: node scripts/prove-operator-update.js
+      - name: OpenCLI on the person's own computer, and the 连接浏览器 card (company-opencli-local-v1)
+        run: node scripts/prove-opencli-local.js
+      - name: An OpenCLI call does not hold the kernel; the hub opens a fresh connection to it (company-opencli-async-v1)
+        run: node scripts/prove-opencli-async.js
+      - name: Industry skills load (company-* stay in the handbook); a server desk's catalog has the pack's skills (company-skill-industry-v1, company-desk-hub-skills-v1)
+        run: node scripts/prove-skill-load.js
       - name: Every delta carries the pack's top-level scripts, and the desk takes them (company-delta-top-files-v1)
         if: runner.os == 'Linux'
         run: bash scripts/prove-delta-top-files.sh

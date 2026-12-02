@@ -46,6 +46,8 @@ const CFG = {
   // share's own name (\\<host>\dsh-company\...) as this folder; the computers' relays map this folder back to the share.
   company: process.env.DESK_HUB_COMPANY || path.join(ROOT, "company"),
   prefix: "/desk-hub",
+  localPollMs: 25000, // company-opencli-local-v1: a relay's wait for the next OpenCLI call of its person
+  localSeenMs: 60000, // a relay that asked within this is there
   firstPort: Number(process.env.DESK_HUB_FIRST_PORT || 17900),
   maxStarts: 2,
   startTimeoutMs: 180000,
@@ -340,6 +342,33 @@ function fetchModels(token) {
 
 // ---- the person's desk home on this server ----------------------------------------------------------------------
 function yamlPath(p) { return JSON.stringify(String(p).replace(/\\/g, "/")); }
+// company-desk-hub-skills-v1 (BIGDAY, 2026-12-03: 「这不是设计意向！！！你不是都优化了吗？」): a server desk's skill catalog
+// was the company's _skills alone (one site skill), so none of the pack's skills reached its agent — not company-web,
+// not the industry ones (wedding-design-intent): it made its own PDF its own way. A computer's desk builds a cache at
+// boot (sync-skills.js): the pack's skills with the site's _skills laid over them, a site skill replacing the bundled
+// one of the same name; .replace-bundled in _skills keeps only the site's. The same here, per person, at each start.
+// Where: the session's own skill row reads <home directory>/.dsh-company-rc8/skills (patches/lib/preset-patch-layout.js,
+// the place start.command / start.ps1 build it), and a server desk's home directory is <base>\profile (USERPROFILE).
+// The overlay's row is pointed there too; built anywhere else the session saw no skill at all (「skill … is unknown」).
+function deskSkills(base) {
+  const seed = CFG.pack ? path.join(CFG.pack, "skills") : "";
+  const share = CFG.skills;
+  const skillsIn = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(d, e.name, "SKILL.md"))).map((e) => e.name); } catch { return []; } };
+  const fromSeed = skillsIn(seed);
+  const fromShare = skillsIn(share);
+  const onlyShare = fromShare.length > 0 && fs.existsSync(path.join(share, ".replace-bundled"));
+  if (!fromSeed.length || onlyShare) return share;
+  const cache = path.join(base, "profile", ".dsh-company-rc8", "skills");
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  const next = cache + ".next";
+  fs.rmSync(next, { recursive: true, force: true });
+  fs.mkdirSync(next, { recursive: true });
+  for (const n of fromSeed) fs.cpSync(path.join(seed, n), path.join(next, n), { recursive: true });
+  for (const n of fromShare) { fs.rmSync(path.join(next, n), { recursive: true, force: true }); fs.cpSync(path.join(share, n), path.join(next, n), { recursive: true }); }
+  try { fs.rmSync(cache, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); fs.renameSync(next, cache); }
+  catch { fs.cpSync(next, cache, { recursive: true, force: true }); fs.rmSync(next, { recursive: true, force: true }); }
+  return cache;
+}
 function prepareHome(w) {
   const base = path.join(CFG.desks, w.login);
   const home = path.join(base, "home");
@@ -381,7 +410,9 @@ function prepareHome(w) {
   // The overlay: the chats where the computers keep them, the company skills on this server's own disk.
   const ov = path.join(home, "profiles", "web", "overlay.yml");
   let t = fs.readFileSync(ov, "utf8");
-  t = t.replace(/__DESK_SKILLS__/g, String(CFG.skills).replace(/\\/g, "/"));
+  const skills = deskSkills(base);
+  log("DESK_SKILLS", w.login, skills === CFG.skills ? "site-only" : fs.readdirSync(skills).length + " in " + skills);
+  t = t.replace(/__DESK_SKILLS__/g, String(skills).replace(/\\/g, "/"));
   t = t.replace(/(^|\n)- id: session-persistence-jsonl\n(?:  .*\n)*/m, "$1").replace(/(^|\n)- id: storage-json\n(?:  .*\n)*/m, "$1");
   const block = "- id: session-persistence-jsonl\n  config:\n    root: " + yamlPath(path.join(roam, "sessions")) + "\n" +
     "- id: storage-json\n  config:\n    root: " + yamlPath(path.join(roam, "storages")) + "\n";
@@ -403,7 +434,7 @@ function prepareHome(w) {
   put("work.personal", w.personal);
   put("work.org", w.org || "");
   if (!fs.existsSync(path.join(rc, "device.id"))) put("device.id", "server-" + w.login);
-  return { base, home, profile, work, overlay: ov };
+  return { base, home, profile, work, overlay: ov, skills };
 }
 
 function userPatch(models, def) {
@@ -445,6 +476,8 @@ async function launchAsUser(w, port) {
     DSH_HOME: p.home, USERPROFILE: p.profile, HOME: p.profile, GROK_API_KEY: w.kernel_token,
     DSH_PERMISSION_MODE: "workspace-write", NODE_EXTRA_CA_CERTS: path.join(CFG.pack, "company-ca.crt"),
     NO_PROXY: "localhost,127.0.0.1", TDH_SERVER_DESK: "1", TDH_COMPANY_LOCAL: CFG.company,
+    // company-opencli-local-v1: the kernel's `opencli` (bin\opencli.cmd, opencli-remote.js) goes here, to its person's own computer.
+    TDH_DESK_HUB: "http://127.0.0.1:" + CFG.port + CFG.prefix,
   };
   const args = ["--require", shim, bin, "--profile", "web", "--patch", p.overlay, "--host", "127.0.0.1", "--port", String(port),
     "--no-open", "--trusted-host", "127.0.0.1", "--trusted-host", "localhost"];
@@ -620,12 +653,112 @@ function servePack(req, res, w, name) {
   });
 }
 
+// ---- company-opencli-local-v1 --------------------------------------------------------------------------------------
+// The user (2026-12-02, the desks on the server): the agent's OpenCLI drives its person's OWN Chrome (signed in to their
+// sites), not a Chrome on the server. The kernel hands an OpenCLI call here (/_hub/local/run, as its person: the kernel's
+// gateway token is theirs); their computer's relay (desk-hub-relay.js) keeps asking for the next one (/_hub/local/next),
+// runs it there with the desk's own OpenCLI (opencli-local.js, which also decides what may run) and gives the answer
+// back (/_hub/local/result). Only that person's relay gets that person's calls; with no relay there, the kernel is
+// told the computer's TDH is not open.
+const locals = new Map(); // login -> { seen, waiters: [{ res, timer }], queue: [job], pending: Map(id -> { done, timer }) }
+function localOf(login) {
+  let L = locals.get(login);
+  if (!L) { L = { seen: 0, waiters: [], queue: [], pending: new Map() }; locals.set(login, L); }
+  return L;
+}
+function sendJson(res, code, obj) {
+  if (res.headersSent || res.destroyed) return;
+  const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Content-Length": b.length, "Cache-Control": "no-store" });
+  res.end(b);
+}
+function readBody(req, max) {
+  return new Promise((resolve) => {
+    const c = []; let n = 0; let over = false;
+    req.on("data", (x) => { n += x.length; if (n > max) over = true; else c.push(x); });
+    req.on("end", () => { if (over) { resolve(null); return; } try { resolve(JSON.parse(Buffer.concat(c).toString("utf8") || "{}")); } catch { resolve(null); } });
+    req.on("error", () => resolve(null));
+  });
+}
+function localGive(L) {
+  while (L.waiters.length && L.queue.length) {
+    const w = L.waiters.shift();
+    clearTimeout(w.timer);
+    if (w.res.destroyed || w.res.writableEnded) continue;
+    const job = L.queue.shift();
+    sendJson(w.res, 200, job);
+  }
+}
+function localThere(L) { return L.waiters.length > 0 || L.pending.size > 0 || Date.now() - L.seen < CFG.localSeenMs; }
+async function localRoute(req, res, login, p) {
+  const L = localOf(login);
+  if (p === "/_hub/local/next" && req.method === "GET") {
+    req.resume();
+    L.seen = Date.now();
+    if (L.queue.length) { sendJson(res, 200, L.queue.shift()); return; }
+    const w = { res, timer: null };
+    w.timer = setTimeout(() => {
+      const i = L.waiters.indexOf(w);
+      if (i >= 0) L.waiters.splice(i, 1);
+      L.seen = Date.now();
+      if (!res.headersSent) { res.writeHead(204, { "Cache-Control": "no-store" }); res.end(); }
+    }, CFG.localPollMs);
+    res.on("close", () => { clearTimeout(w.timer); const i = L.waiters.indexOf(w); if (i >= 0) L.waiters.splice(i, 1); });
+    L.waiters.push(w);
+    return;
+  }
+  if (p === "/_hub/local/result" && req.method === "POST") {
+    L.seen = Date.now();
+    const b = await readBody(req, 72 * 1024 * 1024); // company-opencli-collect-v1: downloaded pictures come back here
+    const hit = b && typeof b.id === "string" ? L.pending.get(b.id) : null;
+    if (!hit) { fail(res, 404, "no-such-call", ""); return; }
+    L.pending.delete(b.id);
+    clearTimeout(hit.timer);
+    const files = Array.isArray(b.files) ? b.files.filter((f) => f && typeof f.name === "string" && typeof f.b64 === "string").slice(0, 200) : undefined;
+    hit.done(200, { ok: true, code: Number(b.code) || 0, stdout: String(b.stdout || ""), stderr: String(b.stderr || ""), status: b.status && typeof b.status === "object" ? b.status : undefined, refused: b.refused ? String(b.refused) : undefined, files });
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (p === "/_hub/local/run" && req.method === "POST") {
+    const b = await readBody(req, 256 * 1024);
+    // company-chrome-only-v1: "open" shows the person a page in their own Chrome (argv: [url]).
+    const op = b && (b.op === "status" || b.op === "run" || b.op === "open") ? b.op : "";
+    const argv = b && Array.isArray(b.argv) ? b.argv : [];
+    if (!op || (op === "run" && (!argv.length || argv.length > 64 || argv.some((a) => typeof a !== "string" || a.length > 4000)))) { fail(res, 400, "bad-call", ""); return; }
+    if (op === "open" && !(argv.length === 1 && typeof argv[0] === "string" && argv[0].length <= 4000 && /^https?:\/\/[^\s]+$/i.test(argv[0]))) { fail(res, 400, "bad-call", ""); return; }
+    if (!localThere(L)) {
+      // The window open (a live connection) but no relay asking: the computer's TDH is older than this (BIGDAY,
+      // 2026-12-02: the agent told a person sitting in TDH to 「打开 TDH 桌面应用」).
+      const d = desks.get(login);
+      const open = !!(d && d.clients > 0);
+      fail(res, 409, "no-relay", open
+        ? "你电脑上的 TDH 还是旧版，还不能让服务器上的助手用你的浏览器：退出 TDH 再打开，按提示更新（运营版：切换客户后再进入这家）。不要让用户去找别的应用。"
+        : "你电脑上的 TDH 现在没开，助手用不了你的浏览器。打开 TDH 后再试。");
+      return;
+    }
+    const timeoutMs = Math.min(Math.max(Number(b.timeoutMs) || 120000, 5000), 300000);
+    const id = crypto.randomBytes(9).toString("base64url");
+    const t0 = Date.now();
+    L.pending.set(id, {
+      done: (code, obj) => { log("LOCAL_DONE", login, op, "code=" + (obj.code == null ? "-" : obj.code), "ms=" + (Date.now() - t0)); sendJson(res, code, obj); },
+      timer: setTimeout(() => { if (L.pending.delete(id)) { log("LOCAL_TIMEOUT", login, op); fail(res, 504, "timeout", "你电脑上这一步没在时间内做完。"); } }, timeoutMs + 20000),
+    });
+    res.on("close", () => { const hit = L.pending.get(id); if (hit && res.destroyed) { clearTimeout(hit.timer); L.pending.delete(id); } });
+    L.queue.push({ id, op, argv: op === "status" ? [] : argv, timeoutMs, collect: op === "run" && b.collect === true });
+    log("LOCAL_RUN", login, op, op === "run" ? String(argv[0] || "") : "");
+    localGive(L);
+    return;
+  }
+  fail(res, 404, "no-such-route", "");
+}
+
 async function onRequest(req, res) {
   let { p, search } = innerPath(req.url);
   if (p === "/_hub/health") { res.writeHead(200, { "Content-Type": "text/plain" }); res.end("ok"); return; }
   const a = await admit(req);
   if (a.deny) { const [c, h] = DENY[a.deny]; fail(res, c, a.deny, h); return; }
   if (p.startsWith("/_hub/pack/")) { servePack(req, res, a.w, p.slice("/_hub/pack/".length)); return; }
+  if (p.startsWith("/_hub/local/")) { await localRoute(req, res, a.w.login, p); return; }
   if (p === "/_hub/warm") {
     // The app's launch and the computer's start ask for this: the kernel comes up while the person is still looking at
     // the screen, not when they send the first question.
@@ -712,7 +845,10 @@ async function onRequest(req, res) {
   const page = isPageRequest(req, p);
   const uh = upstreamHeaders(req, d);
   if (page) delete uh["accept-encoding"];
-  const up = http.request({ hostname: "127.0.0.1", port: d.port, method: req.method, path: withKernelToken(p, search, d, req.method), headers: uh }, (ures) => {
+  // company-desk-hub-fresh-conn-v1 (BIGDAY, 2026-12-03): a connection of its own for each request (agent: false). A
+  // kept-alive one the kernel had let go of while it was busy came back as an error, and the person saw HTTP 502 for a
+  // message they had just sent; a fresh one waits for the kernel instead. Loopback, so the cost is nothing.
+  const up = http.request({ hostname: "127.0.0.1", port: d.port, method: req.method, path: withKernelToken(p, search, d, req.method), headers: uh, agent: false }, (ures) => {
     const h = Object.assign({}, ures.headers);
     // company-desk-hub-cache-v1: the desk's own built files carry their content's hash in their names
     // (/assets/index-DjTxlw_T.js) but came without a word on caching, so a phone fetched them anew at every start.
@@ -725,7 +861,10 @@ async function onRequest(req, res) {
     res.writeHead(ures.statusCode || 502, h);
     ures.pipe(res);
   });
-  up.on("error", () => fail(res, 502, "desk-unreachable", "服务器上的工作台没有响应，请稍后重试"));
+  up.on("error", (e) => {
+    if (!res.writableEnded) log("DESK_PROXY_FAIL", a.w.login, req.method, p, (e && (e.code || e.message)) || "");
+    fail(res, 502, "desk-unreachable", "服务器上的工作台没有响应，请稍后重试");
+  });
   res.on("close", () => up.destroy());
   req.pipe(up);
 }
@@ -1092,10 +1231,86 @@ async function selftest() {
     Object.assign(d, was, { state: "up" });
     Object.assign(CFG, { dist: saved.dist, newPackIdleMs: saved.ms });
   }
+  // company-opencli-local-v1: an OpenCLI call of alice's kernel runs on alice's computer (her relay), and only there.
+  {
+    const postT = (p, tok, obj) => new Promise((resolve) => {
+      const raw = Buffer.from(JSON.stringify(obj));
+      const r = http.request({ hostname: "127.0.0.1", port: hport, path: p, method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json", "Content-Length": raw.length } }, (res) => {
+        const c = []; res.on("data", (x) => c.push(x)); res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(c).toString() }));
+      });
+      r.end(raw);
+    });
+    const A = "dsh_aliceToken0123456789";
+    const dA = desks.get("alice");
+    const clientsWas = dA.clients;
+    dA.clients = 0;
+    const none = await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["doctor"] });
+    assert.strictEqual(none.status, 409, "no relay asked yet: " + none.body);
+    assert.ok(/没开/.test(JSON.parse(none.body).hint), "no window either: the computer's TDH is not open");
+    dA.clients = 1;
+    const old = await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["doctor"] });
+    assert.ok(old.status === 409 && /旧版/.test(JSON.parse(old.body).hint) && !/没开/.test(JSON.parse(old.body).hint), "a window open but no relay asking: that TDH is older, not closed");
+    dA.clients = clientsWas;
+    const savedPoll = CFG.localPollMs;
+    CFG.localPollMs = 300;
+    assert.strictEqual((await get("/desk-hub/_hub/local/next", A)).status, 204, "nothing to do: 204 after the wait");
+    CFG.localPollMs = 5000;
+    const next = get("/desk-hub/_hub/local/next", A);
+    await new Promise((r) => setTimeout(r, 100));
+    const run = postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["xiaohongshu", "search", "户外婚礼"], timeoutMs: 5000 });
+    const job = JSON.parse((await next).body);
+    assert.strictEqual(job.op, "run");
+    assert.deepStrictEqual(job.argv, ["xiaohongshu", "search", "户外婚礼"], "the call as the kernel gave it");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/result", A, { id: "nope", code: 0 })).status, 404, "no such call");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/result", A, { id: job.id, code: 3, stdout: "OUT", stderr: "ERR" })).status, 200);
+    const got = await run;
+    assert.strictEqual(got.status, 200);
+    const gj = JSON.parse(got.body);
+    assert.ok(gj.ok && gj.code === 3 && gj.stdout === "OUT" && gj.stderr === "ERR", "the relay's answer comes back as it was: " + got.body);
+    // company-opencli-collect-v1: a download asks the relay to send the files back; they come back to the kernel.
+    const next2 = get("/desk-hub/_hub/local/next", A);
+    await new Promise((r) => setTimeout(r, 100));
+    const run2 = postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["xiaohongshu", "download", "u", "--output", "D:/x"], collect: true, timeoutMs: 5000 });
+    const job2 = JSON.parse((await next2).body);
+    assert.strictEqual(job2.collect, true, "collect passed to the relay");
+    await postT("/desk-hub/_hub/local/result", A, { id: job2.id, code: 0, files: [{ name: "a.jpg", b64: "QQ==" }] });
+    assert.deepStrictEqual(JSON.parse((await run2).body).files, [{ name: "a.jpg", b64: "QQ==" }], "the files come back to the kernel");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: [] })).status, 400, "no command");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "shell", argv: ["ls"] })).status, 400, "only run, status and open");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "open", argv: ["file:///etc/passwd"] })).status, 400, "open: web addresses only");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", "dsh_bobbyToken0123456789", { op: "run", argv: ["doctor"] })).status, 403, "not on the server desk");
+    CFG.localPollMs = savedPoll;
+  }
   // a WebSocket for someone without a running desk is refused
   void realEnsure; void origSecret;
   srv.close(); people.close(); kernel.close();
   fs.rmSync(tmp, { recursive: true, force: true });
+  // company-desk-hub-skills-v1: a server desk's skills are the pack's with the site's _skills laid over them
+  {
+    const sp = path.join(tmp, "skpack");
+    const sh = path.join(tmp, "skshare");
+    const sb = path.join(tmp, "skbase");
+    const mk = (d, n, body) => { fs.mkdirSync(path.join(d, n), { recursive: true }); fs.writeFileSync(path.join(d, n, "SKILL.md"), body); };
+    mk(path.join(sp, "skills"), "company-web", "pack web");
+    mk(path.join(sp, "skills"), "wedding-design-intent", "pack wedding");
+    fs.writeFileSync(path.join(sp, "skills", "wedding-design-intent", "make-pdf.js"), "// pdf");
+    mk(sh, "company-web", "site web");
+    mk(sh, "company-chat-history", "site chat");
+    fs.mkdirSync(path.join(sh, "notes"));
+    const keep = [CFG.pack, CFG.skills];
+    CFG.pack = sp; CFG.skills = sh;
+    const c = deskSkills(sb);
+    assert.strictEqual(c, path.join(sb, "profile", ".dsh-company-rc8", "skills"), "where the session's skill row reads (the person's home directory)");
+    assert.deepStrictEqual(fs.readdirSync(c).sort(), ["company-chat-history", "company-web", "wedding-design-intent"], "pack + site skills, no non-skill folders");
+    assert.strictEqual(fs.readFileSync(path.join(c, "company-web", "SKILL.md"), "utf8"), "site web", "a site skill replaces the bundled one");
+    assert.ok(fs.existsSync(path.join(c, "wedding-design-intent", "make-pdf.js")), "a skill's own files come with it");
+    fs.rmSync(path.join(sp, "skills", "wedding-design-intent"), { recursive: true });
+    deskSkills(sb);
+    assert.ok(!fs.existsSync(path.join(c, "wedding-design-intent")), "a skill gone from the pack does not linger");
+    fs.writeFileSync(path.join(sh, ".replace-bundled"), "");
+    assert.strictEqual(deskSkills(sb), sh, ".replace-bundled: the site's alone");
+    CFG.pack = keep[0]; CFG.skills = keep[1];
+  }
   console.log("DESK_HUB_SELFTEST_OK");
   process.exit(0);
 }

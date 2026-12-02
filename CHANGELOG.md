@@ -4,6 +4,23 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02.5
+
+**教每个人连好浏览器（OpenCLI）；服务器工作台上的人，助手用的是他自己电脑上的 Chrome**
+- 用户：「给TDH一个功能 教每一个用户安装openCLI」；工作台上的人选「做本机中转」。底座功能，各行业都一样。
+- 「今天」里的「连接浏览器」卡片（`company-opencli-local-v1`，`desk/plugins/company-shell/lib/client.js`）：打开时问这台电脑浏览器连上没有；没连上就列四步，按钮有「复制扩展页地址」「打开扩展文件夹」「重新检查」「让助手带我装」（开新对话放好一句话）；扩展要刷新时只列刷新两步；连上后收成一行。手机上不显示。
+- 扩展放到找得到的地方（`desk/pack/common/opencli-local.js`）：客户端里的扩展在 App 里面（Mac 的选文件夹窗口进不去 TDHarness.app），复制到个人文件夹的「TDH浏览器扩展/opencli」，版本变了才覆盖（还是同一个文件夹，Chrome 里点刷新就行）。助手教装和卡片都用这个文件夹。
+- 助手主动带装（`company-web` 技能第 4 节）：第一次要上需要登录的网站时先 `opencli action=doctor`，没连上就按返回的步骤一次说一步，装好再查一次才算好。
+- 服务器工作台的人用自己的 Chrome：内核的 `opencli`（`bin\opencli.cmd` 看到 `TDH_DESK_HUB` 改走 `desk/pack/common/opencli-remote.js`；助手的 `opencli` 工具同样）交给工作台（`server/desk_hub.js` 的 `/_hub/local/run`，按内核的登录凭据认人）；他电脑上的本机中转（`desk-hub-relay.js`）一直在领（`/_hub/local/next`），用本机自带的 OpenCLI 执行后交回（`/_hub/local/result`）。电脑上的 TDH 没开，助手会被告知用不了。卡片在工作台上也问这台电脑自己的中转。
+- 从服务器调过来的命令只放行浏览器，以及 OpenCLI 自带网站命令里标为「读」的（搜索、看笔记、下载图片、看收藏等）和各站的登录页；会改动本人账号的（发帖、删帖、评论、关注、点赞等，OpenCLI 标为「写」）不放行；不放行 `browser upload`（在哪个位置都不行）、命令里出现这台电脑上已有文件的路径、装插件、`external`、外部命令（docker、gh 等）、控制桌面程序的命令（codex、cursor 等）。写新文件（截图）可以，但文件留在本人电脑上。
+- 发版时自动备好 OpenCLI（`company-opencli-fetch-auto-v1`，`server/publish-site-update.ps1`）：从没跑过 `server/fetch-opencli.ps1` 的服务器一直发旧的 OpenCLI 1.8.8 和扩展 1.0.24（BIGDAY 的发版日志：`OPENCLI_SKIP=not-fetched`）。现在发版时先下载一次（本机有 7890 代理就走代理，`TDH_FETCH_PROXY` 可指定），失败只跳过。
+- 同一个人同时在两台电脑上开着工作台时，命令由先来领的那台执行。
+- 下载交回服务器（`company-opencli-collect-v1`）：工作台上的助手写 `<网站> download … --output <公司盘上的文件夹>`，本人电脑上的中转下载到它自己的临时文件夹，把图片随结果交回，服务器上的工作台以本人身份写进那个文件夹（`opencli-remote.js`；名字里带 `..` 的不会写出文件夹，最多 48 MB）。不再用「本人电脑上挂的公司盘」：BIGDAY 实测，运营版那台 Mac 的 `~/company` 挂的是另一家客户的公司盘，按那个路径下载会串到别家。
+- 运营版查新版更勤快（`company-operator-update-v1`）：原来进门 15 秒时还没登录好，这次检查就放弃了，要等 6 小时后的定时检查（BIGDAY 实测：服务器发了两轮，运营版都没看到）。现在没登录好就每 15 秒再试（最多 20 次），定时检查改成每 30 分钟；查的只是很小的 version.json。
+- **网页一律用本人的 Chrome 打开，不用内置浏览器**（`company-chrome-only-v1`）：用户：「我要求不用内置浏览器 新用户默认下载chrome 并且链接默认打开chrome浏览器」「如果要让我查看 就默认让我打开chrome」。两端配置关掉内置浏览器（`ui-sidebar-browser`）；界面里的网页链接（`window.open`）交给本人电脑（本机桌面的 `/company/open-url`，工作台上由本机中转接住）用 Chrome 打开；助手的 `sidebar_open` 打开网页也改成在本人的 Chrome 里打开（文件和文件夹照旧在侧栏）。没有 Chrome 时先用系统默认浏览器打开。
+- **新用户默认装 Chrome**：TDH 启动时（本机桌面的内核、工作台用户电脑上的本机中转）发现没有 Chrome，就从 Google 官方下载安装：Windows 只运行签名为 Google LLC 的安装包（静默安装），Mac 只装 Team ID 为 Google（EQHXZ8M8AV）的 Chrome.app（装到「应用程序」，没有权限就装到个人的「应用程序」）。「连接浏览器」卡片显示安装进度，失败给原因和「重新安装 Chrome」。
+- 证明：`scripts/prove-opencli-local.js`（CI）：扩展复制、四种连接状态（2.x JSON 和 1.x 文字）、执行和退出码、从服务器来的命令放行和拒绝、`opencli-remote.js` 对着假工作台（没有中转时退出码 3 和提示）、中转/`opencli.cmd`/工具/卡片/发版脚本各自的接口；`node server/desk_hub.js selftest` 加了一轮：没有中转 409、领到原样的命令、交回的结果原样给内核、空等 204、不在名单 403。
+
 ## 2026.12.02.3
 
 **把烟台服务器上一直没进仓库的改动合回来（和烟台在用的版本对齐）**
