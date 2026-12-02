@@ -4,6 +4,14 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.01
+
+**TDH 运营版：一台 Mac 先选客户，再进那家的 TDH**
+- 用户：「我是TDH运营商 然后我有N个客户 每个客户一个服务器 我希望我远端登录的时候可以选择登录哪一个客户的服务器」「不动TDH 在TDH外壳上增加一个框框」「按网关入口做」。新的 Mac 程序「TDH 运营版」（`scripts/build-operator-app.sh`，外壳源码同员工版，加 `-D TDH_OPERATOR` 和 `desk/mac-app/src/Operator.swift`）：打开先是客户列表，每家一个格子（那家服务器发的包原样放进来 + 这家专用的登录状态目录），点「进入」就用那家的包启动，走服务器工作台，经那家的网关入口（云入口，和手机同一个）连过去；菜单「切换客户」（⇧⌘K）回到列表。不用 Tailscale，也不用那家的隧道。说明：`docs/OPERATOR.zh.md`。
+- 包里加了几个默认关闭的开关，只有运营版会打开（`company-operator-entry-v1`），员工的电脑行为不变：`TDH_SITE_ADDR`（站点名直接答入口地址）；`TDH_ENTRY_CA`（登录和中转校验证书，认公司根证书和那家入口的 CA，对不上就不发密码，提示「入口的证书对不上」）；`TDH_UPDATE_CHECK=0`、`TDH_SHARE=0`（入口不放行下载和共享盘，不查更新、不挂共享盘）。原来 Mac 登录根本不校验证书（`rejectUnauthorized: false`），在局域网和隧道里还好，走公网入口密码就可能被截走，所以运营版这条路必须校验。
+- 证明：`scripts/prove-operator-entry.js`（CI）；`scripts/prove-operator-boot.sh`（本机，用真包经假入口走到工作台）。烟台入口实测：只握手不发请求，运营版的信任能通过，只认公司根证书（员工）会被拒；用户在运营版里导入烟台的包、经入口登录进烟台的服务器工作台，验收：「能用」。
+- 要用运营版进一家客户，那家先要发这一版的包、给运营商账号开服务器工作台（`desk-hub-users.json`）。运营商账号这一版还会出现在花名册、聊天通讯录和日报里。
+
 ## 2026.11.26.8
 
 **服务器工作台里的 ERP 能打开了**
