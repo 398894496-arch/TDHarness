@@ -366,15 +366,45 @@ function hubCall(method, p, obj, timeoutMs) {
   });
 }
 async function localJob(job) {
-  // shareRoot: where the company share is on THIS computer, so the agent on the server can have a download land in
-  // the person's folder there (D:\dsh\company\<rest> on the server is <shareRoot>\<rest> here).
-  if (job.op === "status") return { id: job.id, code: 0, status: Object.assign(await local.status(), { shareRoot: localShare([]) }) };
+  // company-opencli-collect-v1: no shareRoot any more — a Mac's ~/company may hold ANOTHER company's share (BIGDAY
+  // 2026-12-02: the operator's Mac had the Yantai share mounted there). Downloads come back with the answer instead.
+  if (job.op === "status") return { id: job.id, code: 0, status: await local.status() };
   // company-chrome-only-v1: a page the agent shows the person opens in their Chrome here.
   if (job.op === "open") { const o = local.openUrl(job.argv[0]); process.stdout.write("OPEN_URL " + (o.ok ? (o.chrome ? "chrome" : "system") : o.why) + "\n"); return { id: job.id, code: o.ok ? 0 : 2, status: o }; }
   const ok = local.remoteAllowed(job.argv);
   if (!ok.ok) {
     process.stdout.write("OPENCLI_REFUSED " + ok.why + "\n");
     return { id: job.id, code: 126, refused: ok.why, stderr: "这条命令不能从服务器上调到这台电脑执行（" + ok.why + "）。服务器上的助手只能用这台电脑的浏览器和 OpenCLI 支持的网站。" };
+  }
+  // company-opencli-collect-v1: a download for the server — written to a folder of this computer's own, then the files
+  // go back with the answer and the desk on the server writes them where it asked (as its person).
+  if (job.collect) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tdh-collect-"));
+    const argv = [];
+    for (let i = 0; i < job.argv.length; i++) {
+      const a = job.argv[i];
+      if (a === "--output") { i++; continue; }
+      if (a.startsWith("--output=")) continue;
+      argv.push(a);
+    }
+    argv.push("--output", dir);
+    const r = await local.run(argv, { timeoutMs: job.timeoutMs });
+    const files = [];
+    let total = 0;
+    (function walk(d) {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) { walk(p); continue; }
+        if (!/\.(jpe?g|png|webp|gif|heic|mp4|mov)$/i.test(e.name)) continue;
+        const size = fs.statSync(p).size;
+        if (total + size > 48 * 1024 * 1024) continue;
+        total += size;
+        files.push({ name: path.relative(dir, p).split(path.sep).join("/"), b64: fs.readFileSync(p).toString("base64") });
+      }
+    })(dir);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    process.stdout.write("OPENCLI_COLLECT " + String(job.argv[0] || "") + " files=" + files.length + " code=" + r.code + "\n");
+    return { id: job.id, code: r.code, stdout: r.stdout.slice(-200000), stderr: r.stderr.slice(-200000), files };
   }
   const r = await local.run(job.argv, { timeoutMs: job.timeoutMs });
   process.stdout.write("OPENCLI " + String(job.argv[0] || "") + " code=" + r.code + "\n");
