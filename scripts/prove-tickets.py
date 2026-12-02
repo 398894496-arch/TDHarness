@@ -245,7 +245,9 @@ def main() -> None:
         check(card(c.post("/company/mailbox", {}, boss)[1], other) == {}, "an admin does not see someone's own card")
 
         # Due time, reassigning, cancelling, comments.
-        code, j = c.box(boss, action="issue", to="amy", title="限时任务", due="2026-12-01")
+        # A due day a year from today: a fixed date turned into "overdue" the day after it (CI, 2026-12-02).
+        due_day = time.strftime("%Y-%m-%d", time.localtime(time.time() + 365 * 86400))
+        code, j = c.box(boss, action="issue", to="amy", title="限时任务", due=due_day)
         dl = j["ticket"]
         t = card(j, dl)
         check(t["due"] > 0 and t["overdue"] is False and t["comments"] == [], "issued with a due day %r" % t.get("due"))
