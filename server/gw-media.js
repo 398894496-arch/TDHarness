@@ -64,6 +64,14 @@ function fileFromB64(b64, index, kindHint) {
   };
 }
 
+// A data: image (png / jpeg / webp) as { mime, raw }; null for anything else.
+function dataImage(v) {
+  const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String((v && v.url) || v || ''));
+  return m ? { mime: m[1], raw: Buffer.from(m[2], 'base64') } : null;
+}
+function blobOf(d) { return new Blob([d.raw], { type: d.mime }); }
+function extOfMime(mime) { return mime === 'image/jpeg' ? 'jpg' : mime.slice(6); }
+
 // OpenAI-format size for an aspect ratio. gpt-image models take these three.
 function gptSize(ratio) {
   const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(String(ratio || ''));
@@ -82,14 +90,22 @@ async function handleImagesGpt(res, j, prompt, n, ctx, gpt) {
   const size = gptSize(j.aspect_ratio);
   let r;
   if (j.image) {
-    const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String((j.image && j.image.url) || j.image));
+    const m = dataImage(j.image);
     if (!m) return fail(res, 400, 'image-missing');
     const fd = new FormData();
     fd.append('model', model);
     fd.append('prompt', prompt);
     fd.append('n', String(n));
     fd.append('size', size);
-    fd.append('image', new Blob([Buffer.from(m[2], 'base64')], { type: m[1] }), 'image.' + (m[1] === 'image/jpeg' ? 'jpg' : m[1].slice(6)));
+    // company-region-edit-refs-v1 (BIGDAY, 2026-12-02: 「我希望这个修改工具能加入图片参考说明让AI更容易理解」): the image to
+    // change first, then up to three reference pictures (gpt-image takes several input images; the prompt says what
+    // each is for); the person's marks as the mask of the first (transparent = to change).
+    const refs = (Array.isArray(j.images) ? j.images : []).map(dataImage).filter(Boolean).slice(0, 3);
+    const field = refs.length ? 'image[]' : 'image';
+    fd.append(field, blobOf(m), 'image.' + extOfMime(m.mime));
+    refs.forEach((r, i) => fd.append('image[]', blobOf(r), 'ref-' + (i + 1) + '.' + extOfMime(r.mime)));
+    const mk = dataImage(j.mask);
+    if (mk && mk.mime === 'image/png') fd.append('mask', blobOf(mk), 'mask.png');
     r = await ctx.upFetch(base + '/images/edits', { method: 'POST', headers: { authorization: 'Bearer ' + gpt.key, accept: 'application/json' }, body: fd });
   } else {
     r = await ctx.upFetch(base + '/images/generations', {

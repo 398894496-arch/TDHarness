@@ -104,14 +104,27 @@ function call(handler, method, body) {
 
 async function proveServer() {
   const seen = [];
+  const planSeen = [];
   let reply = { status: 200, body: { files: [{ name: 'image-1.jpg', mime: 'image/jpeg', b64: Buffer.from('JPEGDATA').toString('base64') }] } };
+  let models = { ok: true, default: { model: 'm1' } };
+  let planMode = 'ok'; // ok | no-pictures | broken
   const door = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
-      seen.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
-      res.writeHead(reply.status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(reply.body));
+      let body = {};
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {}
+      const send = (st, obj) => { res.writeHead(st, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (req.url === '/company-models') { send(200, models); return; }
+      if (req.url === '/v1/chat/completions') {
+        planSeen.push({ auth: req.headers.authorization, body });
+        const pics = Array.isArray(body.messages[1].content);
+        if (planMode === 'broken' || (planMode === 'no-pictures' && pics)) { send(400, { error: { message: 'image input not supported' } }); return; }
+        send(200, { choices: [{ message: { content: '好的：```json\n{"zh":"把拱门改成前后三层，最外层白纱","en":"Make the arch three layers deep, white tulle in front"}\n```' } }] });
+        return;
+      }
+      seen.push({ url: req.url, auth: req.headers.authorization, body });
+      send(reply.status, reply.body);
     });
   });
   await new Promise((r) => door.listen(0, '127.0.0.1', r));
@@ -145,7 +158,43 @@ async function proveServer() {
   assert.strictEqual(sent.body.resolution, '2k');
   assert.strictEqual(sent.body.n, 1);
   assert.deepStrictEqual(sent.body.image, { url: 'data:image/jpeg;base64,QUJD' });
-  assert.ok(sent.body.prompt.indexOf('把树换成樱花') > 0 && /change only what is asked/.test(sent.body.prompt), 'wrapped prompt');
+  assert.ok(sent.body.prompt.indexOf('把树换成樱花') > 0 && /Make the change clearly visible/.test(sent.body.prompt), 'wrapped prompt');
+  assert.ok(!/every other detail exactly/.test(sent.body.prompt), 'company-region-edit-refs-v1: no longer told to keep everything as it was (it then changed almost nothing)');
+  assert.ok(!('images' in sent.body) && !('mask' in sent.body), 'no references, no mask: none sent');
+
+  // company-region-edit-refs-v1: references (up to three, a broken one left out) and the marks as the mask.
+  out = await call(edit, 'POST', { prompt: '拱门更立体', image: 'data:image/jpeg;base64,QUJD', mask: 'data:image/png;base64,TUFTSw==',
+    refs: [{ image: 'data:image/jpeg;base64,UjE=', note: '拱门的三层结构' }, { image: 'data:text/html;base64,PGI+', note: 'bad' }, { image: 'data:image/png;base64,UjI=' }] });
+  assert.strictEqual(out.status, 200, JSON.stringify(out));
+  const sentR = seen.pop();
+  assert.deepStrictEqual(sentR.body.images, ['data:image/jpeg;base64,UjE=', 'data:image/png;base64,UjI='], 'references, the broken one left out');
+  assert.strictEqual(sentR.body.mask, 'data:image/png;base64,TUFTSw==', 'the marks as the mask');
+  assert.ok(/image 2 \(reference: 拱门的三层结构\)/.test(sentR.body.prompt) && /image 3 \(reference\)/.test(sentR.body.prompt), 'each reference named in the prompt: ' + sentR.body.prompt);
+  assert.ok(/the mask shows the exact area/.test(sentR.body.prompt) && /following the references/.test(sentR.body.prompt));
+
+  // 先让 AI 理解: the site's model writes the change out, seeing the crop and the references.
+  const plan = routes['/company/media/region-plan'];
+  assert.ok(plan, 'plan route registered');
+  out = await call(plan, 'POST', { prompt: '更立体', image: 'data:image/jpeg;base64,QUJD', refs: [{ image: 'data:image/jpeg;base64,UjE=', note: '三层拱门' }] });
+  assert.ok(out.status === 200 && out.body.zh === '把拱门改成前后三层，最外层白纱' && /three layers/.test(out.body.en), JSON.stringify(out));
+  const ps = planSeen.pop();
+  assert.strictEqual(ps.body.model, 'm1', 'the site default model');
+  assert.strictEqual(ps.auth, 'Bearer dsh_prove_token', 'as the person');
+  const parts = ps.body.messages[1].content;
+  assert.ok(parts[0].type === 'text' && /更立体/.test(parts[0].text) && /三层拱门/.test(parts[0].text), 'the words and the reference notes');
+  assert.strictEqual(parts.filter((p) => p.type === 'image_url').length, 2, 'the crop and the reference shown to the model');
+  planMode = 'no-pictures';
+  out = await call(plan, 'POST', { prompt: '更立体', image: 'data:image/jpeg;base64,QUJD' });
+  assert.ok(out.body.textOnly === true && out.body.zh, 'a model without pictures: the words alone');
+  planMode = 'broken';
+  out = await call(plan, 'POST', { prompt: '更立体', image: 'data:image/jpeg;base64,QUJD' });
+  assert.ok(out.body.plain === true && out.body.zh === '更立体', 'no answer: the person\'s own words, said so');
+  models = { ok: true, default: null };
+  out = await call(plan, 'POST', { prompt: '更立体', image: 'data:image/jpeg;base64,QUJD' });
+  assert.ok(out.body.plain === true, 'no model: the words as they are');
+  assert.strictEqual((await call(plan, 'POST', { prompt: ' ' })).status, 400, 'plan needs words');
+  planMode = 'ok';
+  models = { ok: true, default: { model: 'm1' } };
 
   out = await call(edit, 'POST', { prompt: 'x', image: png, aspect_ratio: '7:3', resolution: 'huge' });
   const sent2 = seen.pop();
@@ -188,8 +237,38 @@ async function proveServer() {
   console.log('SERVER_ROUTES_OK=1');
 }
 
+// The gateway's GPT door (server/gw-media.js): the image to change, then the references, as image[]; the marks as the mask.
+async function proveGateway() {
+  const media = require(path.join(__dirname, '..', 'server', 'gw-media.js'));
+  const forms = [];
+  const ctx = {
+    caller: 'p', note: () => {}, hasGrok: () => false,
+    gptImage: () => ({ key: 'k', base: 'http://up/v1', model: 'gpt-image-2' }),
+    upFetch: async (url, init) => {
+      forms.push({ url, entries: [...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : 'blob:' + v.type]) });
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ b64_json: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0]).toString('base64') }] }) };
+    },
+  };
+  const res = () => ({ statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(b) { this.body = String(b); } });
+  const r1 = res();
+  await media.handleImages(r1, JSON.stringify({ prompt: 'p', image: { url: 'data:image/jpeg;base64,QUJD' }, images: ['data:image/jpeg;base64,UjE=', 'data:text/html;base64,PGI+', 'data:image/png;base64,UjI='], mask: 'data:image/png;base64,TUFTSw==' }), ctx);
+  assert.strictEqual(r1.statusCode, 200, r1.body);
+  const f = forms.pop();
+  assert.strictEqual(f.url, 'http://up/v1/images/edits');
+  const imgs = f.entries.filter((e) => e[0] === 'image[]').map((e) => e[1]);
+  assert.deepStrictEqual(imgs, ['blob:image/jpeg', 'blob:image/jpeg', 'blob:image/png'], 'the photo, then the two good references: ' + JSON.stringify(f.entries));
+  assert.ok(f.entries.some((e) => e[0] === 'mask' && e[1] === 'blob:image/png'), 'the mask');
+  assert.ok(!f.entries.some((e) => e[0] === 'image'), 'with references, image[] only');
+  const r2 = res();
+  await media.handleImages(r2, JSON.stringify({ prompt: 'p', image: { url: 'data:image/jpeg;base64,QUJD' } }), ctx);
+  const f2 = forms.pop();
+  assert.ok(f2.entries.some((e) => e[0] === 'image') && !f2.entries.some((e) => e[0] === 'image[]' || e[0] === 'mask'), 'one image as before');
+  console.log('GATEWAY_REFS_OK=1');
+}
+
 (async () => {
   proveGeometry(loadClient());
   await proveServer();
+  await proveGateway();
   console.log('REGION_EDIT_PROVE_OK=1');
 })().catch((e) => { console.error(e && e.stack || e); process.exit(1); });
