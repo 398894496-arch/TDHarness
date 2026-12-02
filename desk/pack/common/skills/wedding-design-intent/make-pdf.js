@@ -215,10 +215,16 @@ function main() {
   if (!b) { console.error("PDF_FAIL no Chrome or Edge on this computer"); process.exit(3); }
   const out = path.resolve(outPath);
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  execFileSync(b, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--allow-file-access-from-files",
-    "--user-data-dir=" + path.join(work, "profile"), "--no-pdf-header-footer", "--print-to-pdf-no-header", "--virtual-time-budget=15000",
-    "--print-to-pdf=" + out, fileUrl(html)], { stdio: "ignore", timeout: 180000, windowsHide: true });
-  if (!fs.existsSync(out) || fs.statSync(out).size < 1000) { console.error("PDF_FAIL nothing printed"); process.exit(4); }
+  // Chrome on a Mac can print the whole PDF and still exit non-zero (a display-link error on its way out): the PDF on
+  // disk is what counts, not the exit code.
+  try { fs.rmSync(out, { force: true }); } catch {}
+  let why = "";
+  try {
+    execFileSync(b, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--allow-file-access-from-files",
+      "--user-data-dir=" + path.join(work, "profile"), "--no-pdf-header-footer", "--print-to-pdf-no-header", "--virtual-time-budget=15000",
+      "--print-to-pdf=" + out, fileUrl(html)], { stdio: ["ignore", "ignore", "pipe"], timeout: 180000, windowsHide: true });
+  } catch (e) { why = String((e && e.stderr) || (e && e.message) || "").trim().split(/\r?\n/).slice(-3).join(" "); }
+  if (!fs.existsSync(out) || fs.statSync(out).size < 1000) { console.error("PDF_FAIL nothing printed " + why); process.exit(4); }
   // The proof: the same pages on screen, a quarter size, one under another, in one picture.
   const proof = out.replace(/\.pdf$/i, "") + "-校样.png";
   try {
@@ -227,7 +233,9 @@ function main() {
       "--window-size=1920," + (1080 * ps.length), "--screenshot=" + proof, fileUrl(html)], { stdio: "ignore", timeout: 180000, windowsHide: true });
   } catch {}
   try { fs.rmSync(work, { recursive: true, force: true }); } catch {}
-  console.log("PDF_OK=" + out + " pages=" + ps.length);
+  const mb = fs.statSync(out).size / 1048576;
+  console.log("PDF_OK=" + out + " pages=" + ps.length + " size=" + mb.toFixed(1) + "MB");
+  if (mb > 40) console.log("PDF_BIG 图太大：把放进去的图先转成 JPEG、最长边 2000 像素以内（webp / png 原图会让 PDF 变成几十上百 MB），再生成一次");
   ps.summary.forEach((t, i) => console.log("PAGE " + (i + 1) + " " + t));
   if (fs.existsSync(proof) && fs.statSync(proof).size > 1000) console.log("PROOF=" + proof);
 }
