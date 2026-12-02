@@ -25,7 +25,9 @@ const ok = (m) => console.log("ok " + m);
 const pkg = path.join(tmp, "pkg");
 fs.mkdirSync(path.join(pkg, "dist", "src"), { recursive: true });
 fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "@jackwener/opencli", version: "2.0.3" }));
-fs.writeFileSync(path.join(pkg, "cli-manifest.json"), JSON.stringify([{ site: "xiaohongshu", name: "search" }, { site: "instagram", name: "user" }]));
+fs.writeFileSync(path.join(pkg, "cli-manifest.json"), JSON.stringify([{ site: "xiaohongshu", name: "search", access: "read" }, { site: "xiaohongshu", name: "download", access: "read" },
+  { site: "xiaohongshu", name: "publish", access: "write" }, { site: "xiaohongshu", name: "delete-note", access: "write" }, { site: "xiaohongshu", name: "login", access: "write" },
+  { site: "instagram", name: "user", access: "read" }, { site: "instagram", name: "like", access: "write" }]));
 fs.writeFileSync(path.join(pkg, "dist", "src", "main.js"), [
   "const a = process.argv.slice(2);",
   "if (a[0] === 'doctor') {",
@@ -73,15 +75,17 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
   ok("run: argv as given, exit code and both outputs");
 
   // 1d. what a call from the server may run here
-  const allow = [["browser", "--session", "work", "open", "https://www.xiaohongshu.com"], ["xiaohongshu", "search", "户外婚礼"], ["--profile", "p1", "instagram", "user", "x"], ["doctor"], ["--version"]];
+  const allow = [["browser", "--session", "work", "open", "https://www.xiaohongshu.com"], ["xiaohongshu", "search", "户外婚礼"], ["--profile", "p1", "instagram", "user", "x"], ["doctor"], ["--version"],
+    ["xiaohongshu", "login"], ["xiaohongshu", "--help"], ["xiaohongshu", "download", "abc", "--output", path.join(tmp, "dl")]];
   const secret = path.join(tmp, "secret.txt");
   fs.writeFileSync(secret, "x");
   allow.push(["browser", "--session", "work", "screenshot", "--path", path.join(tmp, "new-shot.png")]);
   const deny = [["browser", "upload", "/etc/passwd"], ["--profile", "p", "browser", "upload", "x"], ["browser", "--session", "work", "upload", "x"],
-    ["xiaohongshu", "publish", "--images", secret], ["xiaohongshu", "publish", "--images=" + secret], ["plugin", "install", "x"], ["external", "register", "x"], ["docker", "ps"], ["codex", "ask"], ["completion", "bash"], [], ["a\0b"]];
+    ["xiaohongshu", "publish", "--images", secret], ["xiaohongshu", "publish", "--images=" + secret],
+    ["xiaohongshu", "publish", "--title", "x"], ["xiaohongshu", "delete-note", "1", "--execute"], ["instagram", "like", "u"], ["plugin", "install", "x"], ["external", "register", "x"], ["docker", "ps"], ["codex", "ask"], ["completion", "bash"], [], ["a\0b"]];
   for (const a of allow) assert.ok(L.remoteAllowed(a).ok, "allowed " + JSON.stringify(a));
   for (const a of deny) assert.ok(!L.remoteAllowed(a).ok, "refused " + JSON.stringify(a));
-  ok("from the server: browser and site commands only; not upload (anywhere), a file of this computer, plugin, external, docker, codex");
+  ok("from the server: browser and a site's read commands (and its login page) only; not publish/delete/like, upload, a file of this computer, plugin, external, docker, codex");
 
   // 2. opencli-remote.js against a stand-in hub
   let mode = "ok";

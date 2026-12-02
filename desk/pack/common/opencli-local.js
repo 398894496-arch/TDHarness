@@ -108,17 +108,23 @@ function reveal() {
 // What the agent on the company server may run on this computer: the browser and the sites OpenCLI ships adapters for
 // (its own cli-manifest.json) — nothing that installs, registers or starts other programs here (plugin, external, the
 // external CLIs such as docker or gh, the desktop-app adapters such as codex or cursor), and no `browser upload`, which
-// would send a file of this computer to a website on a server's word.
+// would send a file of this computer to a website on a server's word. Of a site's commands only those OpenCLI marks
+// access "read" (search, note, download, saved…) and its login page: nothing that posts, deletes, comments, follows or
+// likes on the person's accounts on a server's word (the user, 2026-12-02: 设计意向 needs 小红书 search, not posting).
 const BUILTIN = new Set(["browser", "doctor", "list", "skills", "auth", "profile", "daemon"]);
-let siteNames = null;
+let siteNames = null; // site -> Set of its read commands
 function sites() {
   if (siteNames) return siteNames;
-  siteNames = new Set();
+  siteNames = new Map();
   const m = main();
   if (!m) return siteNames;
   try {
     const rows = JSON.parse(fs.readFileSync(path.join(path.dirname(m), "..", "..", "cli-manifest.json"), "utf8"));
-    for (const r of Array.isArray(rows) ? rows : []) if (r && typeof r.site === "string") siteNames.add(r.site);
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (!r || typeof r.site !== "string") continue;
+      if (!siteNames.has(r.site)) siteNames.set(r.site, new Set());
+      if (r.access === "read" && typeof r.name === "string") siteNames.get(r.site).add(r.name);
+    }
   } catch {}
   return siteNames;
 }
@@ -133,7 +139,6 @@ function remoteAllowed(argv) {
     if (!first) first = a; else { second = a; break; }
   }
   if (!first) return { ok: false, why: "no-command" };
-  void second;
   // `browser upload` wherever it sits after the options (browser --session work upload …).
   if (first === "browser" && argv.slice(argv.indexOf("browser") + 1).includes("upload")) return { ok: false, why: "upload" };
   // No file of this computer named by the server (a site's publish with --images, an attachment): the agent there
@@ -145,8 +150,11 @@ function remoteAllowed(argv) {
       try { if (fs.existsSync(p)) return { ok: false, why: "local-file" }; } catch {}
     }
   }
-  if (BUILTIN.has(first) || sites().has(first)) return { ok: true };
-  return { ok: false, why: "not-allowed " + first };
+  if (BUILTIN.has(first)) return { ok: true };
+  const reads = sites().get(first);
+  if (!reads) return { ok: false, why: "not-allowed " + first };
+  if (!second || second === "login" || reads.has(second)) return { ok: true };
+  return { ok: false, why: "write " + first + " " + second };
 }
 
 module.exports = { status, extensionHome, reveal, run, remoteAllowed, readDoctor, main, bundledExtension, HOME_DIR };

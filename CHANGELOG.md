@@ -12,7 +12,7 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - 扩展放到找得到的地方（`desk/pack/common/opencli-local.js`）：客户端里的扩展在 App 里面（Mac 的选文件夹窗口进不去 TDHarness.app），复制到个人文件夹的「TDH浏览器扩展/opencli」，版本变了才覆盖（还是同一个文件夹，Chrome 里点刷新就行）。助手教装和卡片都用这个文件夹。
 - 助手主动带装（`company-web` 技能第 4 节）：第一次要上需要登录的网站时先 `opencli action=doctor`，没连上就按返回的步骤一次说一步，装好再查一次才算好。
 - 服务器工作台的人用自己的 Chrome：内核的 `opencli`（`bin\opencli.cmd` 看到 `TDH_DESK_HUB` 改走 `desk/pack/common/opencli-remote.js`；助手的 `opencli` 工具同样）交给工作台（`server/desk_hub.js` 的 `/_hub/local/run`，按内核的登录凭据认人）；他电脑上的本机中转（`desk-hub-relay.js`）一直在领（`/_hub/local/next`），用本机自带的 OpenCLI 执行后交回（`/_hub/local/result`）。电脑上的 TDH 没开，助手会被告知用不了。卡片在工作台上也问这台电脑自己的中转。
-- 从服务器调过来的命令只放行浏览器和 OpenCLI 自带的网站命令；不放行 `browser upload`（在哪个位置都不行）、命令里出现这台电脑上已有文件的路径、装插件、`external`、外部命令（docker、gh 等）、控制桌面程序的命令（codex、cursor 等）。写新文件（截图）可以，但文件留在本人电脑上。
+- 从服务器调过来的命令只放行浏览器，以及 OpenCLI 自带网站命令里标为「读」的（搜索、看笔记、下载图片、看收藏等）和各站的登录页；会改动本人账号的（发帖、删帖、评论、关注、点赞等，OpenCLI 标为「写」）不放行；不放行 `browser upload`（在哪个位置都不行）、命令里出现这台电脑上已有文件的路径、装插件、`external`、外部命令（docker、gh 等）、控制桌面程序的命令（codex、cursor 等）。写新文件（截图）可以，但文件留在本人电脑上。
 - 发版时自动备好 OpenCLI（`company-opencli-fetch-auto-v1`，`server/publish-site-update.ps1`）：从没跑过 `server/fetch-opencli.ps1` 的服务器一直发旧的 OpenCLI 1.8.8 和扩展 1.0.24（BIGDAY 的发版日志：`OPENCLI_SKIP=not-fetched`）。现在发版时先下载一次（本机有 7890 代理就走代理，`TDH_FETCH_PROXY` 可指定），失败只跳过。
 - 同一个人同时在两台电脑上开着工作台时，命令由先来领的那台执行。
 - 证明：`scripts/prove-opencli-local.js`（CI）：扩展复制、四种连接状态（2.x JSON 和 1.x 文字）、执行和退出码、从服务器来的命令放行和拒绝、`opencli-remote.js` 对着假工作台（没有中转时退出码 3 和提示）、中转/`opencli.cmd`/工具/卡片/发版脚本各自的接口；`node server/desk_hub.js selftest` 加了一轮：没有中转 409、领到原样的命令、交回的结果原样给内核、空等 204、不在名单 403。
