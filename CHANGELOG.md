@@ -13,6 +13,23 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - 人员服务（`server/people-api.py`）：手机在前台也算在线（`company-phone-presence-v1`）；手机 App 的更新提示（`company-phone-update-v1`）。另有聊天网页、日报、知识库整理与检索、任务卡、权限整理、站点补丁的同批改动。
 - 证明：`prove-site-brand.py`、`prove-chat-auth.py`、`prove-kb-organize.py`、`prove-drawing-watch.py`、`prove-operator-entry.js`、`prove-krouter-semantic.js`、`prove-krouter-memory.js` 本地已过。
 
+## 2026.12.02.2
+
+**TDH 运营版自动跟上各家客户发的新版**
+- 用户：「客户端更新以后 我的运营版也会自动更新！」。运营版的界面和 AI 本来就跑在客户服务器上，服务器发版后已经是新的；要补的是这台 Mac 上那家的包（登录、中转、连接）。原来经网关入口不查更新（入口不放行 `/client/` 下载），只能手动「换安装包」。现在（`company-operator-update-v1`）：进了一家、登录好以后，运营版在后台经那家的网关入口向服务器工作台要发版的 `version.json`、`version.sig`，和本机那家包的版本标记比；不一样就下载新的 Mac 包，用旧包里的 `pack-sign.pub` 验签（和员工一键更新同一套），大小、sha256 必须和签名里一致，公司根证书必须和旧包一样，放好等着；下次进这家时一步换上再启动。不弹窗，不打断正在用的这家；之后每 6 小时再查一次。客户列表上会写「这家发了新版客户端，已经下好，这次进入就换上」，每家后面显示客户端标记。
+- 下载要登录：服务器工作台（`server/desk_hub.js`）加了 `/desk-hub/_hub/pack/version.json`、`version.sig`、`CompanyDesk-mac.zip` 三条，只给已登录、在 `desk-hub-users.json` 里的人，原样给发版目录里的这三个文件，别的一概不给。云入口本来就放行 `/desk-hub/`，入口配置不用改，`/client/` 照旧不开到公网。员工的客户端行为不变。
+- 要生效：那家服务器升到这一版（2026.12.02.2 及以后）（工作台有这三条路），运营版换成这一版的「TDH 运营版.app」。旧服务器上运营版查不到新版，照旧手动「换安装包」。
+- 证明：`scripts/prove-operator-update.js`（CI：真的工作台和真签名，谁能取、取到的一字不差；运营版的校验和换包在源码里都在；员工外壳没有多出东西）；`scripts/prove-operator-update.sh`（本机：真包、真工作台、假入口，「服务器标记变了 → 运营版下载校验后换包 → 用新包启动到工作台」，以及签名不对、zip 被换、别家的包、不在名单、入口证书不对都不换）。
+
+## 2026.12.02.1
+
+**Mac：在 dmg 里双击就能装好；dmg 窗口有「拖到这里安装」；zip 版不再「已损坏」**
+- BIGDAY 同事：在 dmg 窗口里直接双击 TDHarness，弹「请把 TDHarness 拖到「应用程序」后再打开」，卡住。现在（`company-mac-self-install-v1`）外壳从 dmg、「下载」文件夹或系统的隔离副本（App Translocation）里被打开时，自己装进「应用程序」（不能写就装进自己的 ~/Applications），只去掉装好那一份的下载隔离标记，从那里打开，再推出 dmg。「应用程序」里已经有同一家的 TDHarness、跑过的，就留着直接打开（它自己会更新）；还带着隔离标记、从没打开过的（比如以前那个「已损坏」的 dmg 拖进去的），换成新的，旧的进废纸篓；同名的是别家公司的，不动它，这份装成「TDHarness 2」。只在员工版里，运营版不变。
+- dmg 窗口（`company-mac-dmg-layout-v1`）：背景上一支箭头写「拖到这里安装」，TDHarness 和 Applications 固定在箭头两头，底下写着也可以直接双击、第一次打开怎么点「仍要打开」。背景和布局是仓库里的两个文件（`desk/mac-app/dmg/`），`scripts/build-mac-dmg.sh` 放进去，打包时不用遥控 Finder。
+- zip 版「已损坏」（`company-mac-zip-signed-v1`）：服务器在 Windows 上拼的 `TDHarness-mac.zip` 签不了名，下载下来的一份 macOS 直接说「已损坏」，没有办法打开。现在 `build-mac-dmg.sh` 加第三个参数时，同一个签好名的 app 也出一份 `TDHarness-mac.zip`，和 dmg 一起放进服务器的下载目录；发版时看到线上是 Mac 上签好的 zip，就保留它，不再用拼的覆盖。下载页写上「直接双击也行」，下载地址换了缓存号。
+- 要生效：用这一版的 `build-mac-dmg.sh <CompanyDesk-mac.zip> TDHarness.dmg TDHarness-mac.zip` 在 Mac 上重做 dmg 和 zip，传到那家服务器的 `D:\dsh\client-dist\`；已经装好的 Mac 随下一次发版换上新外壳。
+- 证明：`scripts/prove-mac-install.py`（CI）；`scripts/prove-mac-self-install.sh`（Mac 上真开 app：从 dmg、从「下载」打开都装进去并从那里打开、dmg 被推出；装着的留着；带隔离标记的换掉；别家的不动；真的「应用程序」和登录状态不碰）。
+
 ## 2026.12.02
 
 **助手自称「TDH 助手」，不说背后的模型和厂商**
