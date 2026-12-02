@@ -214,8 +214,10 @@ window.__ModuleLoader__.load({
 			sizeRow.appendChild(size);
 			const prompt = el("textarea", "width:100%;box-sizing:border-box;min-height:96px;resize:vertical;font:13px " + FONT + ";color:#eee;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:8px");
 			prompt.placeholder = "改成什么？例如：把这棵树换成开满花的樱花树";
-			// company-region-edit-refs-v1：参考图（最多 3 张，每张一句参考什么），和「先让 AI 理解」——改之前先看它要怎么改。
-			const go = button("先让 AI 理解", true);
+			// company-region-edit-refs-v1：参考图（最多 3 张，每张一句参考什么）。
+			// company-region-edit-direct-v1（BIGDAY 2026-12-03：「发了参考+提示词 就可以直接生图了 不需要再返回来理解一轮」）：
+			// 不再先让 AI 理解一轮，点「开始修改」就带着提示词、参考图和涂的范围直接出图。
+			const go = button("开始修改", true);
 			const refs = [];
 			const refHead = el("div", "opacity:.75", "参考图（可选，最多 3 张）");
 			const refTip = el("div", "opacity:.55;font-size:12px;line-height:1.5", "拖进来、粘贴，或点「添加参考图」；每张写一句参考它的什么，例如：照这个拱门的三层结构。");
@@ -223,14 +225,6 @@ window.__ModuleLoader__.load({
 			const refAdd = button("添加参考图");
 			const refPick = el("input");
 			refPick.type = "file"; refPick.accept = "image/*"; refPick.multiple = true; refPick.style.display = "none";
-			const planBox = el("div", "display:none;flex-direction:column;gap:8px;padding:10px;border:1px solid rgba(59,130,246,.55);border-radius:8px;background:rgba(59,130,246,.08)");
-			planBox.appendChild(el("div", "font-weight:600", "AI 理解为（不对就直接改这段话）"));
-			const planText = el("textarea", "width:100%;box-sizing:border-box;min-height:96px;resize:vertical;font:13px " + FONT + ";color:#eee;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:8px");
-			planText.style.minHeight = "120px";
-			const planRow = el("div", "display:flex;gap:6px;flex-wrap:wrap");
-			const goDraw = button("照这个改", true), rePlan = button("重新理解");
-			planRow.appendChild(goDraw); planRow.appendChild(rePlan);
-			planBox.appendChild(planText); planBox.appendChild(planRow);
 			const status = el("div", "min-height:18px;opacity:.85;line-height:1.5;white-space:pre-wrap");
 			const after = el("div", "display:none;flex-direction:column;gap:8px");
 			const bSave = button("保存并放进输入框", true), bAgain = button("不满意，再改一次"), bMore = button("在结果上继续改"), bBack = button("放弃这次结果");
@@ -249,7 +243,6 @@ window.__ModuleLoader__.load({
 			side.appendChild(refAdd);
 			side.appendChild(refPick);
 			side.appendChild(go);
-			side.appendChild(planBox);
 			side.appendChild(status);
 			side.appendChild(after);
 			document.body.appendChild(root);
@@ -340,7 +333,6 @@ window.__ModuleLoader__.load({
 
 			let cur = null;
 			over.addEventListener("pointerdown", (ev) => {
-				planStale();
 				if (!base || busy || result) return;
 				over.setPointerCapture(ev.pointerId);
 				const p = point(ev);
@@ -391,7 +383,7 @@ window.__ModuleLoader__.load({
 
 			function setBusy(on) {
 				busy = on;
-				[go, goDraw, rePlan, refAdd, tBrush, tRect, tErase, tUndo, tClear, bSave, bAgain, bMore, bBack].forEach((b) => { b.disabled = on; b.style.opacity = on ? ".5" : "1"; });
+				[go, refAdd, tBrush, tRect, tErase, tUndo, tClear, bSave, bAgain, bMore, bBack].forEach((b) => { b.disabled = on; b.style.opacity = on ? ".5" : "1"; });
 			}
 
 			// ---- 参考图 ----
@@ -408,7 +400,6 @@ window.__ModuleLoader__.load({
 					} catch (e) { say("这张图读不了，换一张试试。"); }
 				}
 				drawRefs();
-				planStale();
 			}
 			function drawRefs() {
 				refList.textContent = "";
@@ -419,10 +410,10 @@ window.__ModuleLoader__.load({
 					const note = el("input", "flex:1;min-width:0;font:12px " + FONT + ";color:#eee;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:6px");
 					note.placeholder = "参考它的什么？";
 					note.value = r.note;
-					note.oninput = () => { r.note = note.value; planStale(); };
+					note.oninput = () => { r.note = note.value; };
 					const x = button("×");
 					x.style.padding = "4px 9px";
-					x.onclick = () => { if (busy) return; refs.splice(i, 1); drawRefs(); planStale(); };
+					x.onclick = () => { if (busy) return; refs.splice(i, 1); drawRefs(); };
 					row.appendChild(im); row.appendChild(note); row.appendChild(x);
 					refList.appendChild(row);
 				});
@@ -430,25 +421,59 @@ window.__ModuleLoader__.load({
 			}
 			refAdd.onclick = () => { if (!busy) refPick.click(); };
 			refPick.onchange = () => { addRefFiles(refPick.files); refPick.value = ""; };
-			side.addEventListener("dragover", (e) => { e.preventDefault(); });
-			side.addEventListener("drop", (e) => { e.preventDefault(); if (!busy && e.dataTransfer) addRefFiles(e.dataTransfer.files); });
-			root.addEventListener("paste", (e) => {
-				const fs = Array.from((e.clipboardData && e.clipboardData.files) || []).filter((x) => /^image\//.test(x.type || ""));
-				if (fs.length && !busy) { e.preventDefault(); addRefFiles(fs); }
-			});
-
-			// ---- 先让 AI 理解 ----
-			let plan = null; // { zh, en, edited }
-			function planStale() {
-				if (!plan || result) return;
-				plan = null;
-				planBox.style.display = "none";
-				go.style.display = "";
+			// company-region-edit-drop-v1（BIGDAY 2026-12-03：「参考图直接拖拽或者粘贴都有效」）：整个修改窗口都收图——
+			// 从访达拖文件、从聊天里拖图、截图或「拷贝图像」后粘贴。窗口开着时先于聊天输入框接住（捕获阶段），
+			// 不然图会被拖 / 粘进后面的输入框。
+			function imageFiles(dt) {
+				const out = [];
+				if (!dt) return out;
+				for (const f of Array.from(dt.files || [])) if (/^image\//.test(f.type || "")) out.push(f);
+				if (!out.length) {
+					for (const it of Array.from(dt.items || [])) {
+						if (it.kind === "file" && /^image\//.test(it.type || "")) { const f = it.getAsFile(); if (f) out.push(f); }
+					}
+				}
+				return out;
 			}
-			prompt.addEventListener("input", planStale);
-			planText.addEventListener("input", () => { if (plan) plan.edited = true; });
+			function imageUrl(dt) {
+				if (!dt || typeof dt.getData !== "function") return "";
+				const uri = String(dt.getData("text/uri-list") || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l && l[0] !== "#") || "";
+				const html = String(dt.getData("text/html") || "");
+				const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
+				return (m && m[1]) || uri;
+			}
+			async function addRefUrl(u) {
+				try {
+					const r = await fetch(u, { credentials: "same-origin" });
+					if (!r.ok) throw new Error("HTTP " + r.status);
+					const b = await r.blob();
+					if (!/^image\//.test(b.type || "")) throw new Error("not-image");
+					await addRefFiles([new File([b], "ref", { type: b.type })]);
+				} catch (e) {
+					say("这张图拖不进来（多半是别的网站上的图）。先存到电脑上再拖进来，或者在图上右键「拷贝图像」再粘贴。");
+				}
+			}
+			const onDragOver = (e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy"; };
+			const onDrop = (e) => {
+				e.preventDefault(); e.stopPropagation();
+				if (busy) return;
+				const fs = imageFiles(e.dataTransfer);
+				if (fs.length) { addRefFiles(fs); return; }
+				const u = imageUrl(e.dataTransfer);
+				if (u) addRefUrl(u); else say("拖进来的不是图片。");
+			};
+			const onPaste = (e) => {
+				const fs = imageFiles(e.clipboardData);
+				if (!fs.length) return; // 文字照常粘进说明框
+				e.preventDefault(); e.stopPropagation();
+				if (!busy) addRefFiles(fs);
+			};
+			window.addEventListener("dragenter", onDragOver, true);
+			window.addEventListener("dragover", onDragOver, true);
+			window.addEventListener("drop", onDrop, true);
+			window.addEventListener("paste", onPaste, true);
 
-			// 裁片（送去改的那块）和它的蒙版（透明 = 要改的地方），改之前、理解之前都用这一份。
+			// 裁片（送去改的那块）和它的蒙版（透明 = 要改的地方），改之前用这一份。
 			function prepare() {
 				const md = mask.getContext("2d").getImageData(0, 0, W, H).data;
 				const bbox = alphaBox(md, W, H);
@@ -468,29 +493,6 @@ window.__ModuleLoader__.load({
 				return { box, sendC, image: sendC.toDataURL("image/jpeg", 0.92), mask: mk.toDataURL("image/png") };
 			}
 
-			async function runPlan() {
-				const text = prompt.value.trim();
-				if (!text) { say("先写上要改成什么。"); prompt.focus(); return; }
-				const prep = prepare();
-				if (!prep) { say("先在图上涂出要改的地方（画笔或框选）。"); return; }
-				setBusy(true);
-				const t0 = Date.now();
-				const tick = setInterval(() => say("AI 正在理解你要怎么改…已用 " + Math.round((Date.now() - t0) / 1000) + " 秒"), 1000);
-				try {
-					const out = await postJson("/company/media/region-plan", { prompt: text, image: prep.image, refs: refs.map((r) => ({ image: r.url, note: r.note })) });
-					plan = { zh: out.zh, en: out.en, edited: false };
-					planText.value = out.zh;
-					planBox.style.display = "flex";
-					go.style.display = "none";
-					say(out.plain ? "这次没能让 AI 先理解，会直接按你写的改。" : "看一下 AI 的理解：不对就直接改上面这段话，再点「照这个改」。");
-				} catch (e) {
-					say("AI 没理解成：" + ((e && e.message) || e));
-				} finally {
-					clearInterval(tick);
-					setBusy(false);
-				}
-			}
-
 			function showAfter(on) {
 				after.style.display = on ? "flex" : "none";
 				go.style.display = on ? "none" : "";
@@ -498,8 +500,8 @@ window.__ModuleLoader__.load({
 			}
 
 			async function runEdit() {
-				if (!plan) { runPlan(); return; }
-				const text = (plan.edited ? planText.value : plan.en).trim() || prompt.value.trim();
+				const text = prompt.value.trim();
+				if (!text) { say("先写上要改成什么。"); prompt.focus(); return; }
 				const prep = prepare();
 				if (!prep) { say("先在图上涂出要改的地方（画笔或框选）。"); return; }
 				const box = prep.box;
@@ -554,8 +556,7 @@ window.__ModuleLoader__.load({
 					rc.drawImage(editC, box.x, box.y);
 					showAfter(true);
 					paint();
-					planBox.style.display = "none";
-					say("改好了，用时 " + Math.round((Date.now() - t0) / 1000) + " 秒。按住「按住看原图」对比。\n这次改的是：" + (planText.value || prompt.value).trim());
+					say("改好了，用时 " + Math.round((Date.now() - t0) / 1000) + " 秒。按住「按住看原图」对比。\n这次改的是：" + text);
 				} catch (e) {
 					say("没改成：" + ((e && e.message) || e));
 				} finally {
@@ -564,21 +565,17 @@ window.__ModuleLoader__.load({
 				}
 			}
 
-			go.onclick = () => { if (!busy) runPlan(); };
-			goDraw.onclick = () => { if (!busy) runEdit(); };
-			rePlan.onclick = () => { if (!busy) { plan = null; runPlan(); } };
-			// 不满意：回到「AI 理解为」，改说明或参考图再改（不直接按原样再来一次）。
+			go.onclick = () => { if (!busy) runEdit(); };
+			// 不满意：回到修改前，改说明或加参考图再点「开始修改」（不直接按原样再来一次）。
 			bAgain.onclick = () => {
 				if (busy) return;
 				result = null; showAfter(false); paint();
-				if (plan) { planBox.style.display = "flex"; go.style.display = "none"; }
-				say("改一下上面的说明、加张参考图，再点「照这个改」。");
+				say("改一下上面的说明、加张参考图，再点「开始修改」。");
 			};
-			bBack.onclick = () => { if (busy) return; result = null; showAfter(false); paint(); if (plan) { planBox.style.display = "flex"; go.style.display = "none"; } say(""); };
+			bBack.onclick = () => { if (busy) return; result = null; showAfter(false); paint(); say(""); };
 			bMore.onclick = () => {
 				if (busy || !result) return;
 				base = result; result = null; ops = []; replay(); showAfter(false);
-				plan = null; planBox.style.display = "none"; go.style.display = "";
 				say("已把结果当成新的底图，接着涂下一处。");
 			};
 			const press = (on) => () => { if (result) { showOrig = on; paint(); } };
@@ -605,6 +602,10 @@ window.__ModuleLoader__.load({
 			};
 
 			function shut() {
+				window.removeEventListener("dragenter", onDragOver, true);
+				window.removeEventListener("dragover", onDragOver, true);
+				window.removeEventListener("drop", onDrop, true);
+				window.removeEventListener("paste", onPaste, true);
 				window.removeEventListener("resize", layout);
 				window.removeEventListener("keydown", onKey, true);
 				root.remove();
