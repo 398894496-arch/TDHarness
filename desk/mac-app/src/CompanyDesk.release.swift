@@ -174,6 +174,164 @@ func installMenus() {
   NSApp.mainMenu = main
 }
 
+// company-mac-self-install-v1 (BIGDAY, 2026-12-02: colleagues double-clicked TDHarness inside the dmg window and got
+// 「请把 TDHarness 拖到「应用程序」后再打开」). The desk writes into its own bundle (updates land in Contents/Resources), so
+// it cannot run from the disk image, from a read-only App Translocation copy (a quarantined app opened where it was
+// downloaded) or from the Downloads folder. Opened there, the shell now installs itself: a copy into Applications (the
+// user's own ~/Applications when /Applications is not writable), the download's quarantine taken off that copy only
+// (this one was already let through by Gatekeeper), then opens the copy and ejects the disk image. An installed
+// TDHarness of the same company (same company-ca.crt) that has run before is kept and opened (it updates itself); one
+// that never could run (still quarantined: the damaged-signature dmg before 2026.12.02) is replaced, the old one to the
+// Trash. Another company's app of the same name is left alone: this one goes in as 「TDHarness 2」.
+enum SelfInstall {
+  struct Plan {
+    let target: URL      // where the desk will run from
+    let copy: Bool       // false: the installed one is kept
+    let replace: Bool    // copy over an installed one (it goes to the Trash)
+    let eject: String?   // the disk image's mount point
+  }
+
+  @discardableResult
+  static func run(_ exe: String, _ args: [String]) -> (Int32, String) {
+    let t = Process()
+    t.executableURL = URL(fileURLWithPath: exe)
+    t.arguments = args
+    let out = Pipe()
+    t.standardOutput = out
+    t.standardError = out
+    do { try t.run() } catch { return (-1, "\(error)") }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    t.waitUntilExit()
+    return (t.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+  }
+
+  // Where a translocated app really is (Security's SecTranslocateCreateOriginalPathForURL, looked up at run time).
+  static func original(_ url: URL) -> URL {
+    guard url.path.contains("/AppTranslocation/"),
+          let h = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY),
+          let sym = dlsym(h, "SecTranslocateCreateOriginalPathForURL") else { return url }
+    typealias Fn = @convention(c) (CFURL, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?
+    let f = unsafeBitCast(sym, to: Fn.self)
+    guard let u = f(url as CFURL, nil)?.takeRetainedValue() else { return url }
+    return (u as URL).standardizedFileURL
+  }
+
+  // The mount point of the disk image a path is on, if it is on one.
+  static func imageMount(_ path: String) -> String? {
+    let (rc, out) = run("/usr/bin/hdiutil", ["info", "-plist"])
+    guard rc == 0, let d = out.data(using: .utf8),
+          let pl = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any],
+          let images = pl["images"] as? [[String: Any]] else { return nil }
+    for img in images {
+      for e in (img["system-entities"] as? [[String: Any]]) ?? [] {
+        if let mp = e["mount-point"] as? String, path == mp || path.hasPrefix(mp + "/") { return mp }
+      }
+    }
+    return nil
+  }
+
+  static func company(_ app: URL) -> Data? {
+    let res = app.appendingPathComponent("Contents/Resources")
+    if let ca = FileManager.default.contents(atPath: res.appendingPathComponent("company-ca.crt").path) { return ca }
+    guard let start = try? String(contentsOf: res.appendingPathComponent("start.command"), encoding: .utf8),
+          let r = start.range(of: "LOGIN_URL=\"[^\"]+\"", options: .regularExpression) else { return nil }
+    return Data(start[r].utf8)
+  }
+
+  static func quarantined(_ path: String) -> Bool { getxattr(path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) >= 0 }
+
+  static func runnable(_ app: URL) -> Bool {
+    FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/Resources/start.command").path)
+  }
+
+  // nil: run here, as always.
+  static func plan() -> Plan? {
+    let here = Bundle.main.bundleURL.standardizedFileURL
+    let from = original(here)
+    let mount = imageMount(from.path)
+    let downloads = (NSHomeDirectory() as NSString).appendingPathComponent("Downloads") + "/"
+    guard here.path.contains("/AppTranslocation/") || mount != nil || from.path.hasPrefix(downloads) else { return nil }
+    let fm = FileManager.default
+    var dir = URL(fileURLWithPath: "/Applications", isDirectory: true)
+    if !fm.isWritableFile(atPath: dir.path) {
+      dir = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Applications", isDirectory: true)
+      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    // scripts/prove-mac-self-install.sh installs into a folder of its own, not the real Applications.
+    if let d = ProcessInfo.processInfo.environment["TDH_INSTALL_DIR"], d.hasPrefix("/"), fm.isWritableFile(atPath: d) {
+      dir = URL(fileURLWithPath: d, isDirectory: true)
+    }
+    let ours = company(here)
+    let base = (from.lastPathComponent as NSString).deletingPathExtension
+    for n in 1...20 {
+      let target = dir.appendingPathComponent((n == 1 ? base : "\(base) \(n)") + ".app")
+      if !fm.fileExists(atPath: target.path) { return Plan(target: target, copy: true, replace: false, eject: mount) }
+      guard ours != nil, company(target) == ours else { continue }
+      let fresh = quarantined(target.path) || !runnable(target)
+      return Plan(target: target, copy: fresh, replace: fresh, eject: mount)
+    }
+    return nil
+  }
+
+  // Copy (when the plan says so) and take the quarantine off the copy. Returns why it failed, nil when done.
+  static func install(_ p: Plan) -> String? {
+    guard p.copy else { return nil }
+    let fm = FileManager.default
+    let here = Bundle.main.bundleURL.standardizedFileURL
+    let tmp = p.target.deletingLastPathComponent().appendingPathComponent(".\(p.target.lastPathComponent).installing-\(getpid())")
+    try? fm.removeItem(at: tmp)
+    let (rc, out) = run("/usr/bin/ditto", [here.path, tmp.path])
+    guard rc == 0 else {
+      try? fm.removeItem(at: tmp)
+      return "复制失败：" + String(out.prefix(160))
+    }
+    run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", tmp.path])
+    if p.replace {
+      guard renamex_np(tmp.path, p.target.path, UInt32(RENAME_SWAP)) == 0 else {
+        try? fm.removeItem(at: tmp)
+        return "换不掉已经装着的那份（\(String(cString: strerror(errno)))）"
+      }
+      // The old one, now at tmp, goes to the Trash under its own name.
+      let aside = tmp.deletingLastPathComponent().appendingPathComponent(".tdh-old-\(getpid())", isDirectory: true)
+      let old = aside.appendingPathComponent(p.target.lastPathComponent)
+      try? fm.createDirectory(at: aside, withIntermediateDirectories: true)
+      let named = (try? fm.moveItem(at: tmp, to: old)) != nil
+      if (try? fm.trashItem(at: named ? old : tmp, resultingItemURL: nil)) == nil { try? fm.removeItem(at: named ? old : tmp) }
+      try? fm.removeItem(at: aside)
+    } else {
+      do { try fm.moveItem(at: tmp, to: p.target) } catch {
+        try? fm.removeItem(at: tmp)
+        return "放不进「应用程序」（\(error.localizedDescription)）"
+      }
+    }
+    return nil
+  }
+
+  // After this process ends: open the installed app, then eject the disk image (its window closes with it). Another
+  // company's TDHarness may be running with the same bundle id: the installed one is opened by its path as a new
+  // instance (-n), unless it is itself the one running (then it only comes to the front).
+  static func handOver(_ p: Plan) {
+    let me = getpid()
+    let running = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+      .contains { $0.processIdentifier != me && $0.bundleURL?.standardizedFileURL.path == p.target.standardizedFileURL.path }
+    let script = """
+    pid=$1; app=$2; vol=$3; again=$4
+    while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+    if [ "$again" = 1 ]; then /usr/bin/open "$app"; else /usr/bin/open -n "$app"; fi
+    [ -n "$vol" ] || exit 0
+    for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/hdiutil detach "$vol" -quiet && exit 0; sleep 1; done
+    /usr/bin/hdiutil detach "$vol" -force -quiet
+    """
+    let t = Process()
+    t.executableURL = URL(fileURLWithPath: "/bin/sh")
+    t.arguments = ["-c", script, "sh", String(me), p.target.path, p.eject ?? "", running ? "1" : "0"]
+    t.currentDirectoryURL = URL(fileURLWithPath: "/")
+    t.standardOutput = FileHandle.nullDevice
+    t.standardError = FileHandle.nullDevice
+    try? t.run()
+  }
+}
+
 final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
   var window: NSWindow!
   var web: WKWebView?
@@ -187,6 +345,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var status: NSTextField!
   var logoutWatch: Timer?
   var portMisses = 0
+  // company-mac-self-install-v1: this process only installed the app and hands over to the installed one; quitting
+  // touches nothing of the desk's.
+  var handingOver = false
 #if TDH_OPERATOR
   // 还在选客户、没打开任何一家时，退出不碰任何登录文件，也不停任何进程。
   var deskStarted = false
@@ -230,8 +391,33 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     NSApp.activate(ignoringOtherApps: true)
     operatorPick()
 #else
+    if selfInstall() { return }
     startDesk()
 #endif
+  }
+
+  // company-mac-self-install-v1: true when this process installs the app and quits instead of starting the desk.
+  func selfInstall() -> Bool {
+    guard let p = SelfInstall.plan() else { return false }
+    handingOver = true
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    let words = p.copy ? "正在把 TDHarness 装进「应用程序」，装好会自动打开…" : "TDHarness 已经装在「应用程序」里，正在从那里打开…"
+    if p.copy { showWaitPage() }
+    setStatus(words)
+    DispatchQueue.global(qos: .userInitiated).async {
+      let why = SelfInstall.install(p)
+      DispatchQueue.main.async {
+        if let why = why {
+          self.handingOver = false
+          self.fail("没能装进「应用程序」：\(why)。请把 TDHarness 拖到「应用程序」后再打开。")
+          return
+        }
+        SelfInstall.handOver(p)
+        NSApp.terminate(nil)
+      }
+    }
+    return true
   }
 
   // company-operator-entry-v1：员工版一启动就到这里；运营版在选好客户之后才到这里。
@@ -576,6 +762,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 #if TDH_OPERATOR
     guard deskStarted else { return }
 #endif
+    if handingOver { return }
     // The window closed on the sign-in page: mac-login-page.js and start.command end with it.
     if Self.readBootStatus() == "login" { Self.writeBootStatus("quit") }
     logoutWatch?.invalidate()

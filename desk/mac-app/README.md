@@ -27,8 +27,27 @@ runs `site-cs.py mac-app-zip`, which writes `TDHarness-mac.zip`: a `TDHarness/` 
   kept for reference.
 
 The download page offers `TDHarness.dmg` (company-mac-dmg-v1), made on a Mac with
-`scripts/build-mac-dmg.sh <CompanyDesk-mac.zip> <out.dmg>` (same app, plus an Applications link) and
-copied to `D:\dsh\client-dist\TDHarness.dmg`; the zip stays as the fallback. An installed desk
-updates itself, so the dmg is remade only when this folder changes.
+`scripts/build-mac-dmg.sh <CompanyDesk-mac.zip> <out.dmg> [<out TDHarness-mac.zip>]` (same app, signed whole ad hoc,
+plus an Applications link) and copied to `D:\dsh\client-dist\TDHarness.dmg`; the zip stays as the fallback. An
+installed desk updates itself, so the dmg is remade only when this folder changes.
+
+- company-mac-dmg-layout-v1: the dmg opens as a window with a background (an arrow 「拖到这里安装」 from TDHarness to
+  Applications, and how to get past 「无法验证开发者」) and the two icons where it points. Both are files in `dmg/`:
+  `background.tiff` (1x and 2x; `scripts/make-dmg-background.py`) and the `DS_Store` Finder reads
+  (`scripts/make-dmg-layout.sh`, run once on a Mac with dmgbuild in a throwaway venv). The background is found by the
+  volume's name, so the volume is always `TDHarness`; building the dmg drives no Finder.
+- company-mac-self-install-v1: the desk writes into its own bundle, so it cannot run from the disk image, from a
+  read-only App Translocation copy (a quarantined app opened where it was downloaded) or from Downloads. Opened there
+  (a double-click inside the dmg window), the shell copies itself into /Applications (~/Applications when that is not
+  writable), takes the quarantine off that copy only, opens it and ejects the dmg. An installed copy of the same company
+  (same `company-ca.crt`) that has run is kept and opened (it updates itself); one still quarantined (never could run:
+  the damaged-signature dmg before 2026.12.02) is replaced, the old one to the Trash; another company's app of the same
+  name is left alone and this one goes in as 「TDHarness 2」. Employee build only. Proof on a Mac:
+  `bash scripts/prove-mac-self-install.sh` (installs into a folder of its own via `TDH_INSTALL_DIR`).
+- company-mac-zip-signed-v1: the zip the server puts together on Windows (`site-cs.py mac-app-zip`) cannot be signed,
+  and a downloaded (quarantined) copy of it is 「已损坏」 on macOS with no way past. With a third argument
+  `build-mac-dmg.sh` also writes the signed app as `TDHarness-mac.zip`; put it beside the dmg in
+  `D:\dsh\client-dist`, and publishing keeps it (`site-cs.py mac-zip-signed`) instead of building its own.
+- CI: `python3 scripts/prove-mac-install.py`.
 
 Proof: `python3 scripts/prove-mac-app-zip.py`.

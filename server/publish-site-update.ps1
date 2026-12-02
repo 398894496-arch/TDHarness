@@ -182,7 +182,15 @@ foreach ($name in 'CompanyDesk-win.zip', 'CompanyDesk-mac.zip') {
 #     the final one. The download page comes from server\download.html on every publish.
 $MacApp = Join-Path (Split-Path -Parent $Server) 'desk\mac-app'
 $MacZip = Join-Path $Dist 'CompanyDesk-mac.zip'
-if ((Test-Path -LiteralPath $MacZip) -and (Test-Path -LiteralPath (Join-Path $MacApp 'TDHarness'))) {
+# company-mac-zip-signed-v1: a TDHarness-mac.zip made and signed on a Mac (scripts/build-mac-dmg.sh, uploaded beside the
+# dmg) stays as it is: the one built here cannot be signed, and macOS calls a downloaded copy of it 「已损坏」. Like the
+# dmg it takes newer packs itself on its first start.
+$LiveAppZip = Join-Path $Live 'TDHarness-mac.zip'
+$MacZipSigned = $false
+if (Test-Path -LiteralPath $LiveAppZip) { $MacZipSigned = ((& $py $SitePy --site $SiteYml mac-zip-signed --src $LiveAppZip) -join '').Trim() -eq 'MAC_ZIP_SIGNED=1' }
+if ($MacZipSigned) {
+  Write-Output 'TDHarness-mac.zip kept (signed on a Mac)'
+} elseif ((Test-Path -LiteralPath $MacZip) -and (Test-Path -LiteralPath (Join-Path $MacApp 'TDHarness'))) {
   $o = & $py $SitePy --site $SiteYml mac-app-zip --src $MacZip --file $MacApp --out (Join-Path $Dist 'TDHarness-mac.zip')
   if ($LASTEXITCODE -ne 0) { throw 'mac-app-zip-failed' }
   Write-Output ('TDHarness-mac.zip ' + $o)
