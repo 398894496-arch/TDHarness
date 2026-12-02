@@ -2,6 +2,8 @@
 // on the sign-in page (not ticked for the person) and readable any time from 设置 → 关于. What the privacy policy says
 // is what this app and the company server do: the phone number, the chats, calls and their minutes, the AI, the
 // notifications through Apple, the sign-in text messages through Alibaba Cloud.
+// company-base-neutral-v1: one app source serves every company, so the other party is 你所在的公司 (the one that opened
+// the account), never one company's name; the same words as the Android app's assets/legal/*.txt.
 import SwiftUI
 
 enum LegalDoc: String, Identifiable, CaseIterable {
@@ -28,7 +30,7 @@ enum LegalDoc: String, Identifiable, CaseIterable {
     }
 
     private static let termsText = """
-    欢迎使用 TDH。本协议是你与山东壹通达（以下简称"公司"或"我们"）之间关于使用 TDH 移动应用及相关服务（以下简称"本服务"）的约定。请你在登录前仔细阅读；勾选同意并登录，即表示你已阅读、理解并接受本协议的全部内容。
+    欢迎使用 TDH。本协议是你与你所在的公司（即为你开通本应用账号的单位，以下简称"公司"或"我们"）之间关于使用 TDH 移动应用及相关服务（以下简称"本服务"）的约定。请你在登录前仔细阅读；勾选同意并登录，即表示你已阅读、理解并接受本协议的全部内容。
 
     ## 一、服务说明
     TDH 是公司提供给内部员工使用的工作应用，包括 AI 助手、同事聊天、语音消息与通话、通话纪要、文档与工件查看、消息通知等功能。本服务仅供公司在职员工及经公司授权的人员用于工作，不面向公众提供。
@@ -73,7 +75,7 @@ enum LegalDoc: String, Identifiable, CaseIterable {
     """
 
     private static let privacyText = """
-    山东壹通达（以下简称"公司"或"我们"）重视你的个人信息保护。本政策说明 TDH 移动应用（以下简称"本应用"）如何收集、使用、存储、共享和保护你的个人信息，以及你享有的权利。请在使用前仔细阅读。
+    你所在的公司（即为你开通本应用账号的单位，以下简称"公司"或"我们"）重视你的个人信息保护。本政策说明 TDH 移动应用（以下简称"本应用"）如何收集、使用、存储、共享和保护你的个人信息，以及你享有的权利。请在使用前仔细阅读。
 
     ## 一、我们收集的信息
     · 账号信息：手机号；以及公司花名册中的姓名、部门、角色。用于识别你的身份和展示通讯录。

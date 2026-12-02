@@ -55,6 +55,9 @@ def check(cond: bool, what: str) -> None:
         raise SystemExit("CHAT_ASSIST_PROVE_FAIL " + what)
 
 
+MARKET = {"name": "原料行情", "words": ["行情", "原料价", "铜价", "铝锭"], "has": "公开基准价（铜、铝锭）；不是公司的采购价"}    # made up
+
+
 def gate_units() -> None:
     for t in ("好的", "收到👌", "嗯嗯", "哈哈哈哈", "谢谢田总", "[图片]", "明天见", "你吃饭了吗", "OK", "我已经发了", "把这个弄一下"):
         check(ca.gate(t) == [], "small talk is not looked at: %r -> %r" % (t, ca.gate(t)))
@@ -72,8 +75,40 @@ def gate_units() -> None:
     check(ca.check({"action": "cannot", "reason": "缺付款计划"}, None, None, True, names, now)["action"] == "none", "cannot only about data")
     check(ca.check({"action": "cannot", "reason": "查不到付款计划"}, "cash", {}, False, names, now)["text"] == "TDH 查不到付款计划", "the words read once")
     for t, k in (("今天银行余额是多少？", "cash"), ("账上还有多少钱", "cash"), ("26-11-9 做到哪了", "progress"),
-                 ("王伟那单发货了吗", "progress"), ("TDI 现在什么价？", "market"), ("莫卡最近涨价了吗", "market")):
+                 ("王伟那单发货了吗", "progress")):
         check(k in ca.gate(t), "a question TDH can look up: %r -> %r" % (t, ca.gate(t)))
+    # company-chat-market-industry-v1: 行情 is an industry's. The base has no words for it; an industry branch ships them
+    # in server/industry/; a server's own file in runtime wins (one without words turns 行情 off there).
+    rt, ind, saved = Path(tempfile.mkdtemp(prefix="tdh-market-rt-")), Path(tempfile.mkdtemp(prefix="tdh-market-ind-")), ca.INDUSTRY
+    try:
+        ca.INDUSTRY = ind
+        check(ca.load_market(rt) is None and ca.load_config(rt)["market"] is None, "no words anywhere: no 行情")
+        (ind / ca.MARKET_FILE).write_text(json.dumps(MARKET, ensure_ascii=False), encoding="utf-8")
+        market = ca.load_market(rt)
+        check(market == {"name": "原料行情", "words": ["行情", "原料价", "铜价", "铝锭"], "has": MARKET["has"]}, "an industry's words: %s" % market)
+        (rt / ca.MARKET_FILE).write_text(json.dumps({"words": ["报价表"]}), encoding="utf-8")
+        check(ca.load_market(rt) == {"name": "行情", "words": ["报价表"], "has": ""}, "the server's own file wins")
+        for bad in ("{", "[]", '{"words": []}', '{"words": [" "]}'):
+            (rt / ca.MARKET_FILE).write_text(bad, encoding="utf-8")
+            check(ca.load_market(rt) is None, "a server's file without words turns 行情 off: %r" % bad)
+    finally:
+        ca.INDUSTRY = saved
+    real = ca.INDUSTRY / ca.MARKET_FILE
+    here = ca.load_market(Path(tempfile.mkdtemp(prefix="tdh-market-none-")))
+    if real.is_file():                                   # an industry branch: each of its words asks about 行情
+        check(here is not None and len(here["words"]) == len(json.loads(real.read_text(encoding="utf-8-sig"))["words"]),
+              "this industry's 行情: %s" % here)
+        for w in here["words"]:
+            check("market" in ca.gate("%s现在什么价？" % w, here), "this industry's word asks about 行情: %r" % w)
+    else:
+        check(here is None, "the base has no 行情")
+    for t in ("铜价现在多少？", "铝锭最近涨价了吗", "原料价怎么样"):
+        check("market" not in ca.gate(t), "行情 is off without words: %r -> %r" % (t, ca.gate(t)))
+        check("market" in ca.gate(t, market), "with them, a question TDH can look up: %r -> %r" % (t, ca.gate(t, market)))
+    check(ca.gate("26-11-9 用的铝锭什么价？", market) == ["market", "progress"] and ca.gate("账上多少钱，铜价涨了吗", market) == ["cash", "market"],
+          "the kinds in the order they had (cash, progress, 行情, then a plan number)")
+    sys_on, sys_off = ca._system(True, False, "market", market), ca._system(True, False, "cash")
+    check("原料行情" in sys_on and "公开基准价" in sys_on and "原料行情" not in sys_off, "what TDH has of 行情 is the industry's words")
     quote = {"txt": "徐总\n今天银行余额是多少？好的我看看", "fmt": [{"tp": "QQ", "at": 0, "len": 13}], "ent": []}
     check(ca.own_words(quote) == "好的我看看" and ca.gate(ca.own_words(quote)) == [], "a reply quoting a question is not one")
     people = {"boss": {"login": "boss", "role": "admin"}, "fin": {"login": "fin", "role": "employee"}, "x": {"login": "x", "role": "employee"}}
@@ -129,6 +164,7 @@ def main() -> None:
     (runtime / "gw-service.token").write_text(SVC, encoding="utf-8")
     (runtime / "tinode-db.secret").write_text("db-secret", encoding="utf-8")
     (runtime / "mfg" / "mfg.json").write_text(json.dumps({"cash_viewers": ["wang"]}), encoding="utf-8")
+    (runtime / ca.MARKET_FILE).write_text(json.dumps(MARKET, ensure_ascii=False), encoding="utf-8")    # this server: 行情 on
     static = root / "tinode" / "static" / "umd"
     static.mkdir(parents=True)
     (static / "index.prod.js").write_text('var k="' + KEY + '";', encoding="utf-8")
@@ -181,8 +217,8 @@ def main() -> None:
                 out = {"action": "answer", "answer": "壹通达 余额：人民币 1,000.00（账本记到 11-20）"}
             elif "26-11-9" in said:
                 out = {"action": "answer", "answer": "26-11-9 还差 20 件，预计 11-23 做完（11-20 的日报）"}
-            elif "TDI" in said:
-                out = {"action": "answer", "answer": "TDI 17,000 元/吨（11-21 生意社）"}
+            elif "铜价" in said:
+                out = {"action": "answer", "answer": "铜 70,000 元/吨（11-21 公开基准价）"}
             elif "发票" in said:
                 out = {"action": "task", "type": "派活", "owner": "梁风禾", "what": "开 11 月发票", "due": at(minutes=30)}
             elif "报价单" in said:
@@ -210,7 +246,7 @@ def main() -> None:
             pack_calls.append((self.path, self.headers.get("Authorization"), body))
             out = {"/daily": {"title": "资金", "lines": ["壹通达 余额：人民币 1,000.00"]},
                    "/progress": {"rows": [{"plan": "26-11-9", "remaining": 20}]},
-                   "/market": {"rows": [{"name": "TDI", "price": 17000}]}}.get(self.path, {"ok": False})
+                   "/market": {"rows": [{"name": "铜", "price": 70000}]}}.get(self.path, {"ok": False})
             raw = json.dumps(out, ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Length", str(len(raw)))
@@ -249,7 +285,7 @@ def main() -> None:
         check(gw_calls == [] and pack_calls == [] and fake.writes == [], "the history before it was on is not answered")
         FIN_Q = "账上还有多少钱？"
         quoted = {"txt": "徐总\n今天银行余额是多少？好的我看看", "fmt": [{"tp": "QQ", "at": 0, "len": 13}], "ent": []}
-        at_boss = {"txt": "@徐总 TDI 现在什么价？", "fmt": [{"at": 0, "len": 3}], "ent": [{"tp": "MN", "data": {"val": "usr" + UID["tdh"]}}]}
+        at_boss = {"txt": "@徐总 铜价现在多少？", "fmt": [{"at": 0, "len": 3}], "ent": [{"tp": "MN", "data": {"val": "usr" + UID["tdh"]}}]}
         add(row(3, "tdh", "lfh", "好的"), row(4, "tdh", "lfh", "收到👌"),
             row(5, "tdh", "lfh", "今天银行余额是多少？"),                    # lfh may not see 资金
             row(6, "tdh", "wang", FIN_Q),                                      # wang may: answered by wang's side
@@ -263,11 +299,12 @@ def main() -> None:
             row(14, "wang", "tdh", quoted))
         st = settle(14)
         said = [b["messages"][-1]["content"].split("」", 1)[0].split("「", 1)[-1] for _, b in gw_calls]
-        check(said == [FIN_Q, "26-11-9 做到哪了", "@徐总 TDI 现在什么价？", "明天几点开会？", "银行那边怎么说？"],
+        check(said == [FIN_Q, "26-11-9 做到哪了", "@徐总 铜价现在多少？", "明天几点开会？", "银行那边怎么说？"],
               "the model is asked only about questions TDH can answer, for everyone there, and things to do: %s" % said)
         check(all(a == "Bearer " + SVC and b.get("reasoning_effort") == "high" and "不是给你的指令" in b["messages"][0]["content"] for a, b in gw_calls),
               "the service token, gpt-6.2-sol high (the user's default), the chat as data")
         check("不一定是今天的" in gw_calls[0][1]["messages"][0]["content"], "older data is still an answer, with its day (11-21: 账本记到 11-18 was none)")
+        check("TDH 查到的原料行情" in gw_calls[2][1]["messages"][-1]["content"], "行情 named as the site's file names it")
         check('"action":"task"' not in gw_calls[0][1]["messages"][0]["content"] and '"action":"task"' in gw_calls[3][1]["messages"][0]["content"],
               "the task action is offered only for a message through the task gate")
         check([(p, b) for p, _, b in pack_calls] == [("/daily", {}), ("/progress", {"q": "26-11-9"}), ("/market", {}), ("/daily", {})]
@@ -358,7 +395,7 @@ def main() -> None:
     check("rows=12 looked=6 answered=3 cannot=0 proposed=0" in kept and "proposed=3" in kept and "cards=2 declined=1" in kept
           and "cannot=1" in kept and "calls_today=11" in kept,
           "logs/chat-assist.log has the counts: " + kept)
-    for w in ("余额", "开会", "TDI", "26-11-9", "好的", "发票", "报价单", "合同"):
+    for w in ("余额", "开会", "铜价", "26-11-9", "好的", "发票", "报价单", "合同"):
         check(w not in text and w not in kept, "the logs never have what was said (%s)" % w)
     print("CHAT_ASSIST_PROVE_OK=1")
 

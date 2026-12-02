@@ -17,7 +17,7 @@ whenToUse: 查ERP, 查 ERPNext, ERP里, 在ERP, 录到ERP, 建单, 开单, 下�
 | `/list` | `{"doctype": "Item", "fields": ["name","item_name","stock_uom"], "filters": [["item_group","=","成品"]], "order_by": "modified desc", "limit": 20}` | `rows`，最多 200 行 |
 | `/get` | `{"doctype": "Sales Order", "name": "SAL-ORD-2026-00001"}` | `doc`：整张单，含明细行 |
 | `/count` | `{"doctype": "Sales Order", "filters": {"status": "To Deliver and Bill"}}` | `count` |
-| `/report` | `{"report": "Stock Balance", "filters": {"company": "山东壹通达高分子材料有限公司", "from_date": "2026-11-01", "to_date": "2026-11-21"}}` | `columns`、`rows`（最多 500） |
+| `/report` | `{"report": "Stock Balance", "filters": {"company": "<公司全称>", "from_date": "2026-11-01", "to_date": "2026-11-21"}}` | `columns`、`rows`（最多 500） |
 
 - `filters` 可以写成 `[["字段","运算","值"], ...]`（运算：`=` `!=` `>` `<` `>=` `<=` `like` `in` `between`），也可以写成 `{"字段": "值"}`。`like` 用 `%`：`[["customer_name","like","%埃及%"]]`。
 - 字段名不确定时，先 `/list` 拿 `"fields": ["*"], "limit": 1` 看一行有哪些字段，再按需要取；不要猜字段名。
@@ -47,7 +47,7 @@ whenToUse: 查ERP, 查 ERPNext, ERP里, 在ERP, 录到ERP, 建单, 开单, 下�
 
 - 常用报表（`/report` 的 `report`）：`Stock Balance`（库存余额）、`Stock Ledger`（物料进出明细）、`Accounts Receivable`（应收账款）、`Accounts Payable`（应付账款）、`General Ledger`（总账）、`Sales Analytics`、`Purchase Analytics`。报表大多要 `company` 和日期筛选。
 - `docstatus`：0 草稿、1 已提交、2 已取消。回答时说清是草稿还是已提交。
-- 两家公司：`山东壹通达高分子材料有限公司`（YTD，主营，默认）和 `烟台腾达聚氨酯有限公司`（TD，出口）。查数时问清是哪家，没说就两家都查、分开报。
+- 公司：报表和单据里的 `company` 填 ERPNext 里的公司全称。这家有哪几家、默认哪家，看这家自己的说明（技能 `company-erpnext-site`）；没有就先 `/list` 查 `Company`（`"fields": ["name","abbr"]`）。只有一家就用它；有几家时问清是哪家，没说就都查、分开报。
 
 ## 写
 
