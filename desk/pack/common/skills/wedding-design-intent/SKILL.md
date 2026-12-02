@@ -13,7 +13,9 @@ whenToUse: 设计意向, 意向书, 找灵感, 找素材, 搜素材, 婚礼风�
 搜小红书用的是这个人自己电脑上、已经登录的 Chrome（OpenCLI）。先调 `opencli` `action=doctor`：
 
 - 不是 `doctor-ok`：按 `company-web` 技能第 4 节带他装好（一次一步）；右栏「今天」里的「连接浏览器」卡片也能用。
-- 搜出来是空的，或提示要登录：`opencli xiaohongshu login`，会在他的 Chrome 里打开小红书登录页，请他自己扫码登录，登好了再搜。不要替他登录。
+- 搜之前先看小红书登没登录：`opencli xiaohongshu whoami --window background -f json`。登着就直接搜（以后都在后台跑，不用再登）。
+- 没登录（或搜出来是空的、提示要登录、退出码 77）：`opencli xiaohongshu login --window foreground`，会在他自己的 Chrome 里把小红书登录页弹到前面。用小白听得懂的话说：「我在你的 Chrome 里打开了小红书登录页，用手机小红书或微信扫一下屏幕上的二维码就好」。登好了它会自己往下走。不要替他登录，不要让他把密码发过来。
+- 每个人用自己的小红书账号登在自己的 Chrome 里；不要用一个公司账号让很多人同时搜（容易被风控）。弹出验证码时把那一页弹到前面，请他点一下。
 
 ## 1. 先把需求理清
 
