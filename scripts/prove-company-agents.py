@@ -21,7 +21,7 @@ for w in ("壹通达", "一通达", "腾达", "聚氨酯", "筛板", "TDI", "MDI
         fail("customer-word " + w)
 if "## 公司" not in t or "还没录入" not in t:
     fail("no-company-placeholder")
-for s in ("你是「TDHarness 助手」", "不说你背后用的是哪个模型", "不提 DeepSeek"):
+for s in ("你是「TDH 助手」", "不说你背后用的是哪个模型", "不要只回一句", "不提 DeepSeek"):
     if s not in t:
         fail("identity " + s)
 setup = (ROOT / "scripts" / "setup-server.ps1").read_text(encoding="utf-8")

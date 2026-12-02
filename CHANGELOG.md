@@ -10,6 +10,7 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - 用户（BIGDAY 验收）：助手介绍公司时说的是另一家客户的业务。装机时 `scripts/setup-server.ps1` 把 `server/company-root/AGENTS.md` 放到公司盘根目录（每次对话都读它），这份模板写的是第一家客户的能力清单（聚氨酯筛板报价、排产、原料行情、内外销利润），婚礼策划公司的助手就说「我们公司做聚氨酯筛板」。
 - 模板改成通用的（`company-agents-generic-v1`）：「公司」一节是占位，装机后换成这家的介绍；还没换时助手说公司介绍还没录入，不猜、不拿别家的说。能力表只留各家都有的；ERP、邮箱写明开通了才介绍；工厂的报价、排产、原料行情、财务对账归行业扩展包，装了的那家在自己的这份里加。各家服务器上已有的这份不动（装机只在没有时放）。
 - 邮箱技能的例子不再用某一家的产品名。
+- 问到背后的模型时回答自然（`company-persona-natural-v1`，`company-shell` 的 `NO_MODEL_TALK`）：用户嫌「我是 TDH 助手。」一句话太机械。仍然不透露是哪家模型，但像同事那样说明这是公司内部配置，再贴着对方的岗位说一两句能帮什么。模板里的称呼统一成「TDH 助手」。
 - 证明：`scripts/prove-company-agents.py`（CI）：模板里没有任何一家客户的名字和行业词，有「公司」占位，身份几条还在，装机仍只在没有时放。
 
 ## 2026.12.02.3
