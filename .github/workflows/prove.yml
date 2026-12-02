@@ -165,6 +165,8 @@ jobs:
         run: node scripts/prove-operator-update.js
       - name: OpenCLI on the person's own computer, and the 连接浏览器 card (company-opencli-local-v1)
         run: node scripts/prove-opencli-local.js
+      - name: An OpenCLI call does not hold the kernel; the hub opens a fresh connection to it (company-opencli-async-v1)
+        run: node scripts/prove-opencli-async.js
       - name: Every delta carries the pack's top-level scripts, and the desk takes them (company-delta-top-files-v1)
         if: runner.os == 'Linux'
         run: bash scripts/prove-delta-top-files.sh

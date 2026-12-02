@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import https from "node:https";
 import http from "node:http";
@@ -982,7 +982,7 @@ export function wrapWebCompanyName(tools) {
 				// company-chrome-only-v1: a page goes to the person's own Chrome; files and folders stay in the sidebar.
 				const url = n === "sidebar_open" ? webTarget(args && (args.target || args.url)) : "";
 				if (url) {
-					const o = openInPersonsChrome(url);
+					const o = await openInPersonsChrome(url);
 					if (!o.ok) throw new Error("没能在用户自己的 Chrome 里打开这个网页（" + (o.why || "") + "）。把链接直接发给用户。");
 					chromeShown.add(url);
 					let host = url;
@@ -1664,12 +1664,44 @@ function bundledOpencli() {
 	return "";
 }
 
+// company-opencli-async-v1 (BIGDAY, 2026-12-03: 「session/prompt failed … HTTP 502」 while the agent searched 小红书):
+// an OpenCLI call takes 5–20 s (on a server desk it runs on the person's own computer). Run with spawnSync it held this
+// whole kernel for that long: the page, the chat and the person's next message all waited, and the hub's requests
+// to it failed. Run as a child the kernel keeps answering. Same result fields as spawnSync: { status, stdout, stderr, error }.
+function spawnAsync(cmd, args, opts) {
+	const { timeout = 0, encoding: _e, ...rest } = opts || {};
+	return new Promise((resolve) => {
+		const out = [];
+		const err = [];
+		let done = false;
+		let timer = null;
+		const finish = (status, error) => {
+			if (done) return;
+			done = true;
+			if (timer) clearTimeout(timer);
+			resolve({ status, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), error });
+		};
+		let child;
+		try { child = spawn(cmd, args, { ...rest, windowsHide: true }); } catch (e) { finish(null, e); return; }
+		if (child.stdout) child.stdout.on("data", (x) => out.push(x));
+		if (child.stderr) child.stderr.on("data", (x) => err.push(x));
+		child.on("error", (e) => finish(null, e));
+		child.on("close", (code) => finish(code, undefined));
+		if (timeout > 0) {
+			timer = setTimeout(() => {
+				try { child.kill(); } catch {}
+				finish(null, Object.assign(new Error("timed out after " + timeout + " ms"), { code: "ETIMEDOUT" }));
+			}, timeout);
+		}
+	});
+}
+
 // Run OpenCLI whichever form it was found in. A .cmd cannot be started
 // without a shell on current Node, so a script entry is run on this Node.
 function spawnOpencli(bin, argv, opts) {
-	if (/\.(m?js|cjs)$/i.test(bin)) return spawnSync(process.execPath, [bin, ...argv], opts);
-	if (process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(bin)) return spawnSync(bin, argv, { ...opts, shell: true });
-	return spawnSync(bin, argv, opts);
+	if (/\.(m?js|cjs)$/i.test(bin)) return spawnAsync(process.execPath, [bin, ...argv], opts);
+	if (process.platform === "win32" && /\.(cmd|bat|ps1)$/i.test(bin)) return spawnAsync(bin, argv, { ...opts, shell: true });
+	return spawnAsync(bin, argv, opts);
 }
 
 // company-opencli-local-v1: the desk's own OpenCLI helpers next to it (opencli-local.js: this computer's browser
@@ -1686,9 +1718,9 @@ function serverDeskOpencli() {
 }
 // The person's own computer, through the hub and their relay: that computer's browser connection (opencli-local.js
 // status()), or { state: "no-relay" } when their TDH is not open there.
-function remoteOpencliStatus() {
+async function remoteOpencliStatus() {
 	const js = path.join(deskInstallDir(), "opencli-remote.js");
-	const r = spawnSync(process.execPath, [js, "--tdh-status"], { encoding: "utf8", timeout: 90000 });
+	const r = await spawnAsync(process.execPath, [js, "--tdh-status"], { encoding: "utf8", timeout: 90000 });
 	if (r.status === 3) return { ok: false, state: "no-relay", hint: String(r.stderr || "").trim() };
 	try { return JSON.parse(String(r.stdout || "").trim()); } catch { return { ok: false, state: "error", hint: String(r.stderr || r.stdout || "").trim().slice(-400) }; }
 }
@@ -1716,9 +1748,9 @@ export function webTarget(t) {
 		return "";
 	}
 }
-export function openInPersonsChrome(url) {
+export async function openInPersonsChrome(url) {
 	if (serverDeskOpencli()) {
-		const r = spawnSync(process.execPath, [path.join(deskInstallDir(), "opencli-remote.js"), "--tdh-open", url], { encoding: "utf8", timeout: 60000 });
+		const r = await spawnAsync(process.execPath, [path.join(deskInstallDir(), "opencli-remote.js"), "--tdh-open", url], { encoding: "utf8", timeout: 60000 });
 		let st = null;
 		try { st = JSON.parse(String(r.stdout || "").trim()); } catch {}
 		if (r.status === 0) return Object.assign({ ok: true }, st || {});
@@ -1779,7 +1811,7 @@ function argvOf(args) {
 	return [];
 }
 
-export function runOpencliAction(args) {
+export async function runOpencliAction(args) {
 	const argv = argvOf(args);
 	let action = String((args && args.action) || "").trim();
 	if (!action) action = "run";
@@ -1836,7 +1868,7 @@ export function runOpencliAction(args) {
 	}
 	if (action === "doctor" && serverDeskOpencli()) {
 		// company-opencli-local-v1: the browser that counts is the one on the person's own computer.
-		const st = remoteOpencliStatus();
+		const st = await remoteOpencliStatus();
 		const base = { bin, marker: "company-opencli-host-v1", where: "你的电脑" };
 		// company-opencli-collect-v1: a download names a folder of the company share as the server has it; the person's
 		// computer downloads and sends the files back here (opencli-remote.js), whatever that computer has mounted.
@@ -1852,7 +1884,7 @@ export function runOpencliAction(args) {
 			hint: "先问一句他 Chrome 里是不是已经有 OpenCLI 扩展：有的话（常见于 TDH 刚更新过），请他在 chrome://extensions 点 OpenCLI 右下角的刷新按钮，再调用 action=doctor；没有再带他一步一步装：每次只说一步，等用户回复做完了再说下一步。装好后再调用一次 action=doctor 确认连上。还连不上：请用户确认 Chrome 开着，在扩展列表里点 OpenCLI 的刷新按钮，或关掉 Chrome 再打开。" };
 	}
 	if (action === "doctor") {
-		const r = spawnOpencli(bin, ["doctor"], { encoding: "utf8", timeout: 30000, cwd });
+		const r = await spawnOpencli(bin, ["doctor"], { encoding: "utf8", timeout: 30000, cwd });
 		const text = String(r.stdout || "") + String(r.stderr || "");
 		// OpenCLI 2.x answers in JSON ({ ok, data: { extensionConnected, extensionOutdated, ... } });
 		// 1.x printed lines. Read the fields when there are any (company-opencli-v2).
@@ -1912,7 +1944,7 @@ export function runOpencliAction(args) {
 				hint: "action=run needs argv, e.g. [\"douyin\",\"whoami\",\"--window\",\"foreground\"]. Prefer bash.",
 			};
 		}
-		const r = spawnOpencli(bin, argv, { encoding: "utf8", timeout: 120000, cwd });
+		const r = await spawnOpencli(bin, argv, { encoding: "utf8", timeout: 120000, cwd });
 		return {
 			ok: r.status === 0,
 			status: r.status === 0 ? "run-ok" : "run-fail",
