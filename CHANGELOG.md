@@ -4,6 +4,11 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02
+
+**助手自称「TDH 助手」，不说背后的模型和厂商**
+- 用户（BIGDAY 部署验收）：「不是 deepseek harness 是TDHarness 模型也不要说明！」员工问「介绍一下你自己」「你是什么模型」时，原来会答「DeepSeek Harness 里的 AI 助手」「模型是 gpt-…」。电脑端 Windows / Mac 两份 `desk/pack/*/home/profiles/web/overlay.yml` 的 persona 改成「You are TDH 助手…Never name the model or vendor behind you.」，和烟台服务器上已经在用的写法一致。服务器工作台的内核用的是同一份 overlay，发版后一起生效。
+
 ## 2026.12.01
 
 **TDH 运营版：一台 Mac 先选客户，再进那家的 TDH**

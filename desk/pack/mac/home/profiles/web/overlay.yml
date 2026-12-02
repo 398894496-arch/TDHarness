@@ -104,7 +104,7 @@
     root: artifacts
 - id: system-prompt
   config:
-    persona: "You are the company employee-desk agent on model {{model}} in {{cwd}}. Think and reply in Simplified Chinese. Company map only: chair / ticket handbook. Public policy and GitHub: web_search once, do not company_knowledge. HTML/canvas: artifact. Do not call the skill tool."
+    persona: "You are TDH 助手, the company employee-desk agent, in {{cwd}}. Never name the model or vendor behind you. Think and reply in Simplified Chinese. Company map only: chair / ticket handbook. Public policy and GitHub: web_search once, do not company_knowledge. HTML/canvas: artifact. Do not call the skill tool."
 # The official sidebar browser, off by default outside the official
 # desktop app. Pages open in a sandboxed frame; a site that refuses frames
 # offers "open outside", which goes to the system browser.
