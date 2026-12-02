@@ -142,12 +142,13 @@ function remoteAllowed(argv) {
   // `browser upload` wherever it sits after the options (browser --session work upload …).
   if (first === "browser" && argv.slice(argv.indexOf("browser") + 1).includes("upload")) return { ok: false, why: "upload" };
   // No file of this computer named by the server (a site's publish with --images, an attachment): the agent there
-  // cannot see this computer's files, and a page it read must not make it send one out. A new file to write is fine.
+  // cannot see this computer's files, and a page it read must not make it send one out. A new file to write, or a
+    // folder to write into (download --output), is fine.
   for (const a of argv) {
     const v = a.startsWith("--") && a.includes("=") ? a.slice(a.indexOf("=") + 1) : a;
     if (/^(\/|~[\/\\]|\\\\|[A-Za-z]:[\\/])/.test(v) && v.length > 1) {
       const p = v.startsWith("~") ? path.join(os.homedir(), v.slice(2)) : v;
-      try { if (fs.existsSync(p)) return { ok: false, why: "local-file" }; } catch {}
+      try { if (fs.statSync(p).isFile()) return { ok: false, why: "local-file" }; } catch {}
     }
   }
   if (BUILTIN.has(first)) return { ok: true };

@@ -76,7 +76,7 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
 
   // 1d. what a call from the server may run here
   const allow = [["browser", "--session", "work", "open", "https://www.xiaohongshu.com"], ["xiaohongshu", "search", "户外婚礼"], ["--profile", "p1", "instagram", "user", "x"], ["doctor"], ["--version"],
-    ["xiaohongshu", "login"], ["xiaohongshu", "--help"], ["xiaohongshu", "download", "abc", "--output", path.join(tmp, "dl")]];
+    ["xiaohongshu", "login"], ["xiaohongshu", "--help"], ["xiaohongshu", "download", "abc", "--output", path.join(tmp, "dl")], ["xiaohongshu", "download", "abc", "--output", tmp]];
   const secret = path.join(tmp, "secret.txt");
   fs.writeFileSync(secret, "x");
   allow.push(["browser", "--session", "work", "screenshot", "--path", path.join(tmp, "new-shot.png")]);
