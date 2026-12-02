@@ -353,6 +353,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var deskStarted = false
   var picker: WKWebView?
   var pickerBridge: OperatorBridge?
+  // company-operator-update-v1：正在用的这家、定时查新版包（Operator.swift operatorWatchUpdates）。
+  var opSite: OpSite?
+  var opUpdateTimer: Timer?
+  var opUpdating = false
 #endif
 
   func applicationWillFinishLaunching(_ notification: Notification) {
@@ -711,6 +715,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     web!.load(URLRequest(url: Self.deskUrl()))
     logoutWatch?.invalidate()
     portMisses = 0
+#if TDH_OPERATOR
+    operatorWatchUpdates()
+#endif
     logoutWatch = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
       guard let self = self else { return }
       if !tokenPresent() {

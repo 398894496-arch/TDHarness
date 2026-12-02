@@ -578,11 +578,44 @@ async function admit(req) {
   return { w };
 }
 
+// company-operator-update-v1 (the user, 2026-12-02: 「客户端更新以后 我的运营版也会自动更新！」): the operator app (TDH 运营版)
+// reaches a site only through its gateway entry, which passes sign-in, /desk-hub/ and the chat but not the download
+// folder (/client/ stays off the internet). The app's own copy of this site's Mac pack follows the site through here
+// instead: the published version.json and version.sig byte for byte, and the Mac pack they name. Only these three
+// files, only to a signed-in person switched to the server desk (desk-hub-users.json), like the rest of the hub; no
+// kernel is started for it. The app trusts the bytes only after checking the signature with the pack-sign.pub of the
+// pack it already has, and the zip against the signed sha256 (as a desk's own update does, pack-verify.js).
+const PACK_SERVED = {
+  "version.json": "application/json",
+  "version.sig": "text/plain; charset=utf-8",
+  "CompanyDesk-mac.zip": "application/zip",
+};
+function servePack(req, res, w, name) {
+  if (req.method !== "GET" && req.method !== "HEAD") { fail(res, 405, "method", ""); return; }
+  if (!Object.prototype.hasOwnProperty.call(PACK_SERVED, name)) { fail(res, 404, "not-served", ""); return; }
+  // One open file: what is sent is the file as it was when asked for, even if a publish renames a new one in meanwhile.
+  const file = path.join(CFG.dist, name);
+  fs.open(file, "r", (err, fd) => {
+    if (err) { fail(res, 404, "not-published", "这台服务器还没有发过 Mac 包"); return; }
+    fs.fstat(fd, (e2, st) => {
+      if (e2 || !st.isFile()) { fs.close(fd, () => {}); fail(res, 404, "not-published", "这台服务器还没有发过 Mac 包"); return; }
+      res.writeHead(200, { "Content-Type": PACK_SERVED[name], "Content-Length": st.size, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      if (req.method === "HEAD") { fs.close(fd, () => {}); res.end(); return; }
+      if (name.endsWith(".zip")) log("PACK_SERVE", w.login, name, "bytes=" + st.size);
+      const s = fs.createReadStream(file, { fd, autoClose: true });
+      s.on("error", () => res.destroy());
+      res.on("close", () => s.destroy());
+      s.pipe(res);
+    });
+  });
+}
+
 async function onRequest(req, res) {
   let { p, search } = innerPath(req.url);
   if (p === "/_hub/health") { res.writeHead(200, { "Content-Type": "text/plain" }); res.end("ok"); return; }
   const a = await admit(req);
   if (a.deny) { const [c, h] = DENY[a.deny]; fail(res, c, a.deny, h); return; }
+  if (p.startsWith("/_hub/pack/")) { servePack(req, res, a.w, p.slice("/_hub/pack/".length)); return; }
   if (p === "/_hub/warm") {
     // The app's launch and the computer's start ask for this: the kernel comes up while the person is still looking at
     // the screen, not when they send the first question.
