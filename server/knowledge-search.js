@@ -263,9 +263,14 @@ function resolveNamed(named) {
 const KR_ON = process.env.TDH_KROUTER !== '0';
 const KR_SCRIPT = path.join(__dirname, 'krouter-recall.py');
 const KR_CACHE = process.env.TDH_KROUTER_CACHE || path.join(ROOT, 'runtime', 'krouter-cache');
-const KR_MS = Number(process.env.TDH_KROUTER_MS || 6000);
+// company-krouter-semantic-v1: with KRouter's extras installed (krouter-extras.js) a lookup also embeds what changed
+// (2 s at most) and reranks (10 s at most, the first one loads the models), so it gets longer before it is given up.
+const { extras: krExtras } = require('./krouter-extras');
+const krMs = () => Number(process.env.TDH_KROUTER_MS || (krExtras(path.join(ROOT, 'runtime')) ? 20000 : 6000));
 function krPython() {
   if (process.env.TDH_KROUTER_PYTHON) return process.env.TDH_KROUTER_PYTHON;
+  const ex = krExtras(path.join(ROOT, 'runtime'));
+  if (ex) return ex.python;
   if (process.platform === 'win32') {
     const p = 'C:\\Program Files\\Python312\\python.exe';
     return fs.existsSync(p) ? p : 'python';
@@ -280,7 +285,7 @@ function krStart() {
   let child;
   try {
     child = spawn(krPython(), ['-u', KR_SCRIPT], {
-      env: { ...process.env, KROUTER_CACHE_DIR: KR_CACHE, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+      env: { ...process.env, ...((krExtras(path.join(ROOT, 'runtime')) || {}).env || {}), KROUTER_CACHE_DIR: KR_CACHE, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
       stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true,
     });
@@ -303,17 +308,27 @@ function krStart() {
   return kr;
 }
 // One question at a time on the one process; a slow or dead one is replaced.
-function krAsk(req) {
+// company-krouter-semantic-v1: with the extras the first question a new process answers loads the two models (about
+// ten seconds on the 2026-12 server, more while the machine is busy), so that one is given a minute; krWarm asks it at
+// start, of the company memory, so that it is not a person's message that waits.
+function krAsk(req, ms) {
   const run = () => new Promise((resolve) => {
+    const cold = !kr;
     const k = krStart();
     if (!k) return resolve(null);
-    const t = setTimeout(() => { try { k.child.kill(); } catch (e) { /* gone */ } resolve(null); }, KR_MS);
+    const limit = ms || (cold && krExtras(path.join(ROOT, 'runtime')) ? 60000 : krMs());
+    const t = setTimeout(() => { try { k.child.kill(); } catch (e) { /* gone */ } resolve(null); }, limit);
     k.waiting.push((j) => { clearTimeout(t); resolve(j); });
     try { k.child.stdin.write(JSON.stringify(req) + '\n'); } catch (e) { clearTimeout(t); resolve(null); }
   });
   const p = krChain.then(run, run);
   krChain = p.then(() => null, () => null);
   return p;
+}
+function krWarm() {
+  if (!KR_ON || !krExtras(path.join(ROOT, 'runtime'))) return;
+  const dir = C('_shared', '_memory');
+  if (fs.existsSync(dir)) krAsk({ query: '经验 方法 规则', limit: 1, banks: [{ name: 'company', dir }] }, 90000);
 }
 // company-memory-shared-v1: memory is not split into personal and team any more. What anyone asks to
 // remember goes into the company memory (_shared/_memory) that everyone searches; a department kept
@@ -391,6 +406,9 @@ function krTake(bank) {
   if (c === 'low') return 2;
   return Number(bank.strong) >= 1 ? 1 : 0;
 }
+function krSystemPage(rel) {
+  return /^(90-system|90 系统文件)\//.test(String(rel || '').replace(/\\/g, '/'));
+}
 async function krouterHits(person, query) {
   if (!KR_ON || !query) return [];
   const banks = memoryBanks(person).filter((b) => fs.existsSync(b.dir));
@@ -401,7 +419,11 @@ async function krouterHits(person, query) {
   for (const b of got.banks) {
     const dir = (banks.find((x) => x.name === b.name) || {}).dir;
     if (!dir) continue;
-    for (const h of (b.hits || []).slice(0, krTake(b))) {
+    // company-kb-no-system-pages-v1 (the user, 2026-12-01: 「过滤掉」): a memory's own upkeep pages (90-system: the
+    // standing index, the nightly report, the alias drafts) hold every topic's words and came back as answers (「好的」
+    // gave three of them). They are KRouter's working files, not what anyone asked to remember: left out before the
+    // count, so the page that does answer is not pushed out by them.
+    for (const h of (b.hits || []).filter((x) => !krSystemPage(x && x.rel)).slice(0, krTake(b))) {
       const full = path.resolve(dir, String(h.rel || ''));
       if (!under(dir, full) || !fs.existsSync(full)) continue;
       const doc = index.docs([full])[0];
@@ -682,6 +704,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   process.stdout.write('LISTEN=127.0.0.1:' + PORT + '\n');
+  krWarm();
   // Read everything once in the background so the first question is not the slow one.
   setTimeout(() => { try { index.docs([BRAIN, C('_handbook'), C('_shared', '_memory'), C('_office', '_memory')]); } catch (e) { /* lazily then */ } }, 50);
 });

@@ -38,7 +38,10 @@ const ROOT = process.env.TDH_ROOT || 'D:\\dsh';
 const COMPANY = arg('company-root', process.env.TDH_COMPANY || path.join(ROOT, 'company'));
 const RUNTIME = arg('runtime-root', path.join(ROOT, 'runtime'));
 const ROSTER = arg('people-roster', path.join(RUNTIME, 'roster.json'));
-const PY = arg('python', process.env.TDH_PYTHON || (process.platform === 'win32' ? 'C:\\Program Files\\Python312\\python.exe' : 'python3'));
+// company-krouter-semantic-v1: with KRouter's extras installed (krouter-extras.js) the nightly runs KRouter with their
+// Python and brings the vectors up to date (KRouter's own `embed` step), so the per-message hook sees the day's pages.
+const EXTRAS = require('./krouter-extras').extras(RUNTIME);
+const PY = arg('python', process.env.TDH_PYTHON || (EXTRAS ? EXTRAS.python : (process.platform === 'win32' ? 'C:\\Program Files\\Python312\\python.exe' : 'python3')));
 const TARGET = arg('target', lib.previousShanghaiDay());
 const LOCAL = has('local');
 const DRY = has('dry-run');
@@ -104,6 +107,19 @@ function transcripts(home, ymd, outDir) {
   return files;
 }
 
+// Every memory on the company disk: the shared one, a department's or a group's (_handbook/<x>/_memory), each person's.
+function memoryBanks(roster) {
+  const out = [path.join(COMPANY, '_shared', '_memory')];
+  try {
+    for (const d of fs.readdirSync(path.join(COMPANY, '_handbook'), { withFileTypes: true })) if (d.isDirectory()) out.push(path.join(COMPANY, '_handbook', d.name, '_memory'));
+  } catch (e) { /* no handbook yet */ }
+  for (const p of (roster && roster.people) || []) {
+    const home = p && (p.personal || p.workspace);
+    if (home) out.push(path.join(home, '_memory'));
+  }
+  return out.filter((d) => { try { return fs.statSync(d).isDirectory(); } catch (e) { return false; } });
+}
+
 function py(bank, args, env) {
   const r = spawnSync(PY, [path.join(HERE, 'krouter-run.py'), bank].concat(args), {
     encoding: 'utf8', windowsHide: true, timeout: 3 * 3600 * 1000, env: Object.assign({}, process.env, env),
@@ -121,6 +137,7 @@ function laneEnv(transcriptDir) {
     KROUTER_EXPERIENCE: LOCAL ? '0' : '1', KROUTER_HOT_DAYS: process.env.KROUTER_HOT_DAYS || '60',
   };
   for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) env[k] = '';
+  if (EXTRAS) Object.assign(env, EXTRAS.env);
   if (!LOCAL) {
     // KRouter's model lane, pointed at this server's gateway (the GPT subscription), with the gateway's service token.
     env.OPENAI_API_KEY = serviceKey();
@@ -198,11 +215,25 @@ function main() {
         say('ALIASES|' + zone.key + '|' + (a.out.match(/AUTO_ALIASES=\d+ REFUSED=\d+/) || ['rc=' + a.rc + '|' + a.err])[0]);
         if (a.rc) failed += 1;
       }
-      const steps = LOCAL ? 'compile_subconscious,learn_mentions,checkup' : 'compile_subconscious,learn_mentions,reconsolidate,checkup';
+      const steps = (LOCAL ? 'compile_subconscious,learn_mentions,checkup' : 'compile_subconscious,learn_mentions,reconsolidate,checkup') + (EXTRAS ? ',embed' : '');
       const n = py(zone.dir, ['nightly.py', '--vault', zone.dir, '--steps', steps], laneEnv(''));
       const state = (n.out.match(/"nightly":\s*"([a-z-]+)"/) || [])[1] || 'unknown';
       say('NIGHTLY|' + zone.key + '|' + state + '|rc=' + n.rc + (n.rc ? '|' + n.err : ''));
       if (n.rc) failed += 1;
+    }
+    // company-krouter-semantic-v1: every other memory there is gets its vectors too, by itself, every night (the user,
+    // 2026-12-01: 「之前知识库记忆系统里的记忆和资料要同步到新版本里 以后自动完成」): each person's own, a department's
+    // or a group's that had no conversation today. KRouter embeds only the pages that are new or changed.
+    if (EXTRAS && !DRY) {
+      const done = new Set([...zones.values()].map((z) => path.resolve(z.zone.dir).toLowerCase()));
+      for (const bank of memoryBanks(roster)) {
+        if (done.has(path.resolve(bank).toLowerCase())) continue;
+        done.add(path.resolve(bank).toLowerCase());
+        const e = py(bank, ['semantic.py', 'nightly', '--vault', bank], laneEnv(''));
+        const got = (e.out.match(/"embedded":\s*(\d+)/) || [])[1];
+        if (e.rc || Number(got) > 0) say('EMBED|' + path.relative(COMPANY, bank) + '|' + (e.rc ? 'rc=' + e.rc + '|' + e.err : 'embedded=' + got));
+        if (e.rc) failed += 1;
+      }
     }
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

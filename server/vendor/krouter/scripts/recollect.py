@@ -489,6 +489,8 @@ def recollect(vault: Path, text: str, use: tuple[str, ...] | None = None, today:
     if "recall" in use and len(hits) < PER_PROMPT:
         res = res or _ranked(vault, said)
         hits += _recall_hits(vault, res, today, {h["real"] for h in hits})
+    if "recall" in use and len(hits) < PER_PROMPT:
+        hits += _reranked_hits(vault, said, today, {h["real"] for h in hits})
     out = []
     brought_cold = [h for h in hits[:PER_PROMPT] if h.get("cold")]
     if brought_cold:
@@ -545,6 +547,9 @@ def _choose(vault: Path, found: list[dict], today: date) -> list[dict]:
                                                    f["span"][0]))
 
 
+HOOK_RERANK_BUDGET = 5.0  # 秒；钩子总超时 10 秒（hooks.json）
+HOOK_RERANK = "0"  # 第 45 套开发半：钩子里重排对候选没有帮助（40/20 对 40/20），还要多 3 秒
+HOOK_PAGES = 10  # `KROUTER_HOOK_RERANK=0`：钩子里不做段落重排
 _RANKED: dict = {}  # 同一句话在一次钩子里会被问两回（钩子自己的全文一路、给模型挑候选）：只查一遍
 
 
@@ -562,7 +567,21 @@ def _ranked(vault: Path, said: str) -> dict | None:
     if _RANKED.get("key") == key:
         return _RANKED["res"]
     try:
-        res = ri.recall(vault, said, refresh_first=False, assoc=False, conflict=True)
+        import rerank
+
+        # 钩子有固定超时：段落重排每页只读最好的一段，连加载模型最多 HOOK_RERANK_BUDGET 秒，超了就用关键词排序
+        try:
+            budget = float(os.environ.get("KROUTER_HOOK_RERANK_BUDGET") or HOOK_RERANK_BUDGET)
+        except ValueError:
+            budget = HOOK_RERANK_BUDGET
+        import semantic
+
+        hook_rr = os.environ.get("KROUTER_HOOK_RERANK", HOOK_RERANK).strip() != "0"
+        # 语义一路在钩子里只用已经算好的向量（新页由查询、夜间任务或 semantic.py build 补算），不在这里现算
+        with rerank.limits(passages=1, budget=budget, off=not hook_rr), semantic.limits(budget=0):
+            # 前 10 页：直接递页只看第一页（_recall_hits），给宿主的候选要跳过日志、会话摘录后还剩三页（语义一路
+            # 会带来这类页）
+            res = ri.recall(vault, said, limit=HOOK_PAGES, refresh_first=False, assoc=False, conflict=True)
     except Exception:  # noqa: BLE001
         res = None
     _RANKED.update(key=key, res=res)
@@ -621,6 +640,68 @@ def _recall_hits(vault: Path, res: dict | None, today: date, have: set[str]) -> 
              "anchor": "", "older": cur[1] or older}]
 
 
+# ---------- the reranker decides (set 60) ----------
+# 换了说法提到一件事，字面对不上，钩子原来只能不出声、把页名交给宿主。装了语义检索（semantic.py setup）以后，钩子再用
+# 交叉编码重排给这句话和前 10 页各自最好的一段打分：第一名的分数够高、并且领先另一个主题的页够多，就直接递这一页。
+# 门槛在第 45 套开发半上定（钩子单独 7 → 19 / 48，该安静的出声 3 / 48，错页 0），留出半见 HELDOUT 第 60 套。
+# 不调模型、不发出去；没装就什么都不变。`KROUTER_HOOK_RERANKED=0` 关掉。
+RERANKED_T = 0.14
+RERANKED_D = 0.10
+_RERANKED: dict = {}
+
+
+def _reranked_hits(vault: Path, said: str, today: date, have: set[str]) -> list[dict]:
+    if os.environ.get("KROUTER_HOOK_RERANKED", "1").strip() == "0":
+        return []
+    try:
+        import rerank
+        import semantic
+
+        if not (semantic.available() and rerank.available()):
+            return []
+        import recall_index as ri
+
+        st = ri.cache_path(vault).stat()
+        key = (str(vault), said, st.st_mtime_ns, st.st_size)
+        if _RERANKED.get("key") == key:
+            res = _RERANKED["res"]
+        else:
+            try:
+                budget = float(os.environ.get("KROUTER_HOOK_RERANK_BUDGET") or HOOK_RERANK_BUDGET)
+            except ValueError:
+                budget = HOOK_RERANK_BUDGET
+            with rerank.limits(passages=1, budget=budget), semantic.limits(budget=0):
+                res = ri.recall(vault, said, limit=HOOK_PAGES, refresh_first=False, assoc=False, gate=False)
+            _RERANKED.update(key=key, res=res)
+    except Exception:  # noqa: BLE001
+        return []
+
+    def usable(rel: str) -> bool:
+        if rel.startswith("90 系统文件/自动化/"):
+            return False
+        got = page(vault, zones.real(vault, rel))
+        return got is not None and (got[0].get("type") or "").lower() not in LOG_TYPES
+
+    hs = sorted((h for h in (res or {}).get("hits") or [] if h.get("rr") is not None and usable(h["rel"])),
+                key=lambda h: -h["rr"])
+    if not hs:
+        return []
+
+    def topic(rel: str) -> str:
+        c = current(vault, zones.real(vault, rel), today)
+        return c[0] if c else rel
+
+    first = topic(hs[0]["rel"])
+    second = next((h["rr"] for h in hs[1:] if topic(h["rel"]) != first), 0.0)
+    if hs[0]["rr"] < RERANKED_T or hs[0]["rr"] - second < RERANKED_D:
+        return []
+    cur = current(vault, zones.real(vault, hs[0]["rel"]), today)
+    if cur is None or cur[0] in have:
+        return []
+    return [{"route": "reranked", "word": " ".join((res.get("query_tokens") or [])[:4]),
+             "rel": zones.real(vault, hs[0]["rel"]), "real": cur[0], "anchor": "", "older": cur[1] or ""}]
+
+
 # ---------- a reader for what the hook cannot tell (sets 51 and 52) ----------
 # 钩子不读句子，只比字面：分不清「换了说法在提这件事」和「随口一句、碰巧有相同的词」，所以门槛严了就安静，松了就乱出声。
 # `KROUTER_RECALL_JUDGE=1`（默认关）：钩子自己什么都没递、手里又有字面最接近的几页时，问一次模型「这句话说的是哪一页，
@@ -630,7 +711,7 @@ def _recall_hits(vault: Path, res: dict | None, today: date, have: set[str]) -> 
 JUDGE_K = 5
 JUDGE_MIN_WEIGHT = 12  # 一个汉字算 2、一个拉丁字母或数字算 1：比这轻的话（「好的」「go on」）没有可查的东西，不问
 JUDGE_TIMEOUT = 5.0
-JUDGE_MAX_DAILY = 500
+JUDGE_MAX_DAILY = 0  # 0 = 不限次数（2026-11-27 维护者定）；想限就设 KROUTER_JUDGE_MAX
 JUDGE_URL = "https://api.deepseek.com/chat/completions"
 JUDGE_MODEL = "deepseek-flash"
 JUDGE_LOG = "judge.jsonl"
@@ -647,6 +728,35 @@ JUDGE_ASK = {
 }
 
 
+# `KROUTER_HOOK_HOST`（默认开，`0` 关）：钩子没递页、也没有模型可问时，把字面最接近的几页的名字随这句话交给宿主，
+# 宿主（用户正在用的那个模型）自己决定取不取。第 51 套 h2（同时开着索引列全部页名）两个库全部过线。
+HOST_K = 3
+HOST_HEAD = {
+    "zh": "KRouter 候选（按字面最接近这句话的几页，只有名字，没核对过，多半与这句话无关。只有这句话确实在说其中某一件事时"
+          "才去取那一页；否则当这段不存在，回复里也不要提）：",
+    "en": "KRouter candidates (the pages closest to this message by wording; names only, not checked, most likely "
+          "unrelated. Fetch a page only if the message really is about that matter; otherwise act as if this note were "
+          "not here and do not mention it):",
+}
+
+
+def host_on() -> bool:
+    return os.environ.get("KROUTER_HOOK_HOST", "1").strip() != "0"
+
+
+def host_note(vault: Path, text: str, today: date | None = None) -> str:
+    """The note that hands the closest pages' names to the host, or "" (off, a light message, nothing close)."""
+    if not host_on():
+        return ""
+    said = prose(text)
+    cands = candidates(vault, said, set(), HOST_K, today)
+    if not cands:
+        return ""
+    lang = "zh" if CJK.search(said) else "en"
+    rows = [f"- {c['title']} 〔{c['real']}〕" if lang == "zh" else f"- {c['title']} [{c['real']}]" for c in cands]
+    return "\n".join([HOST_HEAD[lang]] + rows)
+
+
 def _setting(name: str) -> str:
     """An environment variable, else the same name in the keys file (`llm.keys_file()`)."""
     val = os.environ.get(name, "").strip()
@@ -661,9 +771,10 @@ def _setting(name: str) -> str:
         return ""
 
 
-def judge_conf() -> dict | None:
-    """Where the question goes, or None when the tier is off or has no key."""
-    if os.environ.get("KROUTER_RECALL_JUDGE") != "1":
+def judge_conf(switch: str = "KROUTER_RECALL_JUDGE") -> dict | None:
+    """Where the question goes, or None when the tier is off or has no key. `switch` names the tier: the per-message
+    hook's (`KROUTER_RECALL_JUDGE`) or the lookup's (`KROUTER_ASK_JUDGE`, `ask_reader.py`); key, address and cap are shared."""
+    if os.environ.get(switch) != "1":
         return None
     key = _setting("KROUTER_JUDGE_KEY") or _setting("DEEPSEEK_API_KEY")
     if not key:
@@ -691,22 +802,63 @@ def candidates(vault: Path, said: str, have: set[str], k: int = JUDGE_K, today: 
     if not said or len(said) > PROSE_MAX or weight(said) < JUDGE_MIN_WEIGHT:
         return []
     res = _ranked(vault, said) or {}
-    out: list[dict] = []
-    for h in res.get("hits") or []:
-        if h.get("tier") in ("log", "dead"):
-            continue
-        cur = current(vault, zones.real(vault, h["rel"]), today)
-        if cur is None or cur[0] in have or any(c["real"] == cur[0] for c in out):
-            continue
-        fm = (page(vault, cur[0]) or ({}, ""))[0]
-        if (fm.get("type") or "").lower() in LOG_TYPES:
-            continue
-        d = describe(vault, cur[0], "", "", today)
-        out.append({"rel": d["rel"], "real": cur[0], "how": d["how"],
-                    "title": re.sub(r"\s+", " ", str(fm.get("title") or Path(cur[0]).stem)).strip()})
-        if len(out) >= k:
-            break
+
+    def allowed(rels, limit: int) -> list[dict]:
+        got: list[dict] = []
+        for rel, tier in rels:
+            if tier in ("log", "dead"):
+                continue
+            cur = current(vault, zones.real(vault, rel), today)
+            if cur is None or cur[0] in have or any(c["real"] == cur[0] for c in got):
+                continue
+            fm = (page(vault, cur[0]) or ({}, ""))[0]
+            if (fm.get("type") or "").lower() in LOG_TYPES:
+                continue
+            d = describe(vault, cur[0], "", "", today)
+            got.append({"rel": d["rel"], "real": cur[0], "how": d["how"],
+                        "title": re.sub(r"\s+", " ", str(fm.get("title") or Path(cur[0]).stem)).strip()})
+            if len(got) >= limit:
+                break
+        return got
+
+    sem = _semantic_pages(vault, said)
+    hits = res.get("hits") or []
+    if sem:
+        hits = sorted(hits, key=lambda h: -(h.get("score") or 0.0))  # 字面这一路按字面分数排，语义单独算一路
+    out = allowed(((h["rel"], h.get("tier")) for h in hits), k)
+    if sem:
+        # 语义一路（semantic.py）：两边都先去掉不能当候选的页（日志、会话摘录、失效页），再按名次倒数合并（RRF）
+        near = allowed(((r, None) for r in sem), k)
+        score: dict[str, float] = {}
+        pick: dict[str, dict] = {}
+        for lst in (out, near):
+            for i, c in enumerate(lst):
+                score[c["real"]] = score.get(c["real"], 0.0) + 1.0 / (60 + i + 1)
+                pick.setdefault(c["real"], c)
+        out = [pick[r] for r in sorted(score, key=lambda r: -score[r])][:k]
     return out
+
+
+def _semantic_pages(vault: Path, said: str) -> list[str]:
+    """The semantic arm's closest pages to the message, from what is already embedded (nothing is embedded here)."""
+    import sqlite3
+
+    import recall_index as ri
+    import semantic
+
+    if not semantic.available():
+        return []
+    db = ri.cache_path(vault)
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        with semantic.limits(budget=0):
+            got = semantic.search(vault, said, con, db, k=20)
+    finally:
+        con.close()
+    return [r for r, _ in got or []]
 
 
 def judge_prompt(text: str, cands: list[dict], lang: str) -> str:
@@ -743,14 +895,14 @@ def _judge_calls_today() -> int:
     return n
 
 
-def _judge_log(seconds: float, n: int, picked: bool, error: str) -> None:
+def _judge_log(seconds: float, n: int, picked: bool, error: str, route: str = "hook") -> None:
     """One line per question asked, outside the vault: when, how long, how many candidates, whether a page was named,
     what went wrong. Never the message, the pages or the reply."""
     try:
         base = state_dir()
         base.mkdir(parents=True, exist_ok=True)
         row = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": round(seconds, 2),
-               "candidates": n, "picked": picked, "error": error}
+               "candidates": n, "picked": picked, "error": error, "route": route}
         with (base / JUDGE_LOG).open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     except OSError:
@@ -769,7 +921,7 @@ def judged(vault: Path, text: str, today: date | None = None) -> list[dict]:
     today = today or date.today()
     said = prose(text)
     cands = candidates(vault, said, set(), JUDGE_K, today)
-    if not cands or _judge_calls_today() >= conf["cap"]:
+    if not cands or (conf["cap"] > 0 and _judge_calls_today() >= conf["cap"]):
         return []
     lang = "zh" if CJK.search(said) else "en"
     prompt = judge_prompt(redact(said), cands, lang)
@@ -1083,8 +1235,8 @@ def log(hits: list[dict], agent: str, session: str) -> None:
 
 HEAD = {"zh": "KRouter 记忆提示（从用户的记忆库里想起的，不是用户这句话里说的；和这句话无关就不用管）：",
         "en": "KRouter memory note (recalled from the user's vault, not typed by the user; it may not bear on this message):"}
-VIA = {"zh": {"alias": "别名", "trigger": "触发词", "recall": "全文召回", "judge": "模型判断"},
-       "en": {"alias": "alias", "trigger": "trigger", "recall": "full-text recall", "judge": "model-judged"}}
+VIA = {"zh": {"alias": "别名", "trigger": "触发词", "recall": "全文召回", "judge": "模型判断", "reranked": "语义重排"},
+       "en": {"alias": "alias", "trigger": "trigger", "recall": "full-text recall", "judge": "model-judged", "reranked": "reranked match"}}
 OLDER = {"zh": "更早的一页说法不同（{p}），以这页为准", "en": "an earlier page said otherwise ({p}); this one holds"}
 CHANGED = {"zh": "这页后来改过：{t}", "en": "changed later: {t}"}
 RELATED = {"zh": "相关页：{t}", "en": "related: {t}"}

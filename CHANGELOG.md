@@ -4,6 +4,20 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02
+
+**助手自称「TDH 助手」，不说背后的模型和厂商**
+- 用户（BIGDAY 部署验收）：「不是 deepseek harness 是TDHarness 模型也不要说明！」员工问「介绍一下你自己」「你是什么模型」时，原来会答「DeepSeek Harness 里的 AI 助手」「模型是 gpt-…」。电脑端 Windows / Mac 两份 `desk/pack/*/home/profiles/web/overlay.yml` 的 persona 改成「You are TDH 助手…Never name the model or vendor behind you.」，和烟台服务器上已经在用的写法一致。服务器工作台的内核用的是同一份 overlay，发版后一起生效。
+
+**站点标签开关：中间一排只显示这家用的**
+- 用户（BIGDAY）：「只留 助手和ERP」。`desk/plugins/company-shell/lib/client.js` 加 `SITE_TABS`（默认 `"*"` 全显示）；站点品牌补丁 `server/site-patches/patch_site_brand.py` 读站点品牌目录（`D:\dsh\runtime\brand\`）里的 `tabs.txt`：写 `erp`、`mail`（逗号或空格隔开）就只显示这些，空文件只剩「助手」，写了不认识的名字发版会停下。证明：`scripts/prove-site-brand.py`。
+
+**Mac 安装包（dmg）不再提示「已损坏，无法打开」**
+- BIGDAY 同事装 Mac 版时系统说「TDHarness 已损坏，无法打开。你应该推出磁盘映像」，而且没有放行的地方。原因：程序包是在外壳编好以后才放进 `Contents/Resources` 的，外壳自带的签名不再覆盖整个 App。`scripts/build-mac-dmg.sh` 封 dmg 之前给整个 App 做一次 ad hoc 签名并当场校验；这样只会提示「无法验证开发者」，按下载页说的到「隐私与安全性」点「仍要打开」即可。
+
+**企业知识库升级到 KRouter v3.1.0：语义检索和段落重排默认启用**
+- 和烟台服务器上已经在跑的同一版（`server/vendor/krouter/VERSION` = `01e83c5`）：语义检索（`semantic.py`）和段落重排（`rerank.py`）默认打开，`server/knowledge-search.js`、`krouter-nightly.js`、`krouter-extras.js` 跟着接上。证明：`scripts/prove-krouter-semantic.js`、`prove-krouter-memory.js`。
+
 ## 2026.12.01
 
 **TDH 运营版：一台 Mac 先选客户，再进那家的 TDH**

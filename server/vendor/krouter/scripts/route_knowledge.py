@@ -459,7 +459,16 @@ def bounded_search(scope: Path, vault: Path, map_path: Path, route: str, query: 
         res = None
     widened = False
     wide = None
-    if (res is None or not res["hits"] or res.get("confidence") == "none") and scope != vault:
+    judged = None
+    try:  # KROUTER_ASK_JUDGE=1：前 5 页交给模型判断哪一页回答了问题、或者都没有（set 53）；没开、没 key、出错都是 None
+        import ask_reader
+
+        judged = ask_reader.decide(vault, query)
+    except Exception:  # noqa: BLE001
+        judged = None
+    if judged is not None:
+        res = judged
+    if judged is None and (res is None or not res["hits"] or res.get("confidence") == "none") and scope != vault:
         # 路由范围（单个偏好/纠错页、01 项目）里没有答案：扩到全库，规则页优先，并如实标出
         try:
             wide = recall(vault, query, "")
@@ -478,6 +487,8 @@ def bounded_search(scope: Path, vault: Path, map_path: Path, route: str, query: 
     folded = strict and _ri.answer_state(res) == "related"
     if res and res["hits"] and res.get("confidence") != "none" and not folded:
         print(_ri.state_line(vault, res, query))
+        if res.get("judge_note"):
+            print(res["judge_note"])
         emit_receipt(scope, "ranked-recall-complete", route, query, vault, map_path)
         log_query(route, query, "ranked-recall-complete" + ("+widened" if widened else ""), res["hits"][0]["rel"],
                   res.get("confidence", ""), [h["rel"] for h in res["hits"][:3]])
@@ -488,10 +499,13 @@ def bounded_search(scope: Path, vault: Path, map_path: Path, route: str, query: 
             print("scope_widened: vault (the route scope had no page covering this question)")
         print_recall(res, vault, 4 if (scope.is_file() and not widened) else 1, query)
         print("open_page: only the top recall hit, and only if its how does not close the question")
+        _host_block(vault, query, res)
         return
     if _ri is not None:
         # 记忆里没有（只有知识库对得上时这一行这样说）；严格模式下「只有相关的页」也走这里
         print(_ri.state_line(vault, res, query, strict=strict))
+        if res and res.get("judge_note"):
+            print(res["judge_note"])
     emit_receipt(scope, "bounded-literal-search-complete", route, query, vault, map_path)
     log_query(route, query, "bounded-literal-search-complete")
     emit_suggestions(query, vault, map_path)
@@ -506,10 +520,25 @@ def bounded_search(scope: Path, vault: Path, map_path: Path, route: str, query: 
         if folded:
             print(_ri.RELATED_PAGES[_ri._note_lang(vault, query)].format(pages="; ".join(_ri.page_list(res))))
         _ri.print_kb(vault, res, query, 2)
+    _host_block(vault, query, res)
     if folded:
         return  # 相关页已经点名，不再把字面检索的原文行当结果打出来
     # 索引这次没用上（recall 抛了错）就别拿它挑候选页：它可能缺页或过期，整个范围照老办法扫
     md_search(query, scope, vault=vault if res is not None else None, skip=(res or {}).get("asked") or [])
+
+
+def _host_block(vault: Path, query: str, res: dict | None) -> None:
+    """`KROUTER_ASK_HOST` (on by default): the first pages with their closest passages, for the host to decide from;
+    not printed when `KROUTER_ASK_JUDGE`'s reader already decided (`ask_reader.py`)."""
+    if res and res.get("judged"):
+        return
+    try:
+        import ask_reader
+
+        for line in ask_reader.host_block(vault, query):
+            print(line)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 NEAREST_MAX = 5
@@ -668,4 +697,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    import krouter_home
+
+    krouter_home.reexec_with_extras(str(Path(__file__).resolve()), sys.argv[1:])
     sys.exit(main())

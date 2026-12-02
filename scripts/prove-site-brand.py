@@ -88,4 +88,24 @@ with tempfile.TemporaryDirectory() as d:
         if "site-brand-not-png" not in str(e):
             raise
 
+    # tabs.txt: which middle tabs besides 助手 (BIGDAY: only ERP). No file: all of them ("*").
+    if value(src, "SITE_TABS") != '"*"':
+        fail("repo-tabs-not-all")
+    (bd / "mark.png").write_bytes(png(9, 9))
+    (bd / "tabs.txt").write_text("ERP\n", encoding="utf-8")
+    tt, _ = b.patch(src, bd)
+    if value(tt, "SITE_TABS") != '"erp"':
+        fail("tabs " + str(value(tt, "SITE_TABS")))
+    (bd / "tabs.txt").write_text("", encoding="utf-8")
+    te, _ = b.patch(src, bd)
+    if value(te, "SITE_TABS") != '""':
+        fail("tabs-empty " + str(value(te, "SITE_TABS")))
+    (bd / "tabs.txt").write_text("erp, chess", encoding="utf-8")
+    try:
+        b.patch(src, bd)
+        fail("accepted-an-unknown-tab")
+    except SystemExit as e:
+        if "site-tabs-unknown" not in str(e):
+            raise
+
 print("SITE_BRAND_PROVE_OK=1")
