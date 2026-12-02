@@ -19,7 +19,7 @@ whenToUse: 邮件, 邮箱, 企业邮箱, 腾讯企业邮箱, 收件箱, 新邮�
 | `/accounts` | `{}` | `accounts`：他能用的邮箱（`id`、`address`、`owner_name`） |
 | `/folders` | `{"account": "m-…"}` | 文件夹、每个的总数和未读数（`role`：inbox / sent / drafts / trash / junk） |
 | `/list` | `{"account": "m-…", "folder": "inbox", "limit": 20, "unread": true}` | `messages`，新的在前；`next_before` 翻下一页（放进 `before`） |
-| `/search` | `{"q": "PU 筛板", "from": "marko", "days": 30}` | 在他所有邮箱的收件箱和已发送里找；不写 `account` 就是全部 |
+| `/search` | `{"q": "报价单", "from": "marko", "days": 30}` | 在他所有邮箱的收件箱和已发送里找；不写 `account` 就是全部 |
 | `/read` | `{"account": "m-…", "folder": "INBOX", "uid": 123}` | 正文（纯文本）、收件人、附件列表。你读了**不会**标成已读 |
 | `/save_attachment` | `{"account": "m-…", "folder": "INBOX", "uid": 123, "index": 0}` | 附件存进他公司盘个人文件夹的「邮件附件」，返回路径；不写 `index` 就存全部 |
 
