@@ -46,6 +46,8 @@ const CFG = {
   // share's own name (\\<host>\dsh-company\...) as this folder; the computers' relays map this folder back to the share.
   company: process.env.DESK_HUB_COMPANY || path.join(ROOT, "company"),
   prefix: "/desk-hub",
+  localPollMs: 25000, // company-opencli-local-v1: a relay's wait for the next OpenCLI call of its person
+  localSeenMs: 60000, // a relay that asked within this is there
   firstPort: Number(process.env.DESK_HUB_FIRST_PORT || 17900),
   maxStarts: 2,
   startTimeoutMs: 180000,
@@ -445,6 +447,8 @@ async function launchAsUser(w, port) {
     DSH_HOME: p.home, USERPROFILE: p.profile, HOME: p.profile, GROK_API_KEY: w.kernel_token,
     DSH_PERMISSION_MODE: "workspace-write", NODE_EXTRA_CA_CERTS: path.join(CFG.pack, "company-ca.crt"),
     NO_PROXY: "localhost,127.0.0.1", TDH_SERVER_DESK: "1", TDH_COMPANY_LOCAL: CFG.company,
+    // company-opencli-local-v1: the kernel's `opencli` (bin\opencli.cmd, opencli-remote.js) goes here, to its person's own computer.
+    TDH_DESK_HUB: "http://127.0.0.1:" + CFG.port + CFG.prefix,
   };
   const args = ["--require", shim, bin, "--profile", "web", "--patch", p.overlay, "--host", "127.0.0.1", "--port", String(port),
     "--no-open", "--trusted-host", "127.0.0.1", "--trusted-host", "localhost"];
@@ -620,12 +624,103 @@ function servePack(req, res, w, name) {
   });
 }
 
+// ---- company-opencli-local-v1 --------------------------------------------------------------------------------------
+// The user (2026-12-02, the desks on the server): the agent's OpenCLI drives its person's OWN Chrome (signed in to their
+// sites), not a Chrome on the server. The kernel hands an OpenCLI call here (/_hub/local/run, as its person: the kernel's
+// gateway token is theirs); their computer's relay (desk-hub-relay.js) keeps asking for the next one (/_hub/local/next),
+// runs it there with the desk's own OpenCLI (opencli-local.js, which also decides what may run) and gives the answer
+// back (/_hub/local/result). Only that person's relay gets that person's calls; with no relay there, the kernel is
+// told the computer's TDH is not open.
+const locals = new Map(); // login -> { seen, waiters: [{ res, timer }], queue: [job], pending: Map(id -> { done, timer }) }
+function localOf(login) {
+  let L = locals.get(login);
+  if (!L) { L = { seen: 0, waiters: [], queue: [], pending: new Map() }; locals.set(login, L); }
+  return L;
+}
+function sendJson(res, code, obj) {
+  if (res.headersSent || res.destroyed) return;
+  const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Content-Length": b.length, "Cache-Control": "no-store" });
+  res.end(b);
+}
+function readBody(req, max) {
+  return new Promise((resolve) => {
+    const c = []; let n = 0; let over = false;
+    req.on("data", (x) => { n += x.length; if (n > max) over = true; else c.push(x); });
+    req.on("end", () => { if (over) { resolve(null); return; } try { resolve(JSON.parse(Buffer.concat(c).toString("utf8") || "{}")); } catch { resolve(null); } });
+    req.on("error", () => resolve(null));
+  });
+}
+function localGive(L) {
+  while (L.waiters.length && L.queue.length) {
+    const w = L.waiters.shift();
+    clearTimeout(w.timer);
+    if (w.res.destroyed || w.res.writableEnded) continue;
+    const job = L.queue.shift();
+    sendJson(w.res, 200, job);
+  }
+}
+function localThere(L) { return L.waiters.length > 0 || L.pending.size > 0 || Date.now() - L.seen < CFG.localSeenMs; }
+async function localRoute(req, res, login, p) {
+  const L = localOf(login);
+  if (p === "/_hub/local/next" && req.method === "GET") {
+    req.resume();
+    L.seen = Date.now();
+    if (L.queue.length) { sendJson(res, 200, L.queue.shift()); return; }
+    const w = { res, timer: null };
+    w.timer = setTimeout(() => {
+      const i = L.waiters.indexOf(w);
+      if (i >= 0) L.waiters.splice(i, 1);
+      L.seen = Date.now();
+      if (!res.headersSent) { res.writeHead(204, { "Cache-Control": "no-store" }); res.end(); }
+    }, CFG.localPollMs);
+    res.on("close", () => { clearTimeout(w.timer); const i = L.waiters.indexOf(w); if (i >= 0) L.waiters.splice(i, 1); });
+    L.waiters.push(w);
+    return;
+  }
+  if (p === "/_hub/local/result" && req.method === "POST") {
+    L.seen = Date.now();
+    const b = await readBody(req, 9 * 1024 * 1024);
+    const hit = b && typeof b.id === "string" ? L.pending.get(b.id) : null;
+    if (!hit) { fail(res, 404, "no-such-call", ""); return; }
+    L.pending.delete(b.id);
+    clearTimeout(hit.timer);
+    hit.done(200, { ok: true, code: Number(b.code) || 0, stdout: String(b.stdout || ""), stderr: String(b.stderr || ""), status: b.status && typeof b.status === "object" ? b.status : undefined, refused: b.refused ? String(b.refused) : undefined });
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (p === "/_hub/local/run" && req.method === "POST") {
+    const b = await readBody(req, 256 * 1024);
+    const op = b && (b.op === "status" || b.op === "run") ? b.op : "";
+    const argv = b && Array.isArray(b.argv) ? b.argv : [];
+    if (!op || (op === "run" && (!argv.length || argv.length > 64 || argv.some((a) => typeof a !== "string" || a.length > 4000)))) { fail(res, 400, "bad-call", ""); return; }
+    if (!localThere(L)) {
+      fail(res, 409, "no-relay", "你电脑上的 TDH 现在没开（或没连上服务器），助手用不了你的浏览器。打开 TDH 后再试。");
+      return;
+    }
+    const timeoutMs = Math.min(Math.max(Number(b.timeoutMs) || 120000, 5000), 300000);
+    const id = crypto.randomBytes(9).toString("base64url");
+    const t0 = Date.now();
+    L.pending.set(id, {
+      done: (code, obj) => { log("LOCAL_DONE", login, op, "code=" + (obj.code == null ? "-" : obj.code), "ms=" + (Date.now() - t0)); sendJson(res, code, obj); },
+      timer: setTimeout(() => { if (L.pending.delete(id)) { log("LOCAL_TIMEOUT", login, op); fail(res, 504, "timeout", "你电脑上这一步没在时间内做完。"); } }, timeoutMs + 20000),
+    });
+    res.on("close", () => { const hit = L.pending.get(id); if (hit && res.destroyed) { clearTimeout(hit.timer); L.pending.delete(id); } });
+    L.queue.push({ id, op, argv: op === "run" ? argv : [], timeoutMs });
+    log("LOCAL_RUN", login, op, op === "run" ? String(argv[0] || "") : "");
+    localGive(L);
+    return;
+  }
+  fail(res, 404, "no-such-route", "");
+}
+
 async function onRequest(req, res) {
   let { p, search } = innerPath(req.url);
   if (p === "/_hub/health") { res.writeHead(200, { "Content-Type": "text/plain" }); res.end("ok"); return; }
   const a = await admit(req);
   if (a.deny) { const [c, h] = DENY[a.deny]; fail(res, c, a.deny, h); return; }
   if (p.startsWith("/_hub/pack/")) { servePack(req, res, a.w, p.slice("/_hub/pack/".length)); return; }
+  if (p.startsWith("/_hub/local/")) { await localRoute(req, res, a.w.login, p); return; }
   if (p === "/_hub/warm") {
     // The app's launch and the computer's start ask for this: the kernel comes up while the person is still looking at
     // the screen, not when they send the first question.
@@ -1091,6 +1186,40 @@ async function selftest() {
     assert.strictEqual(d.state, "down", "older pack, nobody on it: stopped");
     Object.assign(d, was, { state: "up" });
     Object.assign(CFG, { dist: saved.dist, newPackIdleMs: saved.ms });
+  }
+  // company-opencli-local-v1: an OpenCLI call of alice's kernel runs on alice's computer (her relay), and only there.
+  {
+    const postT = (p, tok, obj) => new Promise((resolve) => {
+      const raw = Buffer.from(JSON.stringify(obj));
+      const r = http.request({ hostname: "127.0.0.1", port: hport, path: p, method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json", "Content-Length": raw.length } }, (res) => {
+        const c = []; res.on("data", (x) => c.push(x)); res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(c).toString() }));
+      });
+      r.end(raw);
+    });
+    const A = "dsh_aliceToken0123456789";
+    const none = await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["doctor"] });
+    assert.strictEqual(none.status, 409, "no relay asked yet: " + none.body);
+    assert.ok(/没开/.test(JSON.parse(none.body).hint), "the kernel is told the computer's TDH is not open");
+    const savedPoll = CFG.localPollMs;
+    CFG.localPollMs = 300;
+    assert.strictEqual((await get("/desk-hub/_hub/local/next", A)).status, 204, "nothing to do: 204 after the wait");
+    CFG.localPollMs = 5000;
+    const next = get("/desk-hub/_hub/local/next", A);
+    await new Promise((r) => setTimeout(r, 100));
+    const run = postT("/desk-hub/_hub/local/run", A, { op: "run", argv: ["xiaohongshu", "search", "户外婚礼"], timeoutMs: 5000 });
+    const job = JSON.parse((await next).body);
+    assert.strictEqual(job.op, "run");
+    assert.deepStrictEqual(job.argv, ["xiaohongshu", "search", "户外婚礼"], "the call as the kernel gave it");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/result", A, { id: "nope", code: 0 })).status, 404, "no such call");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/result", A, { id: job.id, code: 3, stdout: "OUT", stderr: "ERR" })).status, 200);
+    const got = await run;
+    assert.strictEqual(got.status, 200);
+    const gj = JSON.parse(got.body);
+    assert.ok(gj.ok && gj.code === 3 && gj.stdout === "OUT" && gj.stderr === "ERR", "the relay's answer comes back as it was: " + got.body);
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: [] })).status, 400, "no command");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "shell", argv: ["ls"] })).status, 400, "only run and status");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", "dsh_bobbyToken0123456789", { op: "run", argv: ["doctor"] })).status, 403, "not on the server desk");
+    CFG.localPollMs = savedPoll;
   }
   // a WebSocket for someone without a running desk is refused
   void realEnsure; void origSecret;

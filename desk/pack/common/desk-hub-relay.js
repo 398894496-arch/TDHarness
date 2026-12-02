@@ -343,9 +343,76 @@ erpSrv.on("upgrade", (req, sock, head) => {
 })();
 erpSrv.on("error", () => {});
 
+// ---- company-opencli-local-v1 ------------------------------------------------------------------------------------
+// The agent of this person's desk on the server uses THIS computer's Chrome: its OpenCLI calls wait at the hub
+// (server/desk_hub.js /_hub/local/*); this relay keeps asking for the next one, runs it here with the desk's own
+// OpenCLI (opencli-local.js decides what a call from the server may run) and gives the answer back. And the page's
+// 「连接浏览器」 card asks here how this computer's browser stands (/company/opencli/local).
+let local = null;
+try { local = require(path.join(__dirname, "opencli-local.js")); } catch { local = null; }
+function hubCall(method, p, obj, timeoutMs) {
+  return new Promise((resolve) => {
+    const raw = obj ? Buffer.from(JSON.stringify(obj)) : null;
+    const h = { host: SITE.host, authorization: "Bearer " + token(), accept: "application/json" };
+    if (raw) { h["content-type"] = "application/json"; h["content-length"] = raw.length; }
+    const r = https.request({ host: dial, port: sitePort, servername: SITE.hostname, agent, method, path: PREFIX + p, headers: h, timeout: timeoutMs }, (res) => {
+      const c = []; res.on("data", (x) => c.push(x));
+      res.on("end", () => { let j = null; try { j = JSON.parse(Buffer.concat(c).toString("utf8")); } catch {} resolve({ status: res.statusCode, json: j }); });
+      res.on("error", () => resolve({ status: 0, json: null }));
+    });
+    r.on("error", () => resolve({ status: 0, json: null }));
+    r.on("timeout", () => { r.destroy(); resolve({ status: 0, json: null }); });
+    r.end(raw || undefined);
+  });
+}
+async function localJob(job) {
+  if (job.op === "status") return { id: job.id, code: 0, status: await local.status() };
+  const ok = local.remoteAllowed(job.argv);
+  if (!ok.ok) {
+    process.stdout.write("OPENCLI_REFUSED " + ok.why + "\n");
+    return { id: job.id, code: 126, refused: ok.why, stderr: "这条命令不能从服务器上调到这台电脑执行（" + ok.why + "）。服务器上的助手只能用这台电脑的浏览器和 OpenCLI 支持的网站。" };
+  }
+  const r = await local.run(job.argv, { timeoutMs: job.timeoutMs });
+  process.stdout.write("OPENCLI " + String(job.argv[0] || "") + " code=" + r.code + "\n");
+  const cap = (t) => (t.length > 4 * 1024 * 1024 ? t.slice(-4 * 1024 * 1024) : t);
+  return { id: job.id, code: r.code, stdout: cap(r.stdout), stderr: cap(r.stderr) };
+}
+async function localLoop() {
+  if (!local) { process.stdout.write("OPENCLI_LOCAL=off (no opencli-local.js)\n"); return; }
+  process.stdout.write("OPENCLI_LOCAL=on\n");
+  for (;;) {
+    const r = await hubCall("GET", "/_hub/local/next", null, 60000);
+    if (r.status === 200 && r.json && typeof r.json.id === "string") {
+      let out;
+      try { out = await localJob(r.json); } catch (e) { out = { id: r.json.id, code: 1, stderr: "这台电脑上执行出错：" + String((e && e.message) || e) }; }
+      await hubCall("POST", "/_hub/local/result", out, 30000);
+      continue;
+    }
+    if (r.status === 204) continue;
+    // Signed out, an older hub without the route (404), the server away: ask again a little later.
+    await new Promise((res) => setTimeout(res, r.status === 401 || r.status === 404 ? 60000 : 5000));
+  }
+}
+function opencliRoute(req, res) {
+  if (req.method !== "POST" || req.headers["x-tdh-local"] !== "1" || !ownPage(req)) { req.resume(); res.writeHead(403); res.end("forbidden"); return; }
+  const c = []; let n = 0;
+  req.on("data", (x) => { n += x.length; if (n <= 4096) c.push(x); });
+  req.on("end", async () => {
+    let op = "";
+    try { op = String(JSON.parse(Buffer.concat(c).toString("utf8")).op || ""); } catch {}
+    if (!local) { answerJson(res, { ok: false, state: "no-opencli" }); return; }
+    try {
+      if (op === "status") { answerJson(res, Object.assign({ where: "relay" }, await local.status())); return; }
+      if (op === "reveal") { answerJson(res, local.reveal()); return; }
+      answerJson(res, { ok: false, why: "op" });
+    } catch (e) { answerJson(res, { ok: false, state: "error", why: String((e && e.message) || e) }); }
+  });
+}
+
 const srv = http.createServer((req, res) => {
   if (!hostOk(req)) { res.writeHead(403); res.end("forbidden"); return; }
   if (req.url === "/_tdh/reveal") { revealRoute(req, res); return; }
+  if (req.url === "/company/opencli/local") { opencliRoute(req, res); return; }
   if (req.method === "POST" && req.url === "/company/erp/where") { erpWhere(req, res); return; }
   const pathOnly = String(req.url || "").split("?")[0];
   if (req.method === "POST" && pathOnly === "/tdh/shot") { shotRoute(req, res); return; }
@@ -386,4 +453,7 @@ srv.on("upgrade", (req, sock, head) => {
   sock.on("close", () => up.destroy());
 });
 
-srv.listen(PORT, "127.0.0.1", () => process.stdout.write("RELAY_LISTEN=" + srv.address().port + "\n"));
+srv.listen(PORT, "127.0.0.1", () => {
+  process.stdout.write("RELAY_LISTEN=" + srv.address().port + "\n");
+  localLoop().catch(() => {});
+});

@@ -8,6 +8,7 @@ import { URL } from "node:url";
 import { open as openP, readdir as readdirP, readFile as readFileP, stat as statP } from "node:fs/promises";
 import { zstdDecompressSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { watchVideo } from "./video-watch.js";
 import { kernelWatchCutover, kernelWatchPlug, kernelWatchPublish, kernelWatchSnapshot, kernelWatchUpgrade } from "./kernel-watch.js";
 import { startChatRelay, systemNotify } from "./chat-relay.js";
@@ -1652,7 +1653,41 @@ function spawnOpencli(bin, argv, opts) {
 	return spawnSync(bin, argv, opts);
 }
 
+// company-opencli-local-v1: the desk's own OpenCLI helpers next to it (opencli-local.js: this computer's browser
+// connection; opencli-remote.js: a server desk's calls, run on its person's computer). null when this desk has none.
+const packRequire = createRequire(import.meta.url);
+function packModule(name) {
+	const p = path.join(deskInstallDir(), name);
+	if (!existsSync(p)) return null;
+	try { return packRequire(p); } catch { return null; }
+}
+// A desk the company server runs for its person (server/desk_hub.js sets TDH_DESK_HUB): OpenCLI is theirs, not the server's.
+function serverDeskOpencli() {
+	return !!String(process.env.TDH_DESK_HUB || "").trim() && existsSync(path.join(deskInstallDir(), "opencli-remote.js"));
+}
+// The person's own computer, through the hub and their relay: that computer's browser connection (opencli-local.js
+// status()), or { state: "no-relay" } when their TDH is not open there.
+function remoteOpencliStatus() {
+	const js = path.join(deskInstallDir(), "opencli-remote.js");
+	const r = spawnSync(process.execPath, [js, "--tdh-status"], { encoding: "utf8", timeout: 90000 });
+	if (r.status === 3) return { ok: false, state: "no-relay", hint: String(r.stderr || "").trim() };
+	try { return JSON.parse(String(r.stdout || "").trim()); } catch { return { ok: false, state: "error", hint: String(r.stderr || r.stdout || "").trim().slice(-400) }; }
+}
+// The steps a person does once: put the extension into their own Chrome. Said one at a time by the agent; the same
+// steps are on the 「连接浏览器」 card in 今天 (client.js).
+export function opencliInstallGuide(dir, platform) {
+	const where = dir || (platform === "win32" ? "%USERPROFILE%\\TDH浏览器扩展\\opencli" : "~/TDH浏览器扩展/opencli");
+	return [
+		"打开 Chrome（扩展装在你平时用的 Chrome 里；用 Edge 的话，下面的地址换成 edge://extensions）",
+		"在地址栏输入 chrome://extensions 回车（右栏「今天」里的「连接浏览器」卡片可以一键复制这个地址）",
+		"打开页面右上角的「开发者模式」开关",
+		"点左上角「加载已解压的扩展程序」，选文件夹 " + where + "（就是你个人文件夹里的「TDH浏览器扩展」→「opencli」；卡片上的「打开扩展文件夹」能直接找到它）",
+		"列表里出现 OpenCLI、开关是开着的，就装好了，告诉我「装好了」",
+	];
+}
+
 export function resolveOpencli(cwd) {
+	if (serverDeskOpencli()) return path.join(deskInstallDir(), "opencli-remote.js");
 	const forced = String(process.env.OPENCLI_BIN || "").trim();
 	const shipped = bundledOpencli();
 	if (shipped) return shipped;
@@ -1674,6 +1709,8 @@ export function resolveOpencli(cwd) {
 
 export function ensureOpencli(cwd) {
 	const root = cwd || process.env.DSH_HOME || process.cwd();
+	// A server desk installs nothing on the server: OpenCLI comes with the person's own TDH.
+	if (serverDeskOpencli()) return { ok: true, status: "have", bin: "你的电脑（经服务器工作台转过去）" };
 	const hit = resolveOpencli(root);
 	if (hit) return { ok: true, status: "have", bin: hit };
 	if (process.env.COMPANY_OPENCLI_SKIP_INSTALL === "1") {
@@ -1754,6 +1791,21 @@ export function runOpencliAction(args) {
 			hint: "opencli binary missing. then action=ensure. do not start with ensure when the binary exists.",
 		};
 	}
+	if (action === "doctor" && serverDeskOpencli()) {
+		// company-opencli-local-v1: the browser that counts is the one on the person's own computer.
+		const st = remoteOpencliStatus();
+		const base = { bin, marker: "company-opencli-host-v1", where: "你的电脑" };
+		if (st.state === "connected") return { ...base, ok: true, status: "doctor-ok" };
+		if (st.state === "no-relay") return { ...base, ok: false, status: "no-relay", hint: st.hint || "你电脑上的 TDH 没开，用不了你的浏览器。" };
+		if (st.state === "no-opencli") return { ...base, ok: false, status: "no-opencli", hint: "你电脑上的 TDH 还没带 OpenCLI：先把 TDH 更新到最新版（重开时会提示更新）。" };
+		if (st.state === "extension-outdated") {
+			return { ...base, ok: false, status: "extension-outdated", extensionDir: st.extensionDir || "",
+				guide: ["用 Chrome 打开地址 chrome://extensions（Edge 是 edge://extensions）", "找到 OpenCLI，点它右下角的刷新按钮（圆形箭头）", "刷新后告诉我「好了」"],
+				hint: "TDH 更新带来了新版扩展，浏览器还在用旧的。带用户刷新一次，再调用 action=doctor 确认。" };
+		}
+		return { ...base, ok: false, status: "extension-missing", extensionDir: st.extensionDir || "", guide: opencliInstallGuide(st.extensionDir, st.platform),
+			hint: "带用户一步一步装：每次只说一步，等用户回复做完了再说下一步。装好后再调用一次 action=doctor 确认连上。还连不上：请用户确认 Chrome 开着，在扩展列表里点 OpenCLI 的刷新按钮，或关掉 Chrome 再打开。" };
+	}
 	if (action === "doctor") {
 		const r = spawnOpencli(bin, ["doctor"], { encoding: "utf8", timeout: 30000, cwd });
 		const text = String(r.stdout || "") + String(r.stderr || "");
@@ -1779,8 +1831,12 @@ export function runOpencliAction(args) {
 			};
 		}
 		if ((dd && dd.extensionConnected === false) || /Extension:\s*not connected|extension not connected/i.test(text)) {
-			// The one step a person has to do: put the bridge into their own browser.
-			const ext = opencliExtensionDir();
+			// The one step a person has to do: put the bridge into their own browser. company-opencli-local-v1: from a
+			// folder they can find (~/TDH浏览器扩展/opencli, opencli-local.js), not the one inside the app.
+			const lm = packModule("opencli-local.js");
+			let ext = "";
+			try { ext = lm ? lm.extensionHome().dir : ""; } catch { ext = ""; }
+			if (!ext) ext = opencliExtensionDir();
 			return {
 				ok: false,
 				status: "extension-missing",
@@ -1788,12 +1844,7 @@ export function runOpencliAction(args) {
 				log: text.slice(-800),
 				marker: "company-opencli-host-v1",
 				extensionDir: ext,
-				guide: [
-					"用 Chrome（或 Edge）打开地址 chrome://extensions（Edge 是 edge://extensions）",
-					"打开页面右上角的「开发者模式」开关",
-					"点左上角「加载已解压的扩展程序」，选择文件夹 " + (ext || "<客户端安装目录>/opencli/extension"),
-					"列表里出现 OpenCLI 并且是开启状态后，告诉我「装好了」",
-				],
+				guide: opencliInstallGuide(ext, process.platform),
 				hint: "带用户一步一步装：每次只说一步，等用户回复做完了再说下一步。装好后再调用一次 action=doctor 确认连上。还连不上就请用户在扩展列表里点 OpenCLI 的刷新按钮，或关掉浏览器再打开。不要让用户把密码告诉你，网站登录由用户自己在浏览器里完成。",
 			};
 		}
@@ -1887,7 +1938,9 @@ function registerOpencliTool(ctx) {
 	tools.register({
 		name: "opencli",
 		description:
-			"Open a logged-in site. Prefer bash: opencli <site> … or opencli browser --session work open <url>. This tool default action=run + argv. ensure/doctor only if missing or down. Do not ego_* / browser_*.",
+			"Open a logged-in site. Prefer bash: opencli <site> … or opencli browser --session work open <url>. This tool default action=run + argv. ensure/doctor only if missing or down. Do not ego_* / browser_*. " +
+			"OpenCLI drives the person's OWN Chrome on their own computer (on a desk the company server runs, the call is carried there; files it writes stay on that computer). " +
+			"Not connected yet: action=doctor, then teach the steps it returns one at a time.",
 		parameters: {
 			type: "object",
 			additionalProperties: false,
@@ -3346,6 +3399,36 @@ export function apply(ctx) {
 				if (ok) deskSeenAt = Date.now();
 				res.writeHead(ok ? 200 : 403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
 				res.end(JSON.stringify({ ok }));
+			},
+		}),
+	);
+	// company-opencli-local-v1: the 「连接浏览器」 card in 今天 asks how this computer's browser stands (status) and opens
+	// the extension's folder (reveal). Desk page only (its header needs a preflight from anywhere else). On a desk the
+	// server runs, the card's request never comes here: the person's relay answers it on their own computer.
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/opencli/local",
+			handler: async (req, res) => {
+				const send = (status, obj) => {
+					res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+					res.end(JSON.stringify(obj));
+				};
+				if (req.headers["x-tdh-local"] !== "1" || String(req.method || "").toUpperCase() !== "POST" || serverDeskOpencli()) return send(403, { ok: false });
+				const parts = [];
+				let n = 0;
+				for await (const x of req) { n += x.length; if (n > 4096) return send(413, { ok: false }); parts.push(x); }
+				let op = "";
+				try { op = String(JSON.parse(Buffer.concat(parts).toString("utf8") || "{}").op || ""); } catch {}
+				const lm = packModule("opencli-local.js");
+				if (!lm) return send(200, { ok: false, state: "no-opencli", where: "desk" });
+				try {
+					if (op === "status") return send(200, Object.assign({ where: "desk" }, await lm.status()));
+					if (op === "reveal") return send(200, lm.reveal());
+				} catch (e) {
+					return send(200, { ok: false, state: "error", why: String((e && e.message) || e) });
+				}
+				send(400, { ok: false, why: "op" });
 			},
 		}),
 	);
