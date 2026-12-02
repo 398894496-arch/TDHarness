@@ -1,0 +1,218 @@
+// Proof for company-schedule-v1, the desk's side of 档期 (desk/plugins/company-shell/lib/index.js and client.js).
+//
+// index.js: scheduleCall goes to the site's bookings only (company_ext pack "schedule", a route of letters, never the
+// morning report's /daily), passes the site's answer and status on, says so in Chinese when the site cannot be reached;
+// the desk's /company/schedule/call needs the page's own header.
+// client.js, rendered for real (React 18 in jsdom, SCHED_NODE_MODULES: react, react-dom, jsdom) against the real people
+// service (server/people-api.py with the wedding site's config, made-up people and bookings), each person a page of
+// their own, as the user's acceptance asks:
+//   the admin's 今天 has the four blocks in order, 待分配 and 导入; amy and bob each see their own booking only;
+//   near and not yet at 定制 is yellow; the calendar dots signed green, tentative orange; 让助手做 where the site gives
+//   words; 找客户 by name; amy opens her booking and moves a step: cat, on the same booking, has it on his page within
+//   one poll; the admin moves amy off and bob on in the booking's sheet: amy's page drops it, bob's shows it;
+//   打开文件夹 asks this computer's relay for the booking's folder; a site without 档期 keeps the 今天 it had.
+// Prints SCHEDULE_DESK_PROVE_OK=1.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.join(here, "..");
+const lib = path.join(repo, "desk", "plugins", "company-shell", "lib");
+
+// ---- index.js: the door ----
+const shell = await import(pathToFileURL(path.join(lib, "index.js")).href);
+let asked = null;
+const call = (out) => async (args) => { asked = args; return out; };
+let r = await shell.scheduleCall("/list", { rev: 3 }, call({ ok: true, status: 200, value: { ok: true, bookings: [] } }));
+assert.deepEqual(asked, { pack: "schedule", route: "/list", body: { rev: 3 } }, "the schedule pack, the route, the body");
+assert.deepEqual(r, { status: 200, value: { ok: true, bookings: [] } });
+r = await shell.scheduleCall("/get", null, call({ ok: false, status: 404, value: { ok: false, error: "没有这一场，或者它没有分给你。" } }));
+assert.deepEqual(r, { status: 404, value: { ok: false, error: "没有这一场，或者它没有分给你。" } }, "the site's refusal, as it answered");
+for (const bad of ["list", "/daily", "/../mail/send", "/List", "/x/y", "", null]) {
+	asked = null;
+	r = await shell.scheduleCall(bad, {}, call({ ok: true, status: 200, value: {} }));
+	assert.equal(r.status, 400, "refused: " + bad);
+	assert.equal(asked, null, "not sent: " + bad);
+}
+r = await shell.scheduleCall("/config", {}, async () => { throw new Error("down"); });
+assert.equal(r.status, 502);
+assert.match(r.value.error, /连不上公司服务器/);
+r = await shell.scheduleCall("/config", {}, call({ ok: false, error: "ext schedule answered 404 (not JSON; is the pack installed?)" }));
+assert.equal(r.status, 404, "a site without the pack: 404, the page keeps its 今天");
+r = await shell.scheduleCall("/get", { id: "b-00000001" }, async () => null);
+assert.equal(r.status, 502, "nothing answered");
+const indexSrc = fs.readFileSync(path.join(lib, "index.js"), "utf8");
+assert.ok(indexSrc.includes('path: "/company/schedule/call"') && indexSrc.includes('req.headers["x-tdh-schedule"] === "1"'), "the desk's route needs the page's header");
+const clientSrc = fs.readFileSync(path.join(lib, "client.js"), "utf8");
+assert.ok(clientSrc.includes('"X-TDH-Schedule": "1"') && clientSrc.includes("if (schedNow.on && schedNow.cfg) return React.createElement(SchedToday"), "client.js: the header, 今天 switches over");
+const skill = fs.readFileSync(path.join(repo, "desk", "pack", "common", "skills", "company-schedule", "SKILL.md"), "utf8");
+assert.ok(/^---\nname: company-schedule\n/.test(skill) && skill.includes("`pack` 填 `schedule`") && skill.includes("/advance"), "the pack carries company-schedule");
+console.log("ok   index.js door, client.js header, the skill");
+
+// ---- the real people service ----
+const mods = process.env.SCHED_NODE_MODULES;
+assert.ok(mods && fs.existsSync(path.join(mods, "jsdom")), "SCHED_NODE_MODULES must hold react, react-dom and jsdom");
+const req = createRequire(path.join(mods, "x.js"));
+const { JSDOM } = req("jsdom");
+const REACT = fs.readFileSync(path.join(mods, "react", "umd", "react.production.min.js"), "utf8");
+const REACT_DOM = fs.readFileSync(path.join(mods, "react-dom", "umd", "react-dom.production.min.js"), "utf8");
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "tdh-sched-desk-"));
+const rt = path.join(root, "runtime");
+const company = path.join(root, "company");
+fs.mkdirSync(path.join(rt, "caddy"), { recursive: true });
+fs.mkdirSync(company);
+const PEOPLE = [["boss", "admin", "老板"], ["amy", "employee", "阿美"], ["bob", "employee", "阿博"], ["cat", "employee", "小猫"]];
+fs.writeFileSync(path.join(rt, "roster.json"), JSON.stringify({ owner: "t", depts: [{ id: "company", name: "公司" }],
+	people: PEOPLE.map(([l, role, name]) => ({ login: l, role, dept: "company", status: "active", pid: "p-" + l, name, personal: path.join(company, "emp-" + l) })) }));
+fs.writeFileSync(path.join(rt, "caddy", "PASSWORDS.txt"), PEOPLE.map(([l]) => l + ":pw-" + l + "-123\n").join(""));
+fs.copyFileSync(path.join(here, "fixtures", "schedule", "wedding.json"), path.join(rt, "schedule.json"));
+const port = await new Promise((res) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+const off = Object.fromEntries(["TDH_NOTIFY_EVERY", "TDH_CHAT_PROVISION", "TDH_KB_ORGANIZE", "TDH_DAILY_REPORT", "TDH_CHAT_ASSIST", "TDH_CHAT_ARCHIVE",
+	"TDH_CHAT_VOICE", "TDH_CHAT_CALL", "TDH_PUSH", "TDH_ERP_SYNC", "TDH_SCHEDULE_NOTIFY"].map((k) => [k, "0"]));
+const api = spawn(process.env.PROVE_PY || "python3", [path.join(repo, "server", "people-api.py")], {
+	env: Object.assign({}, process.env, off, { TDH_ROOT: root, TDH_PEOPLE_PORT: String(port), DSH_LEASE_DIR: path.join(rt, "lease"), TDH_SMB_LEDGER: path.join(root, "ledger.jsonl") }),
+	stdio: "ignore",
+});
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const pages = [];
+try {
+	for (let i = 0; i < 100; i++) {
+		const up = await new Promise((res) => { const c = net.connect(port, "127.0.0.1", () => { c.end(); res(true); }); c.on("error", () => res(false)); });
+		if (up) break;
+		await sleep(100);
+	}
+	const post = async (p, body, token) => {
+		const res = await fetch("http://127.0.0.1:" + port + p, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}), body: JSON.stringify(body || {}) });
+		return { status: res.status, body: await res.text() };
+	};
+	const tok = {};
+	for (const [l] of PEOPLE) tok[l] = JSON.parse((await post("/company/login", { username: l, password: "pw-" + l + "-123" })).body).gw_token;
+	const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+	const api1 = async (who, route, body) => JSON.parse((await post("/company/ext/schedule/" + route, body, tok[who])).body);
+	const mk = async (d, f, extra) => (await api1("boss", "create", Object.assign({ date: d, fields: f }, extra))).booking.id;
+	const W1 = "测试甲&测试乙", W2 = "测试丙&测试丁", W3 = "测试戊&测试己";
+	const w1 = await mk(day(40), { bride: "测试甲", groom: "测试乙", venue: "花园" }, { signed: true, at: day(-10) });
+	const w2 = await mk(day(5), { bride: "测试丙", groom: "测试丁", venue: "草坪" }, { signed: true, at: day(-30) });
+	await mk(day(0), { bride: "测试戊", groom: "测试己", venue: "露台" }, { stage: "follow" });
+	await api1("boss", "assign", { id: w1, team: [{ login: "amy", role: "lead" }, { login: "cat", role: "design" }] });
+	await api1("boss", "assign", { id: w2, team: [{ login: "bob", role: "lead" }] });
+
+	// ---- a page per person: client.js's real TodayPane ----
+	const page = (who, siteOff) => {
+		const dom = new JSDOM('<!doctype html><html><head></head><body><div id="col"></div></body></html>', { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1:9/" });
+		const w = dom.window;
+		const seen = [];
+		w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+		w.fetch = async (u, opt) => {
+			const body = opt && opt.body ? JSON.parse(opt.body) : {};
+			seen.push({ u: String(u), body, headers: (opt && opt.headers) || {} });
+			const reply = (status, obj) => ({ ok: status < 400, status, json: async () => obj, text: async () => JSON.stringify(obj) });
+			if (u === "/company/schedule/call") {
+				if ((opt.headers || {})["X-TDH-Schedule"] !== "1") return reply(403, { ok: false, error: "header" });
+				if (siteOff) return reply(404, { ok: false, error: "这个站点没有开档期（runtime/schedule.json）。" });
+				const out = await post("/company/ext/schedule" + body.route, body.body, tok[who]);
+				return reply(out.status, JSON.parse(out.body));
+			}
+			if (u === "/_tdh/reveal") return reply(200, { tdhLocal: true, ok: true });
+			if (u === "/company/mailbox") return reply(200, { ok: true, tickets: [], people: [] });
+			return reply(404, {});
+		};
+		w.eval(REACT);
+		w.eval(REACT_DOM);
+		let mod = null;
+		w.__ModuleLoader__ = { load(m) { mod = m; } };
+		w.eval(clientSrc);
+		const any = new Proxy(function () { return null; }, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : any), apply: () => null });
+		const exp = mod.factory((n) => (n === "react" ? w.React : n === "react-dom" ? w.ReactDOM : any));
+		const rootEl = w.ReactDOM.createRoot(w.document.getElementById("col"));
+		rootEl.render(w.React.createElement(exp.TodayPane));
+		const p = {
+			w, seen,
+			text: () => w.document.getElementById("col").textContent,
+			all: (sel) => Array.from(w.document.querySelectorAll(sel)),
+			async until(fn, what, ms = 9000) {
+				for (let t = 0; t < ms; t += 100) { if (fn()) return; await sleep(100); }
+				assert.fail(who + ": " + what + "\n" + p.text().slice(0, 1500));
+			},
+			click(text, sel = "button,[role=button],label") {
+				const hit = p.all(sel).filter((e) => e.textContent.includes(text));
+				assert.ok(hit.length, who + ": nothing to click with " + text);
+				hit[hit.length - 1].click();
+			},
+			type(sel, value) {
+				const el = w.document.querySelector(sel);
+				Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(el, value);
+				el.dispatchEvent(new w.Event("input", { bubbles: true }));
+			},
+			close() { try { rootEl.unmount(); } catch {} w.close(); },
+		};
+		pages.push(p);
+		return p;
+	};
+	const boss = page("boss"), amy = page("amy"), bob = page("bob"), cat = page("cat");
+	for (const p of [boss, amy, bob, cat]) await p.until(() => p.text().includes("档期日历"), "the 档期 page");
+	const bt = boss.text();
+	const order = ["最近的婚礼", "今天要做的", "待分配", "订单进度", "档期日历"].map((x) => bt.indexOf(x));
+	assert.ok(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), "the admin's blocks in order " + order);
+	assert.ok(bt.includes(W1) && bt.includes(W2) && bt.includes(W3) && bt.includes("导入"), "the admin sees every booking, and 导入");
+	assert.ok(boss.all(".cs-sc-row.is-warn").some((e) => e.textContent.includes(W2)), "five days away, not at 定制: yellow");
+	assert.ok(boss.all(".cs-sc-dots i").length >= 1 && boss.all(".cs-sc-dots i.is-tent").length >= 1, "the calendar dots, a tentative one orange");
+	console.log("ok   the admin: four blocks in order, 待分配, 导入, yellow, calendar dots");
+	assert.ok(amy.text().includes(W1) && !amy.text().includes(W2) && !amy.text().includes(W3), "amy sees her booking only");
+	assert.ok(bob.text().includes(W2) && !bob.text().includes(W1), "bob sees his booking only");
+	assert.ok(!amy.text().includes("待分配") && !amy.text().includes("导入"), "no 待分配, no 导入 for an employee");
+	assert.ok(amy.all(".cs-sc-ask").length === 1 && amy.all(".cs-sc-row").some((e) => e.textContent.includes("设计意向") && e.textContent.includes("让助手做")), "让助手做 on 设计意向");
+	console.log("ok   amy and bob each see their own booking only; 让助手做");
+	amy.type(".cs-sc-q", "测试甲");
+	await amy.until(() => amy.text().includes("找到的") && amy.text().includes(W1), "找客户");
+	amy.type(".cs-sc-q", "测试丙");
+	await amy.until(() => amy.text().includes("没有名字里有「测试丙」的场次"), "not someone else's");
+	amy.type(".cs-sc-q", "");
+	console.log("ok   找客户 by name, own bookings only");
+
+	// amy moves a step; cat (same booking) sees it within one poll.
+	await cat.until(() => cat.text().includes("设计意向1"), "cat: at 设计意向");
+	amy.click(W1, ".cs-sc-row");
+	await amy.until(() => amy.text().includes("改动记录") && amy.text().includes("「设计意向」做完 → 确认方向"), "amy's sheet");
+	amy.click("打开文件夹");
+	await amy.until(() => amy.seen.some((x) => x.u === "/_tdh/reveal" && /\/_schedule\/.+测试甲&测试乙$/.test(x.body.path)), "打开文件夹 asks the relay for the booking's folder");
+	amy.click("「设计意向」做完 → 确认方向");
+	await amy.until(() => amy.text().includes("「确认方向」做完 →"), "amy's sheet after the move");
+	const t0 = Date.now();
+	await cat.until(() => cat.text().includes("确认方向1") && !cat.text().includes("设计意向1"), "cat has amy's move");
+	console.log("ok   amy moved 设计意向 → 确认方向; cat's page had it after " + (Date.now() - t0) + " ms");
+
+	// The admin moves amy off and bob on, in the sheet.
+	boss.click(W1, ".cs-sc-row");
+	await boss.until(() => boss.text().includes("分配") && boss.text().includes("改动记录"), "the admin's sheet");
+	boss.click("分配", ".cs-sc-back");
+	await boss.until(() => boss.text().includes("保存分配"), "the admin's people list");
+	boss.click("阿美", "label");
+	boss.click("阿博", "label");
+	boss.click("保存分配");
+	await boss.until(() => boss.text().includes("不再有 阿美"), "the history says amy is off");
+	await amy.until(() => !amy.text().includes(W1), "amy's page drops the booking");
+	await bob.until(() => bob.text().includes(W1) && bob.text().includes(W2), "bob's page has it");
+	const m = JSON.parse(fs.readFileSync(path.join(rt, "schedule-folders.json"), "utf8"));
+	assert.deepEqual(Object.values(m.folders).find((v) => v.includes("bob") && v.includes("cat")), ["bob", "cat"], "the folder list follows");
+	console.log("ok   the admin moved amy off: her page dropped it, bob's has it, the folder list follows");
+
+	// A site without 档期 keeps its 今天.
+	const plain = page("amy", true);
+	await plain.until(() => plain.text().includes("点一项打开任务卡"), "the 今天 it had");
+	assert.ok(!plain.text().includes("订单进度") && !plain.text().includes("档期日历"), "no 档期 blocks there");
+	console.log("ok   a site without 档期 keeps the 今天 it had");
+} finally {
+	for (const p of pages) p.close();
+	api.kill();
+	fs.rmSync(root, { recursive: true, force: true });
+}
+console.log("SCHEDULE_DESK_PROVE_OK=1");
+process.exit(0);

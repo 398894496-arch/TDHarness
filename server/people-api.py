@@ -43,6 +43,7 @@ import kb_organize  # noqa: E402
 import old_attachments  # noqa: E402
 import drawing_watch  # noqa: E402
 import phone_seen  # noqa: E402
+import schedule_api  # noqa: E402
 
 ROOT = Path(os.environ.get("TDH_ROOT") or r"D:\dsh")
 ROSTER = Path(os.environ.get("TDH_ROSTER") or str(ROOT / "runtime" / "roster.json"))
@@ -2190,6 +2191,12 @@ class Handler(BaseHTTPRequestHandler):
             mail_log(login, route, payload, status, body)
             self._send(*json_bytes(body, status))
             return
+        if path.startswith("/company/ext/schedule/"):
+            # company-schedule-v1: 档期, the bookings this person is on (every one for an admin), server/schedule_api.py.
+            loopback = self.client_address[0] in ("127.0.0.1", "::1") and not self.headers.get("X-Forwarded-For")
+            status, body = schedule_request(path[len("/company/ext/schedule/"):].strip("/"), payload, self._token(), loopback)
+            self._send(*json_bytes(body, status))
+            return
         if path.startswith("/company/ext/chat/"):
             # company-chat-read-v1: a person's own chats, for their own agent (Caddy: /company/ext/chat/* here).
             login = login_from_token(self._token())
@@ -2637,6 +2644,77 @@ def mail_log(login: str, route: str, payload: dict, status: int, body: dict) -> 
             fh.write(mail_api.log_line(login, route, payload, status, body) + "\n")
     except OSError:
         pass
+
+
+def schedule_request(route: str, payload: dict, token: str, loopback: bool) -> tuple:
+    """company-schedule-v1 (server/schedule_api.py): (status, body). The bookings as this person may see and change them;
+    "daily" is the morning report's (daily-report.json packs), for the server's own service token over loopback only.
+    A change of who is on a booking runs secure-folders.ps1 and waits for it, so the folder follows before the answer."""
+    runtime = TOKEN_STORE.parent
+    if route == "daily":
+        try:
+            svc = (runtime / "gw-service.token").read_text(encoding="utf-8").strip()
+        except OSError:
+            svc = ""
+        if not (loopback and svc and hmac.compare_digest(svc, token or "")):
+            return 403, {"ok": False, "error": "service-only"}
+        cfg = schedule_api.load_config(runtime)
+        if not cfg:
+            return 404, {"ok": False, "error": "schedule-off"}
+        return 200, {"ok": True, "title": "今天到期的" + cfg["noun"] + "节点", "lines": schedule_api.daily_lines(cfg, runtime, people_by_login())}
+    login = login_from_token(token)
+    row = person(login) if login else None
+    if not row or row.get("status", "active") != "active":
+        return 401, {"ok": False, "error": "bad-token"}
+    status, body, ctx = schedule_api.handle(route, payload, row, people_by_login(), runtime, ROOT / "company")
+    if ctx.get("folders_changed"):
+        body["folder_ready"] = secure_folders_wait(60)
+    try:
+        (ROOT / "logs").mkdir(parents=True, exist_ok=True)
+        with (ROOT / "logs" / "schedule.log").open("a", encoding="utf-8") as fh:
+            fh.write(schedule_api.log_line(login, route, payload, status) + "\n")
+    except OSError:
+        pass
+    return status, body
+
+
+def schedule_notify_once(now: datetime | None = None) -> list:
+    """company-schedule-v1: once a day from remind_hour (runtime/schedule.json, default 9), each person on a booking
+    gets their own steps due today or late, from TDH助手 in the chat. Returns [(login, result)] for the proof."""
+    runtime = TOKEN_STORE.parent
+    cfg = schedule_api.load_config(runtime)
+    now = now or datetime.now()
+    if not cfg or now.hour < int(cfg.get("remind_hour") or 9) or not _chat_api_key():
+        return []
+    state_file = runtime / "schedule-notify-state.json"
+    day = now.strftime("%Y-%m-%d")
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    told = set(state.get("told") or []) if state.get("day") == day else set()
+    out = []
+    for login, text in schedule_api.reminders(cfg, runtime, people_by_login(), now.date()).items():
+        if login in told:
+            continue
+        r = chat_send("tdh-assist", login, text)
+        out.append((login, "chat-sent" if r.get("ok") else "chat-%s" % r.get("why")))
+        if r.get("ok"):
+            told.add(login)
+    if out:
+        tmp = state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"day": day, "told": sorted(told)}), encoding="utf-8")
+        os.replace(tmp, state_file)
+    return out
+
+
+def schedule_notify_loop() -> None:
+    while True:
+        time.sleep(300)
+        try:
+            schedule_notify_once()
+        except Exception:  # noqa: BLE001 - reminders must never take the people service down
+            pass
 
 
 def erp_agent_log(login: str, route: str, payload: dict, status: int, body: dict) -> None:
@@ -3633,6 +3711,8 @@ def main() -> None:
         threading.Thread(target=push_loop, name="push", daemon=True).start()
     if os.environ.get("TDH_ERP_SYNC", "1") != "0":
         threading.Thread(target=erp_sync_loop, name="erp-sync", daemon=True).start()
+    if os.environ.get("TDH_SCHEDULE_NOTIFY", "1") != "0":
+        threading.Thread(target=schedule_notify_loop, name="schedule-notify", daemon=True).start()
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     sys.stdout.write("LISTEN=%s:%s\n" % (HOST, PORT))
     sys.stdout.flush()

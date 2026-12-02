@@ -1,0 +1,6 @@
+# company-schedule-v1: 档期. The bookings a person is on (every one for an admin) for the desk's 今天 page and their own
+# agent: the people service's server/schedule_api.py (company_ext pack "schedule"). Its /daily answers the morning
+# report over loopback only: through here it carries X-Forwarded-For and is refused.
+handle /company/ext/schedule/* {
+	reverse_proxy 127.0.0.1:4181
+}
