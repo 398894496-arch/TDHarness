@@ -816,7 +816,10 @@ async function onRequest(req, res) {
   const page = isPageRequest(req, p);
   const uh = upstreamHeaders(req, d);
   if (page) delete uh["accept-encoding"];
-  const up = http.request({ hostname: "127.0.0.1", port: d.port, method: req.method, path: withKernelToken(p, search, d, req.method), headers: uh }, (ures) => {
+  // company-desk-hub-fresh-conn-v1 (BIGDAY, 2026-12-03): a connection of its own for each request (agent: false). A
+  // kept-alive one the kernel had let go of while it was busy came back as an error, and the person saw HTTP 502 for a
+  // message they had just sent; a fresh one waits for the kernel instead. Loopback, so the cost is nothing.
+  const up = http.request({ hostname: "127.0.0.1", port: d.port, method: req.method, path: withKernelToken(p, search, d, req.method), headers: uh, agent: false }, (ures) => {
     const h = Object.assign({}, ures.headers);
     // company-desk-hub-cache-v1: the desk's own built files carry their content's hash in their names
     // (/assets/index-DjTxlw_T.js) but came without a word on caching, so a phone fetched them anew at every start.
@@ -829,7 +832,10 @@ async function onRequest(req, res) {
     res.writeHead(ures.statusCode || 502, h);
     ures.pipe(res);
   });
-  up.on("error", () => fail(res, 502, "desk-unreachable", "服务器上的工作台没有响应，请稍后重试"));
+  up.on("error", (e) => {
+    if (!res.writableEnded) log("DESK_PROXY_FAIL", a.w.login, req.method, p, (e && (e.code || e.message)) || "");
+    fail(res, 502, "desk-unreachable", "服务器上的工作台没有响应，请稍后重试");
+  });
   res.on("close", () => up.destroy());
   req.pipe(up);
 }
