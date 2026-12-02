@@ -4317,6 +4317,27 @@ window.__ModuleLoader__.load({
 				return ok;
 			} catch (err) { return false; }
 		}
+		// company-chrome-only-v1 (the user, 2026-12-02: 「链接默认打开chrome浏览器」「如果要让我查看 就默认让我打开chrome」): the
+		// desk's sidebar browser is off (overlay ui-sidebar-browser), so a web link goes to window.open; that opens in Chrome
+		// on this computer (the desk's own route, or this computer's relay on a desk the server runs). When that cannot be
+		// done (an older relay, no route) the link opens the way it did before.
+		function installChromeLinks() {
+			if (PHONE || window.__tdhChromeLinks) return;
+			window.__tdhChromeLinks = true;
+			const orig = window.open;
+			window.open = function (url, target, features) {
+				let u = "";
+				try { u = new URL(String(url == null ? "" : url), location.href).href; } catch (err) { u = ""; }
+				if (!/^https?:\/\//i.test(u) || u.indexOf(location.origin + "/") === 0) return orig.apply(window, arguments);
+				fetch("/company/open-url", { method: "POST", headers: { "Content-Type": "application/json", "X-TDH-Local": "1" }, body: JSON.stringify({ url: u }) })
+					.then(function (r) { return r.ok ? r.json() : null; }, function () { return null; })
+					.then(function (j) {
+						if (!j || !j.ok) { orig.call(window, u, target, features); return; }
+						if (!j.chrome) csToast("这台电脑还没有 Chrome，先用默认浏览器打开了；正在为你安装 Chrome，见「今天」");
+					});
+				return null;
+			};
+		}
 		function BrowserCard() {
 			const stHook = React.useState(browserSeen.st);
 			const busyHook = React.useState(false);
@@ -4331,9 +4352,30 @@ window.__ModuleLoader__.load({
 				document.addEventListener("visibilitychange", back);
 				return function () { document.removeEventListener("visibilitychange", back); };
 			}, []);
+			React.useEffect(function () {
+				if (!(st && st.chrome === false && st.chromeInstall === "installing")) return undefined;
+				const t = setTimeout(check, 20000);
+				return function () { clearTimeout(t); };
+			}, [st]);
 			if (PHONE) return null;
 			if (!st) return React.createElement("p", { className: "cs-browser-ok" }, busyHook[0] ? "正在检查浏览器连接…" : "");
 			if (st.state === "connected") return React.createElement("p", { className: "cs-browser-ok" }, "浏览器已连接：助手能用你的 Chrome 上网站查资料");
+			// company-chrome-only-v1: no Chrome yet: that comes first (it is being installed already at start).
+			if (st.chrome === false) {
+				const inst = st.chromeInstall;
+				return React.createElement("section", { className: "cs-today-card cs-browser" },
+					React.createElement("h3", null, "连接浏览器", React.createElement("small", null, inst === "installing" ? "正在装 Chrome" : "先装 Chrome")),
+					React.createElement("p", null, inst === "installing"
+						? "这台电脑还没有 Chrome，正在从 Google 官方下载安装（大约 1–3 分钟）。装好后助手和链接都用 Chrome 打开。"
+						: inst === "failed"
+							? "Chrome 没装上：" + (st.chromeInstallWhy || "原因不明") + "。可以再试一次，或者自己从 google.cn/chrome 下载安装。"
+							: "TDH 用你电脑上的 Chrome 打开网页、帮你查资料。这台电脑还没有 Chrome，点下面一键安装（从 Google 官方下载）。"),
+					React.createElement("div", { className: "cs-browser-btns" },
+						inst === "installing" ? null : btn(inst === "failed" ? "重新安装 Chrome" : "安装 Chrome", function () {
+							browserAsk("install-chrome").then(function () { csToast("开始安装 Chrome，装好后点「重新检查」"); check(); });
+						}, true),
+						btn(busyHook[0] ? "检查中…" : "重新检查", function () { check(); })));
+			}
 			const win = st.platform === "win32";
 			const dir = st.extensionDir || (win ? "%USERPROFILE%\\TDH浏览器扩展\\opencli" : "~/TDH浏览器扩展/opencli");
 			const btn = function (label, onClick, main) {
@@ -10900,6 +10942,7 @@ window.__ModuleLoader__.load({
 				}, FloorSection);
 			});
 
+			installChromeLinks();
 			ctx.slots.inject("sidebar.brand.mark", function () {
 				return ctx.slots.register({
 					name: "sidebar.brand.mark",

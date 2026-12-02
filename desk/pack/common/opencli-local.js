@@ -9,6 +9,7 @@
 //   reveal()        that folder in Finder / Explorer
 //   run(argv)       one OpenCLI command here
 //   remoteAllowed() which commands the server's agent may run here (browser and site commands only)
+//   chromePath() / openUrl(url) / installChrome()   company-chrome-only-v1: pages a person is shown open in their Chrome
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -89,7 +90,8 @@ function readDoctor(r) {
 
 async function status() {
   const home = (() => { try { return extensionHome(); } catch (e) { return { dir: "", version: "", copied: false, error: String(e.message || e) }; } })();
-  const base = { platform: process.platform, cli: cliVersion(), extensionDir: home.dir, extensionVersion: home.version };
+  const base = { platform: process.platform, cli: cliVersion(), extensionDir: home.dir, extensionVersion: home.version,
+    chrome: !!chromePath(), chromeInstall: chromeJob.state, chromeInstallWhy: chromeJob.why };
   if (!main()) return Object.assign(base, { ok: false, state: "no-opencli" });
   const r = await run(["doctor"], { timeoutMs: 30000 });
   const d = readDoctor(r);
@@ -158,4 +160,97 @@ function remoteAllowed(argv) {
   return { ok: false, why: "write " + first + " " + second };
 }
 
-module.exports = { status, extensionHome, reveal, run, remoteAllowed, readDoctor, main, bundledExtension, HOME_DIR };
+// ---- company-chrome-only-v1 -------------------------------------------------------------------------------------
+// The user (2026-12-02): 「我要求不用内置浏览器 新用户默认下载chrome 并且链接默认打开chrome浏览器」「如果要让我查看 就默认让我打开
+// chrome」. A page the person is shown opens in Chrome on this computer (their sign-ins live there, and OpenCLI drives
+// it); without Chrome, the system's browser, while Chrome is fetched from Google and installed — only an installer
+// signed by Google is run.
+function chromePath() {
+  const forced = String(process.env.TDH_CHROME_PATH || "").trim(); // proofs only
+  if (forced) return fs.existsSync(forced) ? forced : "";
+  const c = process.platform === "darwin"
+    ? ["/Applications/Google Chrome.app", path.join(os.homedir(), "Applications", "Google Chrome.app")]
+    : process.platform === "win32"
+      ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, "Google", "Chrome", "Application", "chrome.exe"))
+      : [];
+  return c.find((p) => fs.existsSync(p)) || "";
+}
+function webUrl(u) {
+  try { const x = new URL(String(u || "")); return (x.protocol === "http:" || x.protocol === "https:") && !x.username && !x.password ? x.href : ""; } catch { return ""; }
+}
+function openUrl(u) {
+  const url = webUrl(u);
+  if (!url) return { ok: false, why: "not-a-web-address" };
+  const chrome = chromePath();
+  const opt = { detached: true, stdio: "ignore", windowsHide: false };
+  if (process.platform === "darwin") spawn("/usr/bin/open", chrome ? ["-a", chrome, url] : [url], opt).on("error", () => {}).unref();
+  else if (process.platform === "win32") {
+    if (chrome) spawn(chrome, [url], opt).on("error", () => {}).unref();
+    else spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], opt).on("error", () => {}).unref();
+  } else return { ok: false, why: "platform" };
+  return { ok: true, chrome: !!chrome };
+}
+const CHROME_URL = {
+  darwin: "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg",
+  win32: "https://dl.google.com/chrome/install/ChromeStandaloneSetup64.exe",
+};
+const chromeJob = { state: "", why: "", at: 0 }; // "" | installing | done | failed
+function sh(cmd, args, timeout) {
+  return new Promise((resolve) => execFile(cmd, args, { timeout: timeout || 600000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+    (err, out, errOut) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: String(out || "") + String(errOut || "") })));
+}
+async function installChromeNow() {
+  const url = String(process.env.TDH_CHROME_URL || CHROME_URL[process.platform] || "");
+  if (!url) throw new Error("platform");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tdh-chrome-"));
+  const file = path.join(dir, process.platform === "darwin" ? "googlechrome.dmg" : "ChromeSetup.exe");
+  try {
+    const dl = process.platform === "win32"
+      ? await sh("powershell.exe", ["-NoProfile", "-Command", "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri '" + url + "' -OutFile '" + file + "'"], 900000)
+      : await sh("/usr/bin/curl", ["-fsSL", "--retry", "2", "-o", file, url], 900000);
+    if (dl.code !== 0 || !fs.existsSync(file) || fs.statSync(file).size < 1024 * 1024) throw new Error("下载 Chrome 没成功（" + dl.out.trim().slice(-120) + "）");
+    if (process.platform === "win32") {
+      const sig = await sh("powershell.exe", ["-NoProfile", "-Command", "$s = Get-AuthenticodeSignature -LiteralPath '" + file + "'; $s.Status.ToString() + '|' + $s.SignerCertificate.Subject"], 60000);
+      if (!/^Valid\|.*O=Google LLC/m.test(sig.out.trim())) throw new Error("安装包签名不是 Google 的，没有运行（" + sig.out.trim().slice(0, 120) + "）");
+      const run = await sh(file, ["/silent", "/install"], 900000);
+      if (!chromePath()) throw new Error("Chrome 安装程序结束了，但没找到 Chrome（" + run.code + "）");
+    } else if (process.platform === "darwin") {
+      const mnt = path.join(dir, "mnt");
+      fs.mkdirSync(mnt);
+      const at = await sh("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mnt, file], 300000);
+      if (at.code !== 0) throw new Error("打不开 Chrome 安装包（" + at.out.trim().slice(-120) + "）");
+      try {
+        const app = path.join(mnt, "Google Chrome.app");
+        const sig = await sh("/usr/bin/codesign", ["-dv", "--verbose=2", app], 120000);
+        const ok = await sh("/usr/bin/codesign", ["--verify", "--deep", "--strict", app], 300000);
+        if (ok.code !== 0 || !/TeamIdentifier=EQHXZ8M8AV/.test(sig.out)) throw new Error("安装包签名不是 Google 的，没有安装");
+        let dest = "/Applications";
+        try { fs.accessSync(dest, fs.constants.W_OK); } catch { dest = path.join(os.homedir(), "Applications"); fs.mkdirSync(dest, { recursive: true }); }
+        const cp = await sh("/usr/bin/ditto", [app, path.join(dest, "Google Chrome.app")], 600000);
+        if (cp.code !== 0) throw new Error("复制 Chrome 没成功（" + cp.out.trim().slice(-120) + "）");
+      } finally {
+        await sh("/usr/bin/hdiutil", ["detach", "-quiet", mnt], 120000);
+      }
+    }
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+}
+// Start once; status() reports it. A failure may be tried again after ten minutes (or by the card's button).
+function installChrome(opts) {
+  if (chromePath()) return { ok: true, state: "have" };
+  if (chromeJob.state === "installing") return { ok: true, state: "installing" };
+  if (chromeJob.state === "failed" && !(opts && opts.force) && Date.now() - chromeJob.at < 10 * 60 * 1000) return { ok: false, state: "failed", why: chromeJob.why };
+  Object.assign(chromeJob, { state: "installing", why: "", at: Date.now() });
+  installChromeNow().then(() => Object.assign(chromeJob, { state: "done", at: Date.now() }),
+    (e) => Object.assign(chromeJob, { state: "failed", why: String((e && e.message) || e), at: Date.now() }));
+  return { ok: true, state: "installing" };
+}
+// A new person (the user: 「新用户默认下载chrome」): when this desk starts and Chrome is not there, fetch it once.
+function ensureChromeAtStart() {
+  if (process.env.TDH_CHROME_AUTO === "0" || chromePath()) return { state: "have" };
+  return installChrome();
+}
+
+module.exports = { status, extensionHome, reveal, run, remoteAllowed, readDoctor, main, bundledExtension, HOME_DIR,
+  chromePath, openUrl, webUrl, installChrome, ensureChromeAtStart };

@@ -691,9 +691,11 @@ async function localRoute(req, res, login, p) {
   }
   if (p === "/_hub/local/run" && req.method === "POST") {
     const b = await readBody(req, 256 * 1024);
-    const op = b && (b.op === "status" || b.op === "run") ? b.op : "";
+    // company-chrome-only-v1: "open" shows the person a page in their own Chrome (argv: [url]).
+    const op = b && (b.op === "status" || b.op === "run" || b.op === "open") ? b.op : "";
     const argv = b && Array.isArray(b.argv) ? b.argv : [];
     if (!op || (op === "run" && (!argv.length || argv.length > 64 || argv.some((a) => typeof a !== "string" || a.length > 4000)))) { fail(res, 400, "bad-call", ""); return; }
+    if (op === "open" && !(argv.length === 1 && typeof argv[0] === "string" && argv[0].length <= 4000 && /^https?:\/\/[^\s]+$/i.test(argv[0]))) { fail(res, 400, "bad-call", ""); return; }
     if (!localThere(L)) {
       // The window open (a live connection) but no relay asking: the computer's TDH is older than this (BIGDAY,
       // 2026-12-02: the agent told a person sitting in TDH to 「打开 TDH 桌面应用」).
@@ -712,7 +714,7 @@ async function localRoute(req, res, login, p) {
       timer: setTimeout(() => { if (L.pending.delete(id)) { log("LOCAL_TIMEOUT", login, op); fail(res, 504, "timeout", "你电脑上这一步没在时间内做完。"); } }, timeoutMs + 20000),
     });
     res.on("close", () => { const hit = L.pending.get(id); if (hit && res.destroyed) { clearTimeout(hit.timer); L.pending.delete(id); } });
-    L.queue.push({ id, op, argv: op === "run" ? argv : [], timeoutMs });
+    L.queue.push({ id, op, argv: op === "status" ? [] : argv, timeoutMs });
     log("LOCAL_RUN", login, op, op === "run" ? String(argv[0] || "") : "");
     localGive(L);
     return;
@@ -1230,7 +1232,8 @@ async function selftest() {
     const gj = JSON.parse(got.body);
     assert.ok(gj.ok && gj.code === 3 && gj.stdout === "OUT" && gj.stderr === "ERR", "the relay's answer comes back as it was: " + got.body);
     assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "run", argv: [] })).status, 400, "no command");
-    assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "shell", argv: ["ls"] })).status, 400, "only run and status");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "shell", argv: ["ls"] })).status, 400, "only run, status and open");
+    assert.strictEqual((await postT("/desk-hub/_hub/local/run", A, { op: "open", argv: ["file:///etc/passwd"] })).status, 400, "open: web addresses only");
     assert.strictEqual((await postT("/desk-hub/_hub/local/run", "dsh_bobbyToken0123456789", { op: "run", argv: ["doctor"] })).status, 403, "not on the server desk");
     CFG.localPollMs = savedPoll;
   }

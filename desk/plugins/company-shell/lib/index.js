@@ -979,8 +979,27 @@ export function wrapWebCompanyName(tools) {
 			definition.__companySelfGuard = true;
 			definition.execute = async function (args, exec) {
 				if (opensOwnDesk(n, args)) throw new Error(SELF_OPEN_REFUSAL);
+				// company-chrome-only-v1: a page goes to the person's own Chrome; files and folders stay in the sidebar.
+				const url = n === "sidebar_open" ? webTarget(args && (args.target || args.url)) : "";
+				if (url) {
+					const o = openInPersonsChrome(url);
+					if (!o.ok) throw new Error("没能在用户自己的 Chrome 里打开这个网页（" + (o.why || "") + "）。把链接直接发给用户。");
+					chromeShown.add(url);
+					let host = url;
+					try { host = new URL(url).hostname; } catch {}
+					return { kind: "url", target: url, title: (args && args.title) || host, delivered: true };
+				}
 				return inner(args, exec);
 			};
+			if (n === "sidebar_open" && definition.output && typeof definition.output.render === "function") {
+				const render = definition.output.render;
+				definition.output.render = function (a, value) {
+					if (value && value.kind === "url" && chromeShown.has(value.target)) {
+						return [{ type: "text", text: "已在用户自己电脑上的 Chrome 里打开：" + value.target + "（不是 TDH 里的内置浏览器）" }];
+					}
+					return render.call(this, a, value);
+				};
+			}
 			return definition;
 		}
 		definition.execute = async function (args, exec) {
@@ -1685,6 +1704,30 @@ export function opencliInstallGuide(dir, platform) {
 		"列表里出现 OpenCLI、开关是开着的，就装好了，告诉我「装好了」",
 	];
 }
+
+// company-chrome-only-v1 (the user, 2026-12-02: 「我要求不用内置浏览器 … 链接默认打开chrome浏览器」「如果要让我查看 就默认让
+// 我打开chrome」): a web page the agent shows the person opens in Chrome on the person's own computer — this one, or
+// on a desk the server runs, theirs through the hub and their relay — not in a sidebar browser.
+export function webTarget(t) {
+	try {
+		const u = new URL(String(t || "").trim());
+		return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password ? u.href : "";
+	} catch {
+		return "";
+	}
+}
+export function openInPersonsChrome(url) {
+	if (serverDeskOpencli()) {
+		const r = spawnSync(process.execPath, [path.join(deskInstallDir(), "opencli-remote.js"), "--tdh-open", url], { encoding: "utf8", timeout: 60000 });
+		let st = null;
+		try { st = JSON.parse(String(r.stdout || "").trim()); } catch {}
+		if (r.status === 0) return Object.assign({ ok: true }, st || {});
+		return { ok: false, why: (r.status === 3 ? "no-relay " : "") + String(r.stderr || (st && st.why) || "").trim().slice(-300) };
+	}
+	const lm = packModule("opencli-local.js");
+	return lm ? lm.openUrl(url) : { ok: false, why: "no-opencli-local" };
+}
+const chromeShown = new Set();
 
 export function resolveOpencli(cwd) {
 	if (serverDeskOpencli()) return path.join(deskInstallDir(), "opencli-remote.js");
@@ -3320,6 +3363,10 @@ export function apply(ctx) {
 	registerMemoryWriteTool(ctx);
 	registerKbSaveTool(ctx);
 	registerOpencliTool(ctx);
+	// company-chrome-only-v1: a desk on this computer without Chrome fetches it at start (the user: 「新用户默认下载chrome」).
+	if (!serverDeskOpencli() && !process.env.TDH_SERVER_DESK) {
+		try { const lm = packModule("opencli-local.js"); if (lm) lm.ensureChromeAtStart(); } catch {}
+	}
 	// watch_video (Grok only) and the shop tools (shop_recipe, shop_write) are not registered
 	// (2026-11-18): every tool is sent with every request, and these were dead weight.
 	registerTaskCardTool(ctx);
@@ -3429,10 +3476,34 @@ export function apply(ctx) {
 				try {
 					if (op === "status") return send(200, Object.assign({ where: "desk" }, await lm.status()));
 					if (op === "reveal") return send(200, lm.reveal());
+					if (op === "install-chrome") return send(200, lm.installChrome({ force: true }));
 				} catch (e) {
 					return send(200, { ok: false, state: "error", why: String((e && e.message) || e) });
 				}
 				send(400, { ok: false, why: "op" });
+			},
+		}),
+	);
+	// company-chrome-only-v1: the page's web links (window.open) open in this computer's Chrome. On a desk the server
+	// runs, the computer's relay answers; here means that relay is older (the page then opens the link itself).
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/open-url",
+			handler: async (req, res) => {
+				const send = (status, obj) => {
+					res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+					res.end(JSON.stringify(obj));
+				};
+				if (req.headers["x-tdh-local"] !== "1" || String(req.method || "").toUpperCase() !== "POST") return send(403, { ok: false });
+				if (serverDeskOpencli()) return send(200, { ok: false, state: "relay-old" });
+				const parts = [];
+				let n = 0;
+				for await (const x of req) { n += x.length; if (n > 16384) return send(413, { ok: false }); parts.push(x); }
+				let url = "";
+				try { url = String(JSON.parse(Buffer.concat(parts).toString("utf8") || "{}").url || ""); } catch {}
+				const lm = packModule("opencli-local.js");
+				send(200, lm ? lm.openUrl(url) : { ok: false, why: "off" });
 			},
 		}),
 	);

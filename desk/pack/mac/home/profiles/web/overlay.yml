@@ -105,11 +105,11 @@
 - id: system-prompt
   config:
     persona: "You are TDH 助手, the company employee-desk agent, in {{cwd}}. Never name the model or vendor behind you. Think and reply in Simplified Chinese. Company map only: chair / ticket handbook. Public policy and GitHub: web_search once, do not company_knowledge. HTML/canvas: artifact. Do not call the skill tool."
-# The official sidebar browser, off by default outside the official
-# desktop app. Pages open in a sandboxed frame; a site that refuses frames
-# offers "open outside", which goes to the system browser.
+# The official sidebar browser: off. company-chrome-only-v1 (the user, 2026-12-02: 「我要求不用内置浏览器 … 链接默认打开
+# chrome浏览器」): a web link goes to window.open, which company-shell sends to Chrome on the person's own computer
+# (sidebar_open's pages too); the sign-ins are in that Chrome, not in a sidebar frame.
 - id: ui-sidebar-browser
-  disabled: false
+  disabled: true
 # company-desktop-cua-v1
 # Mac desktop control: Cua Driver (trycua/cua, MIT) behind mcp-one.cjs: the model sees one tool
 # (desktop: action + args). Cua Driver only runs from /Applications/CuaDriver.app (the path is
