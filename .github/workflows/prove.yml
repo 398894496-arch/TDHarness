@@ -181,6 +181,8 @@ jobs:
         run: python3 scripts/prove-tinode-setup.py
       - name: Prove the desk's chat relay (its own origin, the person's chat token only, websocket for its page only)
         run: node scripts/prove-chat-relay.mjs
+      - name: A file in 工件 (a PDF) has 交给助手 / 转发 / 下载 (company-art-file-share-v1)
+        run: node scripts/prove-art-file-share.js
       - name: Prove 聊天 in the desk (left column, right-sidebar tab, the relay's page)
         run: node scripts/prove-chat-desk.js
       - name: Crash log and watchdog (company-crash-log-v1, company-watchdog-v1)

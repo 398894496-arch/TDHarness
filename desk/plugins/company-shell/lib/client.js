@@ -8355,6 +8355,22 @@ window.__ModuleLoader__.load({
 			const q = new URLSearchParams({ sessionId: a.session && artOwnSession(a.session) === a.session ? a.session : artOwnSession(a.session), path: String(a.path || ""), download: "1" });
 			return "/sidebar/file?" + q.toString();
 		}
+		// company-art-file-share-v1 (BIGDAY, 2026-12-03: 「为什么PDF不能发送给同事或者AI？还有下载！」): a file the agent handed
+		// over (a PDF, a spreadsheet, a picture) gets the same 交给助手 / 转发 / 下载 as a page artifact. Its bytes come from
+		// the kernel at the address the download uses; the file keeps its own name and type.
+		function artFileAsFile(a) {
+			const name = String(a.name || String(a.path || "").split(/[\\/]/).pop() || "文件");
+			return fetch(artDownloadUrl(a), { credentials: "same-origin" }).then(function (r) {
+				if (!r.ok) throw new Error("HTTP " + r.status);
+				return r.blob();
+			}).then(function (b) { return new File([b], name, { type: b.type || viewMime(name, "") }); });
+		}
+		function giveArtFileToAssistant(a) {
+			return artNewChat().then(function () { return artFileAsFile(a); }).then(function (f) { return landDeskFiles([f]); }).then(function (n) {
+				if (n) csToast("已放进助手对话框，说说要怎么处理它");
+				return n;
+			}, function () { csToast("这个文件没读出来，稍后再试"); return 0; });
+		}
 		function artDownloadFile(a) {
 			try {
 				const link = document.createElement("a");
@@ -9216,6 +9232,7 @@ window.__ModuleLoader__.load({
 			// Going to 工件 opens it; leaving closes it. When the kernel opens it right after a click or a key (an artifact
 			// link), the column turns to 工件; when it opens by itself (a restored session, a job), it is closed again.
 			const artHook = React.useState(rightbarOpen());
+			const artFwdHook = React.useState(null);
 			React.useEffect(function () {
 				if (!wide) return undefined;
 				const root = document.documentElement;
@@ -9364,6 +9381,10 @@ window.__ModuleLoader__.load({
 							React.createElement("button", { type: "button", className: "cs-art-back-go", onClick: function () { colMax(false); rightbarToggle(false); } },
 								React.createElement("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M15 18l-6-6 6-6" })),
 								"全部工件"),
+							artCurrent ? React.createElement("button", { type: "button", className: "cs-art-back-act", title: "交给助手（开一个新对话，文件放进对话框，再说要怎么处理）", "aria-label": "交给助手", onClick: function () { giveArtFileToAssistant(artCurrent); } },
+								React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" }), React.createElement("path", { d: "M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" }))) : null,
+							artCurrent ? React.createElement("button", { type: "button", className: "cs-art-back-act", title: "转发到聊天", "aria-label": "转发", onClick: function () { artFwdHook[1](Object.assign({}, artCurrent)); } },
+								React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M14 5l7 7-7 7" }), React.createElement("path", { d: "M21 12H9a6 6 0 0 0-6 6v1" }))) : null,
 							artCurrent ? React.createElement("button", { type: "button", className: "cs-art-back-act", title: "下载这个文件", "aria-label": "下载", onClick: function () { artDownloadFile(artCurrent); } },
 								React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }))) : null,
 							React.createElement("button", { type: "button", className: "cs-art-back-act", title: "全屏（Esc 退出）", "aria-label": "全屏", onClick: function () { colMax(true); } },
@@ -9371,7 +9392,10 @@ window.__ModuleLoader__.load({
 						React.createElement("div", { className: "cs-dock-chat", style: page === "chat" ? null : { visibility: "hidden" } }, React.createElement(ChatFrame)),
 						maxed ? ReactDOM.createPortal(React.createElement("button", { type: "button", className: "cs-max-exit", title: "退出全屏（Esc）", onClick: function () { colMax(false); } },
 							React.createElement("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, React.createElement("path", { d: "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" })),
-							"退出全屏"), document.body) : null)
+							"退出全屏"), document.body) : null,
+						artFwdHook[0] ? React.createElement(ForwardSheet, { item: { title: artFwdHook[0].name, name: artFwdHook[0].name },
+							send: function (topics, note) { const a = artFwdHook[0]; return artFileAsFile(a).then(function (f) { return forwardFile(f, topics, note); }); },
+							onClose: function () { artFwdHook[1](null); } }) : null)
 				),
 				document.body
 			);
