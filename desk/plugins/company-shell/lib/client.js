@@ -10837,9 +10837,10 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		// company-panels-for-all-v1: the left column's panels for this person. 插件 can switch whole parts of the
-		// desk off, so it stays the admin's; 工件、定时任务、聊天 are everyone's. Until 2026-11-20 the whole row was the
-		// admin's, and an employee's desk (seen on Windows) had no 聊天 in the left column at all.
+		// company-panels-for-all-v1: the left column's panels for this person: 工件、定时任务、聊天 are everyone's. Until
+		// 2026-11-20 the whole row was the admin's, and an employee's desk (seen on Windows) had no 聊天 in the left column
+		// at all. 插件 was the admin's; company-hide-models-v1 (the user, 2026-11-29: 「所有客户看不到后台用的是什么模型」):
+		// it names the kernel's parts (grok-fast-mode, company-grok-media…), so it is nobody's.
 		function panelsForRole(role, panels) {
 			const list = Array.isArray(panels) ? panels : [];
 			return list.filter(function (p) { return p && p.id !== "plugins"; });
