@@ -342,6 +342,29 @@ function fetchModels(token) {
 
 // ---- the person's desk home on this server ----------------------------------------------------------------------
 function yamlPath(p) { return JSON.stringify(String(p).replace(/\\/g, "/")); }
+// company-desk-hub-skills-v1 (BIGDAY, 2026-12-03: 「这不是设计意向！！！你不是都优化了吗？」): a server desk's skill catalog
+// was the company's _skills alone (one site skill), so none of the pack's skills reached its agent — not company-web,
+// not the industry ones (wedding-design-intent): it made its own PDF its own way. A computer's desk builds a cache at
+// boot (sync-skills.js): the pack's skills with the site's _skills laid over them, a site skill replacing the bundled
+// one of the same name; .replace-bundled in _skills keeps only the site's. The same here, per person, at each start.
+function deskSkills(base) {
+  const seed = CFG.pack ? path.join(CFG.pack, "skills") : "";
+  const share = CFG.skills;
+  const skillsIn = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(d, e.name, "SKILL.md"))).map((e) => e.name); } catch { return []; } };
+  const fromSeed = skillsIn(seed);
+  const fromShare = skillsIn(share);
+  const onlyShare = fromShare.length > 0 && fs.existsSync(path.join(share, ".replace-bundled"));
+  if (!fromSeed.length || onlyShare) return share;
+  const cache = path.join(base, "skills");
+  const next = cache + ".next";
+  fs.rmSync(next, { recursive: true, force: true });
+  fs.mkdirSync(next, { recursive: true });
+  for (const n of fromSeed) fs.cpSync(path.join(seed, n), path.join(next, n), { recursive: true });
+  for (const n of fromShare) { fs.rmSync(path.join(next, n), { recursive: true, force: true }); fs.cpSync(path.join(share, n), path.join(next, n), { recursive: true }); }
+  try { fs.rmSync(cache, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); fs.renameSync(next, cache); }
+  catch { fs.cpSync(next, cache, { recursive: true, force: true }); fs.rmSync(next, { recursive: true, force: true }); }
+  return cache;
+}
 function prepareHome(w) {
   const base = path.join(CFG.desks, w.login);
   const home = path.join(base, "home");
@@ -383,7 +406,9 @@ function prepareHome(w) {
   // The overlay: the chats where the computers keep them, the company skills on this server's own disk.
   const ov = path.join(home, "profiles", "web", "overlay.yml");
   let t = fs.readFileSync(ov, "utf8");
-  t = t.replace(/__DESK_SKILLS__/g, String(CFG.skills).replace(/\\/g, "/"));
+  const skills = deskSkills(base);
+  log("DESK_SKILLS", w.login, skills === CFG.skills ? "site-only" : fs.readdirSync(skills).length + " in " + skills);
+  t = t.replace(/__DESK_SKILLS__/g, String(skills).replace(/\\/g, "/"));
   t = t.replace(/(^|\n)- id: session-persistence-jsonl\n(?:  .*\n)*/m, "$1").replace(/(^|\n)- id: storage-json\n(?:  .*\n)*/m, "$1");
   const block = "- id: session-persistence-jsonl\n  config:\n    root: " + yamlPath(path.join(roam, "sessions")) + "\n" +
     "- id: storage-json\n  config:\n    root: " + yamlPath(path.join(roam, "storages")) + "\n";
@@ -405,7 +430,7 @@ function prepareHome(w) {
   put("work.personal", w.personal);
   put("work.org", w.org || "");
   if (!fs.existsSync(path.join(rc, "device.id"))) put("device.id", "server-" + w.login);
-  return { base, home, profile, work, overlay: ov };
+  return { base, home, profile, work, overlay: ov, skills };
 }
 
 function userPatch(models, def) {
@@ -1256,6 +1281,32 @@ async function selftest() {
   void realEnsure; void origSecret;
   srv.close(); people.close(); kernel.close();
   fs.rmSync(tmp, { recursive: true, force: true });
+  // company-desk-hub-skills-v1: a server desk's skills are the pack's with the site's _skills laid over them
+  {
+    const sp = path.join(tmp, "skpack");
+    const sh = path.join(tmp, "skshare");
+    const sb = path.join(tmp, "skbase");
+    const mk = (d, n, body) => { fs.mkdirSync(path.join(d, n), { recursive: true }); fs.writeFileSync(path.join(d, n, "SKILL.md"), body); };
+    mk(path.join(sp, "skills"), "company-web", "pack web");
+    mk(path.join(sp, "skills"), "wedding-design-intent", "pack wedding");
+    fs.writeFileSync(path.join(sp, "skills", "wedding-design-intent", "make-pdf.js"), "// pdf");
+    mk(sh, "company-web", "site web");
+    mk(sh, "company-chat-history", "site chat");
+    fs.mkdirSync(path.join(sh, "notes"));
+    const keep = [CFG.pack, CFG.skills];
+    CFG.pack = sp; CFG.skills = sh;
+    const c = deskSkills(sb);
+    assert.strictEqual(c, path.join(sb, "skills"));
+    assert.deepStrictEqual(fs.readdirSync(c).sort(), ["company-chat-history", "company-web", "wedding-design-intent"], "pack + site skills, no non-skill folders");
+    assert.strictEqual(fs.readFileSync(path.join(c, "company-web", "SKILL.md"), "utf8"), "site web", "a site skill replaces the bundled one");
+    assert.ok(fs.existsSync(path.join(c, "wedding-design-intent", "make-pdf.js")), "a skill's own files come with it");
+    fs.rmSync(path.join(sp, "skills", "wedding-design-intent"), { recursive: true });
+    deskSkills(sb);
+    assert.ok(!fs.existsSync(path.join(c, "wedding-design-intent")), "a skill gone from the pack does not linger");
+    fs.writeFileSync(path.join(sh, ".replace-bundled"), "");
+    assert.strictEqual(deskSkills(sb), sh, ".replace-bundled: the site's alone");
+    CFG.pack = keep[0]; CFG.skills = keep[1];
+  }
   console.log("DESK_HUB_SELFTEST_OK");
   process.exit(0);
 }

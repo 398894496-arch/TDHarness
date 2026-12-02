@@ -167,6 +167,8 @@ jobs:
         run: node scripts/prove-opencli-local.js
       - name: An OpenCLI call does not hold the kernel; the hub opens a fresh connection to it (company-opencli-async-v1)
         run: node scripts/prove-opencli-async.js
+      - name: Industry skills load (company-* stay in the handbook); a server desk's catalog has the pack's skills (company-skill-industry-v1, company-desk-hub-skills-v1)
+        run: node scripts/prove-skill-load.js
       - name: Every delta carries the pack's top-level scripts, and the desk takes them (company-delta-top-files-v1)
         if: runner.os == 'Linux'
         run: bash scripts/prove-delta-top-files.sh
