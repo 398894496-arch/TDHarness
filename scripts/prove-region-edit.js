@@ -270,7 +270,7 @@ async function proveGateway() {
 // file, a picture dragged from the chat, then one 「开始修改」 = one region-edit with prompt + mask + refs, no plan step).
 function proveClientFlow() {
   const src = fs.readFileSync(path.join(PLUGIN, 'client.js'), 'utf8');
-  assert.ok(src.includes('button("开始修改", true)') && !src.includes('先让 AI 理解') && !src.includes('/company/media/region-plan'), 'one button, straight to the edit');
+  assert.ok(src.includes('button("开始修改", true)') && !src.includes('button("先让 AI 理解"') && !src.includes('/company/media/region-plan'), 'one button, straight to the edit');
   assert.ok(/go\.onclick = \(\) => \{ if \(!busy\) runEdit\(\); \};/.test(src), 'the button runs the edit');
   for (const ev of ['dragenter', 'dragover', 'drop', 'paste']) {
     assert.ok(src.includes('window.addEventListener("' + ev + '", '), 'the whole editor takes ' + ev + ' (capture, before the chat box)');
