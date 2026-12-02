@@ -6,6 +6,8 @@
   label.txt     品牌名（读屏用；没有字标时显示成文字）
   color         有这个文件（内容随意）就按原色画图，不当遮罩：彩色 Logo 用（红底银字这类，
                 当遮罩会变成一块单色的形状）。原色图在深色界面上不变色，要自己选对比够的图
+  tabs.txt      中间那排标签除了「助手」还显示哪些：erp、mail，逗号或空格隔开；文件是空的就只剩「助手」。
+                没有这个文件就全显示（BIGDAY 2026-12-02：「只留 助手和ERP」）
 有哪个就换哪个，一个都没有就什么都不改（保持仓库里的 TDH 图标和 TDHarness）。
 """
 import base64
@@ -56,6 +58,13 @@ def patch(t: str, d=None):
         t = _set(t, "SITE_BRAND_MARK", '"data:image/png;base64,' + base64.b64encode(raw).decode() + '"')
     if (d / "color").is_file():
         t = _set(t, "SITE_BRAND_COLOR", "1")
+    tb = d / "tabs.txt"
+    if tb.is_file():
+        want = [w for w in re.split(r"[\s,，]+", tb.read_text(encoding="utf-8").strip().lower()) if w]
+        bad = [w for w in want if w not in ("erp", "mail")]
+        if bad:
+            raise SystemExit("site-tabs-unknown " + " ".join(bad))
+        t = _set(t, "SITE_TABS", '"' + ",".join(w for w in ("erp", "mail") if w in want) + '"')
     if lb.is_file():
         label = lb.read_text(encoding="utf-8").strip().splitlines()[0].strip() if lb.read_text(encoding="utf-8").strip() else ""
         if label:
