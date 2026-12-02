@@ -102,6 +102,19 @@ if (mode === "password" || mode === "sms" || mode === "resume") {
 const body = JSON.stringify(payload);
 const port = Number(u.port || 443);
 
+// company-operator-entry-v1：运营版经公网网关入口登录（TDH_ENTRY_CA 是那家入口的 CA 证书文件），密码要过公网，
+// 所以必须校验证书：同时认本包的公司根证书（company-ca.crt）和入口 CA，证书上的名字必须是站点名。
+// 员工的包没有这个变量，照旧（在局域网 / 隧道里连）。
+const ENTRY_CA = String(process.env.TDH_ENTRY_CA || "").trim();
+function tlsTrust() {
+  if (!ENTRY_CA) return { rejectUnauthorized: false };
+  const ca = [];
+  try { ca.push(fs.readFileSync(ENTRY_CA)); } catch { fail("login-entry-ca-missing"); }
+  try { ca.push(fs.readFileSync(path.join(__dirname, "company-ca.crt"))); } catch { /* 只认入口 CA */ }
+  return { ca, rejectUnauthorized: true };
+}
+const TLS_BAD = /^(?:CERT_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO_|ERR_TLS_CERT|ERR_SSL|HOSTNAME_MISMATCH)/;
+
 function hintOf(j) {
   const h = j && typeof j.hint === "string" ? j.hint.replace(/[\r\n"\\]/g, " ").slice(0, 120) : "";
   if (h) process.stdout.write("HINT=" + h + "\n");
@@ -147,7 +160,7 @@ dns.lookup(u.hostname, { family: 4 }, (err, addr) => {
         "Content-Length": Buffer.byteLength(body),
         Connection: "close",
       },
-      rejectUnauthorized: false,
+      ...tlsTrust(),
       timeout: 20000,
     },
     (res) => {
@@ -188,7 +201,15 @@ dns.lookup(u.hostname, { family: 4 }, (err, addr) => {
     req.destroy();
     fail("login-timeout", UNREACHED);
   });
-  req.on("error", (e) => fail("login-unreached:" + (e && (e.code || e.message) || e), UNREACHED));
+  req.on("error", (e) => {
+    const code = String(e && (e.code || e.message) || e);
+    if (ENTRY_CA && TLS_BAD.test(code)) {
+      // 不是「连不上」：对方的证书不是这家公司或这家入口签的。不发密码，说清楚。
+      process.stdout.write("HINT=入口的证书对不上（" + code.replace(/[\r\n"\\]/g, " ").slice(0, 60) + "），没有发送密码。请确认入口地址和入口证书是同一家客户的。\n");
+      fail("login-tls:" + code, ODD);
+    }
+    fail("login-unreached:" + code, UNREACHED);
+  });
   req.write(body);
   req.end();
 });

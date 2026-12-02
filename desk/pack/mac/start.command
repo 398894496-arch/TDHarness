@@ -89,7 +89,9 @@ LOGIN_URL="https://{{TDH_HOST}}:8443/company/login"
 # company-login-screen-update-v1
 # Update ON the login path, BEFORE roster password. Do not wait for LOGIN_OK.
 NODEBIN="$ROOT/node/bin/node"
-if [ -f "$ROOT/pack-update-check.js" ] && [ -f "$ROOT/BUILD.json" ]; then
+# company-operator-entry-v1：运营版经网关入口连（TDH_UPDATE_CHECK=0）。入口不放行 /client/，查更新只会白白 404，
+# 还会被入口记成扫描；这时不查，要换新包由运营版重新导入。
+if [ "${TDH_UPDATE_CHECK:-1}" != 0 ] && [ -f "$ROOT/pack-update-check.js" ] && [ -f "$ROOT/BUILD.json" ]; then
   UPD_OUT="$("$NODEBIN" "$ROOT/pack-update-check.js" --root "$ROOT" \
     --url "https://{{TDH_HOST}}:8443/client/version.json" || true)"
   printf '%s\n' "$UPD_OUT"
@@ -311,7 +313,8 @@ if [ "$SERVER_DESK" = 1 ]; then
   echo "SERVER_DESK=1"
   # The share stays for Finder; the desk on the server does not need it here, so it does not stop the start.
   boot_status share
-  if [ -x "$ROOT/mac-mount-company.sh" ]; then bash "$ROOT/mac-mount-company.sh" || echo "MOUNT_FAIL=server-desk"; fi
+  # company-operator-entry-v1：运营版经网关入口连（TDH_SHARE=0），入口不通共享盘（445），不挂。
+  if [ "${TDH_SHARE:-1}" != 0 ] && [ -x "$ROOT/mac-mount-company.sh" ]; then bash "$ROOT/mac-mount-company.sh" || echo "MOUNT_FAIL=server-desk"; fi
   boot_status agent
   PORT="${TDH_DESK_PORT:-17803}"
   for pid in $(/usr/sbin/lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null || true); do kill "$pid" 2>/dev/null || true; done

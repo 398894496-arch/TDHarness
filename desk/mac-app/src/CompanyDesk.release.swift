@@ -3,9 +3,16 @@ import Darwin
 import WebKit
 
 enum Desk {
-  static let port: UInt16 = 17803
-  static let url = URL(string: "http://127.0.0.1:17803")!
+  static var port: UInt16 = 17803
+  static var url: URL { URL(string: "http://127.0.0.1:\(port)")! }
 }
+
+// company-operator-entry-v1：这个外壳也是「TDH 运营版」的外壳（scripts/build-operator-app.sh 加 -D TDH_OPERATOR 和
+// Operator.swift 编出来）。运营版先选客户，再把下面三样指到那家的格子：包（deskRoot）、这家专用的家目录（deskHome，
+// 登录状态都在里面，各家互不影响）、传给 start.command 的环境变量（deskEnv）。员工版一直是原来的值，行为不变。
+var deskRoot: String? = Bundle.main.resourcePath
+var deskHome: String = NSHomeDirectory()
+var deskEnv: [String: String] = [:]
 
 func portListening() -> Bool {
   var addr = sockaddr_in()
@@ -42,7 +49,7 @@ func listenPids() -> [pid_t] {
 }
 
 func clearLoginFiles() {
-  let rc = (NSHomeDirectory() as NSString).appendingPathComponent(".dsh-company-rc8")
+  let rc = (deskHome as NSString).appendingPathComponent(".dsh-company-rc8")
   for name in ["gw.token", "smb.pass", "smb.user", "login.role", "login.name"] {
     let p = (rc as NSString).appendingPathComponent(name)
     try? FileManager.default.removeItem(atPath: p)
@@ -50,18 +57,18 @@ func clearLoginFiles() {
 }
 
 func tokenPresent() -> Bool {
-  let p = (NSHomeDirectory() as NSString).appendingPathComponent(".dsh-company-rc8/gw.token")
+  let p = (deskHome as NSString).appendingPathComponent(".dsh-company-rc8/gw.token")
   return FileManager.default.fileExists(atPath: p)
 }
 
 func leaseNote() -> String {
-  let p = (NSHomeDirectory() as NSString).appendingPathComponent(".dsh-company-rc8/lease.note")
+  let p = (deskHome as NSString).appendingPathComponent(".dsh-company-rc8/lease.note")
   guard let text = try? String(contentsOfFile: p, encoding: .utf8) else { return "" }
   return text.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
 func quitLease() {
-  guard let root = Bundle.main.resourcePath else { return }
+  guard let root = deskRoot else { return }
   let js = (root as NSString).appendingPathComponent("desk-lease.js")
   let node = (root as NSString).appendingPathComponent("node/bin/node")
   guard FileManager.default.isExecutableFile(atPath: node),
@@ -69,6 +76,11 @@ func quitLease() {
   let task = Process()
   task.executableURL = URL(fileURLWithPath: node)
   task.arguments = [js, "quit"]
+  if !deskEnv.isEmpty {
+    var env = ProcessInfo.processInfo.environment
+    for (k, v) in deskEnv { env[k] = v }
+    task.environment = env
+  }
   task.standardOutput = FileHandle.nullDevice
   task.standardError = FileHandle.nullDevice
   do {
@@ -87,17 +99,17 @@ func stopDesk() {
 }
 
 func primeCompanyShare() {
-  let p = (NSHomeDirectory() as NSString).appendingPathComponent("company")
+  let p = (deskHome as NSString).appendingPathComponent("company")
   var isDir: ObjCBool = false
   guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue else { return }
   _ = try? FileManager.default.contentsOfDirectory(atPath: p)
 }
 
 func launchStartCommand() {
-  guard let root = Bundle.main.resourcePath else { return }
+  guard let root = deskRoot else { return }
   let start = (root as NSString).appendingPathComponent("start.command")
   guard FileManager.default.isExecutableFile(atPath: start) else { return }
-  let logDir = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Logs")
+  let logDir = (deskHome as NSString).appendingPathComponent("Library/Logs")
   let logPath = (logDir as NSString).appendingPathComponent("TDHarness.log")
   try? FileManager.default.createDirectory(atPath: logDir, withIntermediateDirectories: true)
   if !FileManager.default.fileExists(atPath: logPath) {
@@ -112,6 +124,7 @@ func launchStartCommand() {
   // company-login-page-v1: this shell shows the sign-in page (desk-boot.status "login"); start.command asks no dialogs.
   env["TDH_SHELL_LOGIN_PAGE"] = "1"
   env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
+  for (k, v) in deskEnv { env[k] = v }
   task.environment = env
   if let handle = FileHandle(forWritingAtPath: logPath) {
     _ = try? handle.seekToEnd()
@@ -138,6 +151,9 @@ func installMenus() {
   appMenu.addItem(hideOthers)
   appMenu.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
   appMenu.addItem(NSMenuItem.separator())
+#if TDH_OPERATOR
+  operatorMenu(appMenu)
+#endif
   appMenu.addItem(withTitle: "退出 \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   let appItem = NSMenuItem()
   appItem.submenu = appMenu
@@ -171,6 +187,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   var status: NSTextField!
   var logoutWatch: Timer?
   var portMisses = 0
+#if TDH_OPERATOR
+  // 还在选客户、没打开任何一家时，退出不碰任何登录文件，也不停任何进程。
+  var deskStarted = false
+  var picker: WKWebView?
+  var pickerBridge: OperatorBridge?
+#endif
 
   func applicationWillFinishLaunching(_ notification: Notification) {
     installMenus()
@@ -203,6 +225,20 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         status.centerYAnchor.constraint(equalTo: view.centerYAnchor),
       ])
     }
+#if TDH_OPERATOR
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    operatorPick()
+#else
+    startDesk()
+#endif
+  }
+
+  // company-operator-entry-v1：员工版一启动就到这里；运营版在选好客户之后才到这里。
+  func startDesk() {
+#if TDH_OPERATOR
+    deskStarted = true
+#endif
     showWaitPage()
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -251,7 +287,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   }
 
   static func bootStatusPath() -> String {
-    (NSHomeDirectory() as NSString).appendingPathComponent(".dsh-company-rc8/desk-boot.status")
+    (deskHome as NSString).appendingPathComponent(".dsh-company-rc8/desk-boot.status")
   }
 
   static func readBootStatus() -> String {
@@ -269,7 +305,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   // 0.1.2 prints `dsh web: http://127.0.0.1:17803/?token=...`. The hardcoded
   // loopback URL 401s. Prefer the last printed URL; stay on loopback only.
   static func deskUrl() -> URL {
-    let p = (NSHomeDirectory() as NSString).appendingPathComponent(".dsh-company-rc8/desk-home/web-runtime.out")
+    let p = (deskHome as NSString).appendingPathComponent(".dsh-company-rc8/desk-home/web-runtime.out")
     if let text = try? String(contentsOfFile: p, encoding: .utf8) {
       for line in text.split(whereSeparator: \.isNewline).reversed() {
         let s = String(line)
@@ -285,7 +321,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   // tree-restore.sh writes "<phase> <done> <total>" here while it downloads
   // and unpacks, so a 400 MB update shows movement instead of a frozen line.
   static func updatingLabel() -> String {
-    let path = (NSHomeDirectory() as NSString).appendingPathComponent(".dsh-company-rc8/desk-boot.progress")
+    let path = (deskHome as NSString).appendingPathComponent(".dsh-company-rc8/desk-boot.progress")
     let base = "正在更新公司新版，请不要关窗口…"
     guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return base }
     let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
@@ -321,7 +357,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
   // company-login-page-v1: start.command's sign-in page (mac-login-page.js), from desk-login.url, loopback only.
   static func loginUrl() -> URL? {
-    let p = (NSHomeDirectory() as NSString).appendingPathComponent(".dsh-company-rc8/desk-login.url")
+    let p = (deskHome as NSString).appendingPathComponent(".dsh-company-rc8/desk-login.url")
     guard let text = try? String(contentsOfFile: p, encoding: .utf8) else { return nil }
     let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard s.hasPrefix("http://127.0.0.1:"), let u = URL(string: s), u.host == "127.0.0.1" else { return nil }
@@ -329,7 +365,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   }
 
   func showWaitPage() {
-    guard let root = Bundle.main.resourcePath else { return }
+    guard let root = deskRoot else { return }
     let file = URL(fileURLWithPath: (root as NSString).appendingPathComponent("login.html"))
     guard FileManager.default.fileExists(atPath: file.path),
           var parts = URLComponents(url: file, resolvingAgainstBaseURL: false) else { return }
@@ -411,14 +447,14 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   }
 
   func deskError() -> String {
-    let durable = (NSHomeDirectory() as NSString).appendingPathComponent(".dsh-company-rc8/desk-home/web-runtime.err")
+    let durable = (deskHome as NSString).appendingPathComponent(".dsh-company-rc8/desk-home/web-runtime.err")
     if let text = try? String(contentsOfFile: durable, encoding: .utf8) {
       let lines = text.split(whereSeparator: \.isNewline).map(String.init)
       if let err = lines.last(where: { $0.hasPrefix("Error:") }), !err.isEmpty {
         return err
       }
     }
-    let log = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Logs/TDHarness.log")
+    let log = (deskHome as NSString).appendingPathComponent("Library/Logs/TDHarness.log")
     if let text = try? String(contentsOfFile: log, encoding: .utf8) {
       let lines = text.split(whereSeparator: \.isNewline).map(String.init)
       let tail = Array(lines.suffix(24))
@@ -429,7 +465,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         return err
       }
     }
-    guard let root = Bundle.main.resourcePath else { return "打不开本机 Agent" }
+    guard let root = deskRoot else { return "打不开本机 Agent" }
     let err = (root as NSString).appendingPathComponent("home/web-runtime.err")
     guard let text = try? String(contentsOfFile: err, encoding: .utf8) else {
       return "打不开本机 Agent"
@@ -494,7 +530,12 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       if !tokenPresent() {
         self.logoutWatch?.invalidate()
         self.logoutWatch = nil
+#if TDH_OPERATOR
+        // 运营版：退出登录就回到选客户。
+        self.operatorRelaunch()
+#else
         NSApp.terminate(nil)
+#endif
         return
       }
       let boot = Self.readBootStatus()
@@ -532,6 +573,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   func applicationWillTerminate(_ notification: Notification) {
+#if TDH_OPERATOR
+    guard deskStarted else { return }
+#endif
     // The window closed on the sign-in page: mac-login-page.js and start.command end with it.
     if Self.readBootStatus() == "login" { Self.writeBootStatus("quit") }
     logoutWatch?.invalidate()

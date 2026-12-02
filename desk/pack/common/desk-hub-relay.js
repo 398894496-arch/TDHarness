@@ -26,7 +26,12 @@ const TOKEN_FILE = arg("token-file", path.join(os.homedir(), ".dsh-company-rc8",
 const CA_FILE = arg("ca", path.join(__dirname, "company-ca.crt"));
 const PREFIX = "/desk-hub";
 
-const ca = fs.existsSync(CA_FILE) ? [fs.readFileSync(CA_FILE)] : undefined;
+// company-operator-entry-v1：运营版经那家客户的网关入口连（TDH_ENTRY_CA 是入口 CA 的证书文件），入口用自己的 CA 签的证书，
+// 所以这里除了公司根证书再认它一个（和手机 App 的 more_ca 一样）。员工的包没有这个变量，只认公司根证书。
+const ENTRY_CA = String(process.env.TDH_ENTRY_CA || "").trim();
+const caList = [CA_FILE, ENTRY_CA].filter((f) => f && fs.existsSync(f)).map((f) => fs.readFileSync(f));
+if (ENTRY_CA && !fs.existsSync(ENTRY_CA)) { console.error("RELAY_ENTRY_CA_MISSING=" + ENTRY_CA); process.exit(2); }
+const ca = caList.length ? caList : undefined;
 const sitePort = Number(SITE.port || 443);
 const dial = CONNECT || SITE.hostname;
 const agent = new https.Agent({ keepAlive: true, maxSockets: 32, ca, servername: SITE.hostname });

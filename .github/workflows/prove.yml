@@ -154,6 +154,9 @@ jobs:
       - name: Prove a Mac desk finds the server away from the office, and the login says why it failed
         if: runner.os != 'Windows'
         run: node scripts/prove-mac-offlan-resolve.js
+      - name: The operator app through a site's gateway entry checks the certificate before any password leaves (company-operator-entry-v1)
+        if: runner.os != 'Windows'
+        run: node scripts/prove-operator-entry.js
       - name: Every delta carries the pack's top-level scripts, and the desk takes them (company-delta-top-files-v1)
         if: runner.os == 'Linux'
         run: bash scripts/prove-delta-top-files.sh

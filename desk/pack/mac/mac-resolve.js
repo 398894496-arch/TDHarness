@@ -33,6 +33,11 @@ const LAN_WAIT_MS = Number(process.env.TDH_RESOLVE_LAN_MS || 1500);
 const KEEP_MS = Number(process.env.TDH_RESOLVE_KEEP_MS || 60000);
 const FILE_FRESH_MS = 120000;
 const STATE_FILE = process.env.TDH_RESOLVE_STATE || path.join(os.homedir(), ".dsh-company-rc8", "site-addr.json");
+// company-operator-entry-v1：运营版（TDH 运营版.app）选好客户后，把那家网关入口的地址放在 TDH_SITE_ADDR 里。
+// 这时站点名只答这个地址，不查局域网、隧道、Tailscale，也不读写 site-addr.json。员工的包没有这个变量，行为不变。
+const FIXED = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(String(process.env.TDH_SITE_ADDR || "").trim())
+  ? String(process.env.TDH_SITE_ADDR).trim()
+  : "";
 const state = global[MARK] || (global[MARK] = { orig: dns.lookup, installed: false, cache: null, waiters: [], refreshing: false });
 
 function vendorIp() {
@@ -168,6 +173,7 @@ function remember(addr, how) {
 }
 
 function current(cb) {
+  if (FIXED) return cb(FIXED, "entry");
   const now = Date.now();
   if (!state.cache) state.cache = readFile();
   const c = state.cache;
@@ -202,7 +208,7 @@ function isSite(hostname) {
 }
 
 function install() {
-  if (state.installed || !/\.local$/.test(SITE) || SITE.indexOf("{{") >= 0) return false;
+  if (state.installed || (!/\.local$/.test(SITE) && !FIXED) || SITE.indexOf("{{") >= 0) return false;
   state.installed = true;
   const orig = state.orig;
   function lookup(hostname, options, callback) {
