@@ -6,6 +6,8 @@
 // Each connection carries one request (answered with Connection: close) or one WebSocket: only the request head is
 // rewritten (path under /desk-hub, Host the site's, Authorization added, Connection kept for an upgrade); after it
 // the bytes go both ways untouched, so the kernel's live stream (/api/remote.mux) passes as it is.
+// company-phone-bind-v1: it serves the person of the company in front, through that company's Link (its address,
+// its certificate check, its host in the Host header); each connection reads who that is once, when it comes in.
 import Foundation
 import Network
 import Security
@@ -17,12 +19,14 @@ final class DeskRelay {
     private let queue = DispatchQueue(label: "tdh.desk.relay")
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
-    private var token = ""
+    private let whoLock = NSLock()
+    private var bound: (link: Link, token: String)?
+    private var who: (link: Link, token: String)? { whoLock.withLock { bound } }
     /// Why a connection to the server did not open (company-phone-diag-v1), for DeskModel to show and report.
     var onError: ((String) -> Void)?
 
-    func start(token: String) async throws -> URL {
-        self.token = token
+    func start(_ p: Person) async throws -> URL {
+        whoLock.withLock { bound = (p.link, p.gwToken) }
         if listener == nil || port == 0 { port = try await listen() }
         return URL(string: "http://127.0.0.1:\(port)/")!
     }
@@ -36,7 +40,8 @@ final class DeskRelay {
         listener?.cancel()
         listener = nil
         port = 0
-        token = ""
+        whoLock.withLock { bound = nil }
+        dropStreams()
     }
 
     // company-phone-stream-watch-v1 (the user, 2026-11-26: 「对话没有响应了…刚刚的回传手机的通道出问题了」): the page's
@@ -187,7 +192,7 @@ final class DeskRelay {
     }
 
     /// The request head as the server must see it; nil for a head this relay does not answer (another Host).
-    func rewrite(_ head: Data, stream: String? = nil) -> Data? {
+    func rewrite(_ head: Data, stream: String? = nil, for b: (link: Link, token: String)) -> Data? {
         guard let text = String(data: head, encoding: .utf8) else { return nil }
         var lines = text.components(separatedBy: "\r\n")
         let first = lines.removeFirst().split(separator: " ", maxSplits: 2).map(String.init)
@@ -205,8 +210,9 @@ final class DeskRelay {
             }
         }
         guard host == "127.0.0.1:\(port)" || host == "localhost:\(port)" else { return nil }
-        let siteHost = Site.config.host + (Site.config.port == 443 ? "" : ":\(Site.config.port)")
-        var out = "\(first[0]) /desk-hub\(first[1]) \(first[2])\r\nHost: \(siteHost)\r\nAuthorization: Bearer \(token)\r\n"
+        let site = b.link.site
+        let siteHost = site.host + (site.port == 443 ? "" : ":\(site.port)")
+        var out = "\(first[0]) /desk-hub\(first[1]) \(first[2])\r\nHost: \(siteHost)\r\nAuthorization: Bearer \(b.token)\r\n"
         out += upgrade ? "Connection: Upgrade\r\n" : "Connection: close\r\n"
         if let stream { out += "X-TDH-Stream: \(stream)\r\n" }
         for l in kept { out += l + "\r\n" }
@@ -241,15 +247,16 @@ final class DeskRelay {
         }
         #endif
         let stream: String? = line.hasPrefix("GET /api/remote.mux") ? UUID().uuidString : nil
-        guard let newHead = rewrite(head, stream: stream) else {
+        guard let b = who, let newHead = rewrite(head, stream: stream, for: b) else {
             c.send(content: Data("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
             return
         }
         Task {
             // The address already found (a page is dozens of requests: probing for each would trip the cloud entry's
             // sign-in limit and its ban); a failed connection forgets it, so the next looks again.
-            var found = Net.base
-            if found == nil { found = await Net.findServer() }
+            let link = b.link
+            var found = link.base
+            if found == nil { found = await link.findServer() }
             guard let base = found, let host = base.host else {
                 self.onError?("relay: no server answers")
                 c.send(content: Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
@@ -260,7 +267,7 @@ final class DeskRelay {
             // Mac but sent nothing from the user's phone on 5G (2026-11-26).
             var first = newHead
             first.append(rest)
-            let up = Self.streams.streamTask(withHostName: host, port: base.port ?? Site.config.port)
+            let up = link.streams.streamTask(withHostName: host, port: base.port ?? link.site.port)
             up.startSecureConnection()
             up.resume()
             if let stream {
@@ -274,7 +281,7 @@ final class DeskRelay {
             up.write(first, timeout: 20) { [weak self] err in
                 guard let self else { up.cancel(); c.cancel(); return }
                 if let err {
-                    Net.forget()
+                    link.forget()
                     self.onError?("relay \(host): \(err.localizedDescription) \((err as NSError).code)")
                     up.cancel()
                     c.cancel()
@@ -295,13 +302,6 @@ final class DeskRelay {
         }
     }
 
-    /// Long-lived streams (the kernel's live connection stays open for hours), the same certificate check as Net.session.
-    static let streams: URLSession = {
-        let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 24 * 3600
-        c.timeoutIntervalForResource = 7 * 24 * 3600
-        return URLSession(configuration: c, delegate: PinnedTrust(), delegateQueue: nil)
-    }()
 
     /// Server → page.
     private func down(_ up: URLSessionStreamTask, to c: NWConnection, _ stream: String?) {

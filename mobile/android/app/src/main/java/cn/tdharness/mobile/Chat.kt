@@ -87,11 +87,13 @@ object Chat {
     /** The chat on screen: its messages count as read as they come. */
     @Volatile var open = ""
 
-    private lateinit var prefs: android.content.SharedPreferences
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var login = ""
     private var gwToken = ""
     private var apiKey = ""
+    /** company-phone-bind-v1: the company this chat is of — every request through its Link, what is kept under its names. */
+    private var link: Link? = null
+    private var store: CellStore? = null
     private var authToken = ""
     private var running = false
     private var nextId = 100
@@ -104,24 +106,17 @@ object Chat {
     private var closed: CompletableDeferred<Unit>? = null
     private var loopJob: Job? = null
 
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .sslSocketFactory(Site.ssl.socketFactory, Site.trust)
-            .hostnameVerifier(Site.names)
-            .pingInterval(25, TimeUnit.SECONDS)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.SECONDS)
-            .build()
-    }
-
-    fun init(ctx: Context) { prefs = ctx.getSharedPreferences("chat", Context.MODE_PRIVATE) }
 
     private fun dbg(s: String) { if (BuildConfig.DEBUG) android.util.Log.d("TDHChat", s) }
 
-    fun start(login: String, gwToken: String) {
-        if (running && this.login == login) return
-        this.login = login
-        this.gwToken = gwToken
+    fun start(p: Person) {
+        if (running && login == p.login && link === p.link) return
+        if (running) stop()
+        login = p.login
+        gwToken = p.token
+        link = p.link
+        store = Companies.store(p.link.site)
+        apiKey = ""
         running = true
         loopJob = scope.launch { connectLoop() }
     }
@@ -134,6 +129,7 @@ object Chat {
         waiting.values.forEach { it.complete(null) }
         waiting.clear()
         topics = emptyList(); messages.clear(); people.clear(); attached.clear(); loaded = false; me = ""; myPub = null
+        hidden = emptyMap(); pinned = emptyList(); apiKey = ""; authToken = ""
         loopJob?.cancel()
     }
 
@@ -145,7 +141,7 @@ object Chat {
             if (connect()) {
                 wait = 1
                 closed?.await()
-            } else Net.forget()
+            } else link?.forget()
             connected = false
             socket?.cancel(); socket = null
             attached.clear()
@@ -159,7 +155,8 @@ object Chat {
     }
 
     private suspend fun connect(): Boolean {
-        val root = Net.base ?: Net.findServer() ?: run { problem = "聊天服务器没连上"; return false }
+        val l = link ?: return false
+        val root = l.base ?: l.findServer() ?: run { problem = "聊天服务器没连上"; return false }
         if (apiKey.isEmpty()) {
             val js = rawGet("$root/chat/tdh/config.js") ?: run { problem = "聊天服务器没连上"; dbg("no config.js at $root"); return false }
             apiKey = Regex("AQ[A-Za-z0-9_-]{30}").find(String(js))?.value ?: run { problem = "聊天服务器没连上"; return false }
@@ -168,7 +165,7 @@ object Chat {
         val done = CompletableDeferred<Unit>()
         closed = done
         val opened = CompletableDeferred<Boolean>()
-        val ws = client.newWebSocket(Request.Builder().url(url).header("User-Agent", "TDH-Android/1.0").build(), object : WebSocketListener() {
+        val ws = l.http.newWebSocket(Request.Builder().url(url).header("User-Agent", "TDH-Android/1.0").build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { opened.complete(true) }
             override fun onMessage(webSocket: WebSocket, text: String) { scope.launch { lines(text).forEach { take(it) } } }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
@@ -190,7 +187,7 @@ object Chat {
         val p = lg.optJSONObject("params") ?: JSONObject()
         authToken = p.optString("token")
         me = p.optString("user")
-        hidden = runCatching { JSONObject(prefs.getString("hidden.$me", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        hidden = runCatching { JSONObject(store?.get("chat.hidden.$me") ?: "{}") }.getOrDefault(JSONObject())
             .let { o -> o.keys().asSequence().associateWith { o.optInt(it) } }
         connected = true
         problem = ""
@@ -383,7 +380,7 @@ object Chat {
         hidden = hidden + (topic to t.seq)
         messages[topic] = emptyList()
         topics = topics.map { if (it.topic == topic) it.copy(preview = "", read = t.seq) else it }
-        prefs.edit().putString("hidden.$me", JSONObject(hidden as Map<*, *>).toString()).apply()
+        store?.put("chat.hidden.$me", JSONObject(hidden as Map<*, *>).toString())
         if (topic in pinned) togglePin(topic)
         return true
     }
@@ -523,21 +520,21 @@ object Chat {
         if (code(r) >= 300) return false
         myPub = pub
         people[me] = ChatPerson(pub.optString("fn", "我"), photo(pub, me))
-        if (putRoster(jpeg)) prefs.edit().putBoolean("roster.$login", true).apply()
+        if (putRoster(jpeg)) store?.put("chat.roster.$login", "true")
         return true
     }
 
     private suspend fun backfillRoster() {
-        if (prefs.getBoolean("roster.$login", false)) return
+        if (store?.get("chat.roster.$login") == "true") return
         val d = myPub?.optJSONObject("photo")?.optString("data")?.takeIf { it.length > 64 } ?: return
         val jpeg = runCatching { Base64.decode(d, Base64.DEFAULT) }.getOrNull() ?: return
-        if (putRoster(jpeg)) prefs.edit().putBoolean("roster.$login", true).apply()
+        if (putRoster(jpeg)) store?.put("chat.roster.$login", "true")
     }
 
     private suspend fun putRoster(jpeg: ByteArray): Boolean = withContext(Dispatchers.IO) {
         val small = Avatars.square(jpeg, 128, 40 * 1024) ?: return@withContext false
         val r = runCatching {
-            Net.call("POST", "/company/ext/chat/avatar", JSONObject().put("avatar", "data:image/jpeg;base64," + Base64.encodeToString(small, Base64.NO_WRAP)),
+            link!!.call("POST", "/company/ext/chat/avatar", JSONObject().put("avatar", "data:image/jpeg;base64," + Base64.encodeToString(small, Base64.NO_WRAP)),
                 token = gwToken, timeoutMs = 20000)
         }.getOrNull()
         r?.json?.optBoolean("ok") == true
@@ -562,7 +559,7 @@ object Chat {
 
     /** Messages with these words, in all the person's own chats and of any age (the server's search). */
     suspend fun find(q: String): List<Hit> = withContext(Dispatchers.IO) {
-        val r = runCatching { Net.call("POST", "/company/ext/chat/find", JSONObject().put("q", q), token = gwToken, timeoutMs = 30000) }.getOrNull()
+        val r = runCatching { link!!.call("POST", "/company/ext/chat/find", JSONObject().put("q", q), token = gwToken, timeoutMs = 30000) }.getOrNull()
         val a = r?.json?.optJSONArray("hits") ?: return@withContext emptyList()
         (0 until a.length()).map { i -> a.getJSONObject(i).let { Hit(it.optString("chat"), it.optString("topic"), it.optString("from"), it.optString("text"), it.optString("time")) } }
     }
@@ -576,10 +573,10 @@ object Chat {
     }
 
     private suspend fun upload(name: String, mime: String, data: ByteArray): String? = withContext(Dispatchers.IO) {
-        val root = Net.base ?: Net.findServer() ?: return@withContext null
+        val l = link ?: return@withContext null
         try {
             val boundary = "tdh-" + UUID.randomUUID()
-            val c = Net.open("$root/v0/file/u/", 300_000)
+            val c = l.open(l.url("/v0/file/u/"), 300_000)
             c.requestMethod = "POST"
             c.doOutput = true
             c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
@@ -601,9 +598,10 @@ object Chat {
     suspend fun fetch(a: ChatAttachment): ByteArray? = if (a.ref == null) a.inline else fetchRef(a.ref)
 
     suspend fun fetchRef(ref: String): ByteArray? = withContext(Dispatchers.IO) {
-        val root = Net.base ?: Net.findServer() ?: return@withContext null
+        val l = link ?: return@withContext null
         try {
-            val c = Net.open(if (ref.startsWith("http")) ref else root + (if (ref.startsWith("/")) ref else "/$ref"), 120_000)
+            // A link to anywhere but this company's own server is refused (Link.url), never fetched.
+            val c = l.open(l.url(if (ref.contains("://") || ref.startsWith("/")) ref else "/$ref"), 120_000)
             c.setRequestProperty("X-Tinode-APIKey", apiKey)
             c.setRequestProperty("X-Tinode-Auth", "Token $authToken")
             if (c.responseCode != 200) null else c.inputStream.use { it.readBytes() }
@@ -612,7 +610,7 @@ object Chat {
 
     /** A voice message's words, as the server wrote them (people-api /company/ext/chat/voice); null while it is at it. */
     suspend fun voiceText(ref: String): Pair<String, String>? {
-        val r = runCatching { Net.call("POST", "/company/ext/chat/voice", JSONObject().put("ref", ref), token = gwToken) }.getOrNull() ?: return null
+        val r = runCatching { link!!.call("POST", "/company/ext/chat/voice", JSONObject().put("ref", ref), token = gwToken) }.getOrNull() ?: return null
         if (r.code != 200 || r.json.optBoolean("pending")) return null
         val text = r.json.optString("text")
         return if (text.isEmpty()) null else text to r.json.optString("gist")
@@ -707,7 +705,7 @@ object Chat {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     private suspend fun rawGet(url: String): ByteArray? = withContext(Dispatchers.IO) {
-        try { val c = Net.open(url, 20000); if (c.responseCode >= 400) null else c.inputStream.use { it.readBytes() } } catch (e: Exception) { null }
+        try { val c = link!!.open(url, 20000); if (c.responseCode >= 400) null else c.inputStream.use { it.readBytes() } } catch (e: Exception) { null }
     }
 
     /** Tinode sends one JSON object per frame, sometimes several separated by newlines. */

@@ -38,12 +38,32 @@ final class DeskModel: ObservableObject {
         didSet { if !sessions.isEmpty && !cacheKey.isEmpty { saveCache() } }
     }
     private var cacheKey = ""
+    /// company-phone-bind-v1: the company this desk is of: its saved list under its names, its web view's storage its
+    /// own (another company's page never reads it), its requests through the signed-in person's Link.
+    private let prefs: CellPrefs
+    private let store: WKWebsiteDataStore
+    private var who: Person?
+
+    init(site: CompanySite) {
+        prefs = CellPrefs(site.id, UserDefaults.standard)
+        store = site.webStore
+    }
+
+    private func get(_ path: String, timeout: TimeInterval) async throws -> (Int, [String: Any]) {
+        guard let p = who else { throw NetError.offline }
+        return try await p.link.getJSON(path, token: p.gwToken, timeout: timeout)
+    }
+
+    private func post(_ path: String, _ body: [String: Any], timeout: TimeInterval) async throws -> (Int, [String: Any]) {
+        guard let p = who else { throw NetError.offline }
+        return try await p.link.postJSON(path, body, token: p.gwToken, timeout: timeout)
+    }
 
     /// The last list of conversations, shown at once at the next start (the user, 2026-11-26: 「历史对话载入有延迟」);
     /// the desk's own list replaces it as soon as its page is up.
     func prime(login: String) {
         cacheKey = "tdhSessions." + login
-        guard sessions.isEmpty, let rows = UserDefaults.standard.array(forKey: cacheKey) as? [[String: Any]] else { return }
+        guard sessions.isEmpty, let rows = prefs.object(cacheKey) as? [[String: Any]] else { return }
         sessions = rows.compactMap { r in
             guard let id = r["id"] as? String else { return nil }
             let t = (r["u"] as? Double) ?? 0
@@ -53,7 +73,7 @@ final class DeskModel: ObservableObject {
 
     private func saveCache() {
         let rows: [[String: Any]] = sessions.prefix(80).map { ["id": $0.id, "t": $0.title, "u": $0.updated?.timeIntervalSince1970 ?? 0] }
-        UserDefaults.standard.set(rows, forKey: cacheKey)
+        prefs.set(rows, cacheKey)
     }
     /// company-phone-notices-v1: the AI page in front (set by the tab bar); conversations answered while it was not,
     /// or while another one was open there (a dot on the AI tab and in History); the latest of them, for the banner.
@@ -111,7 +131,6 @@ final class DeskModel: ObservableObject {
     private let coordinator = ChatWebView.Coordinator()
     /// The last thing that went wrong opening the page (company-phone-diag-v1), shown if it never becomes ready.
     private var lastError = ""
-    private var diagToken = ""
     private lazy var messages = DeskMessages { [weak self] body in self?.take(body) }
     lazy var web: WKWebView = makeWeb()
 
@@ -122,31 +141,31 @@ final class DeskModel: ObservableObject {
         return "新对话"
     }
 
-    func start(token: String) async {
+    func start(_ p: Person) async {
         if loaded || opening { return }
         opening = true
         defer { opening = false }
         failed = ""
         lastError = ""
-        diagToken = token
+        who = p
         coordinator.onFail = { [weak self] why in Task { @MainActor in self?.problem(why) } }
         DeskRelay.shared.onError = { [weak self] why in Task { @MainActor in self?.problem(why) } }
         do {
-            let u = try await DeskRelay.shared.start(token: token)
+            let u = try await DeskRelay.shared.start(p)
             // The hub starts the kernel if it is not running yet (a minute at most); ask before showing the page, so a
             // refusal says why here instead of an empty page.
             note = "正在打开你的工作台…"
-            let (code, j) = try await Net.getJSON("/desk-hub/_hub/status", token: token, timeout: 30)
+            let (code, j) = try await get("/desk-hub/_hub/status", timeout: 30)
             if code == 401 || code == 403 {
                 failed = (j["hint"] as? String) ?? "这个账号还没开通手机工作台"
                 return
             }
             if (j["state"] as? String) != "up" {
                 note = "服务器正在启动你的工作台，第一次会慢一点…"
-                _ = try? await Net.getJSON("/desk-hub/_hub/warm", token: token, timeout: 30)
+                _ = try? await get("/desk-hub/_hub/warm", timeout: 30)
                 for _ in 0..<60 {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    if let (c, s) = try? await Net.getJSON("/desk-hub/_hub/status", token: token, timeout: 15), c == 200,
+                    if let (c, s) = try? await get("/desk-hub/_hub/status", timeout: 15), c == 200,
                        (s["state"] as? String) == "up" { boot = s["boot"] as? String ?? ""; break }
                 }
             } else { boot = j["boot"] as? String ?? "" }
@@ -194,8 +213,8 @@ final class DeskModel: ObservableObject {
         if again { report("heal: relay was gone") }
         let stream = DeskRelay.shared.liveStream
         let ask = "/desk-hub/_hub/status" + (stream.map { "?stream=" + $0.id } ?? "")
-        if full, !diagToken.isEmpty,
-           let (c, j) = try? await Net.getJSON(ask, token: diagToken, timeout: 8), c == 200 {
+        if full, who != nil,
+           let (c, j) = try? await get(ask, timeout: 8), c == 200 {
             // The live connection the page has is not open on the server any more (dropped on the way without a word):
             // ended here too, so the page gets a new one below.
             if let stream, Date().timeIntervalSince(stream.since) > 10, (j["stream"] as? Bool) == false,
@@ -204,10 +223,10 @@ final class DeskModel: ObservableObject {
                 report("heal: live stream was dead")
             }
             if (j["state"] as? String) != "up" {
-                _ = try? await Net.getJSON("/desk-hub/_hub/warm", token: diagToken, timeout: 20)
+                _ = try? await get("/desk-hub/_hub/warm", timeout: 20)
                 for _ in 0..<30 {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    if let (c2, s) = try? await Net.getJSON("/desk-hub/_hub/status", token: diagToken, timeout: 10), c2 == 200,
+                    if let (c2, s) = try? await get("/desk-hub/_hub/status", timeout: 10), c2 == 200,
                        (s["state"] as? String) == "up" { boot = s["boot"] as? String ?? ""; break }
                 }
                 again = true
@@ -291,16 +310,16 @@ final class DeskModel: ObservableObject {
 
     private var reported = 0
     private func report(_ what: String) {
-        guard !diagToken.isEmpty, reported < 20 else { return }
+        guard let p = who, reported < 20 else { return }
         reported += 1
-        let tok = diagToken
         Task.detached {
-            _ = try? await Net.postJSON("/company/ext/chat/diag", ["where": "desk", "what": String(what.prefix(400))], token: tok, timeout: 10)
+            _ = try? await p.link.postJSON("/company/ext/chat/diag", ["where": "desk", "what": String(what.prefix(400))], token: p.gwToken, timeout: 10)
         }
     }
 
     private func makeWeb() -> WKWebView {
         let c = WKWebViewConfiguration()
+        c.websiteDataStore = store
         c.allowsInlineMediaPlayback = true
         c.mediaTypesRequiringUserActionForPlayback = []
         // The company shell's phone layout keys on this (desk/plugins/company-shell, company-phone-layout-v1).
@@ -606,9 +625,8 @@ final class DeskModel: ObservableObject {
             say("这个文件超过 12MB，手机上暂时交不了 AI，请在电脑上拖进对话")
             return false
         }
-        if !f.mime.hasPrefix("image/"), !diagToken.isEmpty {
-            let got = try? await Net.postJSON("/company/ext/chat/stash", ["name": f.name, "data": f.data.base64EncodedString()],
-                                              token: diagToken, timeout: 60)
+        if !f.mime.hasPrefix("image/"), who != nil {
+            let got = try? await post("/company/ext/chat/stash", ["name": f.name, "data": f.data.base64EncodedString()], timeout: 60)
             if let rel = got?.1["rel"] as? String, (got?.1["ok"] as? Bool) == true {
                 artifactRefs.append((title: f.name, path: rel))
                 attached.append(f.name)
@@ -817,8 +835,7 @@ struct DeskTab: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("设置")
+                    TopBarLead(showSettings: $showSettings, compact: true)
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
@@ -855,7 +872,7 @@ struct DeskTab: View {
 
     private func open() async {
         guard let p = session.person else { return }
-        await desk.start(token: p.gwToken)
+        await desk.start(p)
     }
 }
 

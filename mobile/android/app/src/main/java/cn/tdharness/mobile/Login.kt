@@ -121,7 +121,10 @@ fun Login() {
 
     Box(Modifier.fillMaxSize().imePadding()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(72.dp))
+            // company-phone-bind-v1: which company this sign-in is for (switch, or add another by its code).
+            Spacer(Modifier.height(14.dp))
+            CompanyChip(always = true)
+            Spacer(Modifier.height(34.dp))
             LavaDots(70.dp, 36.dp, Modifier.offset { IntOffset(0, 0) }.let { if (busy) it.padding(0.dp) else it })
             Spacer(Modifier.height(14.dp))
             BetaBadge()

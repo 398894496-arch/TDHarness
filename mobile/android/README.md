@@ -21,9 +21,13 @@
 
 后台消息：国内安卓手机没有 Google 推送，各厂商推送要分别注册账号。这一版用前台服务 `ChatWatch`（通知栏常驻「TDH 正在接收消息」），每 8 秒向工作台问一次未读（`/company/chat/unread`），有新消息就弹通知。
 
-## 站点配置
+## 多家公司（扫码绑定，company-phone-bind-v1）
 
-和 iPhone 版用同一个文件：`mobile/ios/make-site.sh` 生成的 `Site.json` 复制为 `app/src/main/assets/site.json`，**不进仓库**。
+和 iPhone 版同一套规则（`Cells.kt`、`Companies.kt`）：每家公司一格，记住登录、设备 id、手机号、聊天状态按公司 id 分开存（偏好文件 `cells`）；每格自己的 `Link`（TLS、主机名检查放在信任管理器里，OkHttp 的聊天 WebSocket、工作台中转的套接字都走它）；网页视图每家一个 WebView Profile（手机的 WebView 不支持多配置时，切换公司先清空网页存储）。扫码用 ZXing（`zxing-android-embedded`，不需要谷歌服务）；`tdh://bind?d=…` 链接也能打开 App 绑定（先问再绑）。后台收消息的通知带公司名，点了别家的通知先切到那家。
+
+`app/src/main/assets/site.json`（`mobile/ios/make-site.sh` 生成，**不进仓库**）只用于老用户升级：用过单公司旧版的手机，升级后这份配置自动变成第一格，登录不掉；新装的手机扫自己公司的码。
+
+证明：`scripts/prove-phone-cells.sh` 里的 `CellsTest`（`./gradlew :app:testDebugUnitTest`，要那个脚本起的 TLS 服务器）。
 
 ## 编译
 

@@ -43,6 +43,7 @@ import kb_organize  # noqa: E402
 import old_attachments  # noqa: E402
 import drawing_watch  # noqa: E402
 import phone_seen  # noqa: E402
+import phone_bind  # noqa: E402
 
 ROOT = Path(os.environ.get("TDH_ROOT") or r"D:\dsh")
 ROSTER = Path(os.environ.get("TDH_ROSTER") or str(ROOT / "runtime" / "roster.json"))
@@ -2053,7 +2054,28 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/company/ext/chat/app-apk":
             self._app_apk()
             return
+        if path in ("/company/login/phone-bind", "/company/login/phone-bind.svg"):
+            self._phone_bind(path.endswith(".svg"))
+            return
         self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
+
+    def _phone_bind(self, as_svg: bool) -> None:
+        """company-phone-bind-v1: this company for the phone app's 「扫码绑定」 (server/phone_bind.py). Public: the root
+        and the address are in every installer already; the phone checks the roots against the code's fingerprints."""
+        i = phone_bind.info(TOKEN_STORE.parent, ROOT / "site.yml")
+        if i is None:
+            self._send(*json_bytes({"ok": False, "error": "no-ca", "hint": "这台服务器还没有公司根证书（export-ca.ps1）。"}, 404))
+            return
+        if not as_svg:
+            self._send(*json_bytes(i))
+            return
+        raw = phone_bind.svg(i).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "image/svg+xml")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
     def _app_apk(self) -> None:
         """company-phone-update-v1: the Android app's latest package, for a signed-in phone (streamed, never whole)."""

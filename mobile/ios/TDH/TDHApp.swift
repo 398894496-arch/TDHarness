@@ -3,7 +3,8 @@ import SwiftUI
 @main
 struct TDHApp: App {
     @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var appDelegate
-    @StateObject private var session = Session()
+    /// company-phone-bind-v1: the companies on this phone and the one in front (Companies.swift).
+    @StateObject private var companies = Companies.shared
     @AppStorage(Appearance.key) private var appearance = Appearance.dark
 
     init() { Net.watchNetwork() }
@@ -11,16 +12,18 @@ struct TDHApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environmentObject(session)
+                .environmentObject(companies)
                 .onChange(of: appearance, initial: true) { _, a in Appearance.apply(a) }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Appearance.apply(appearance) }
+                // A bind link from outside (the download page on this phone, the camera app): asked about in BindView.
+                .onOpenURL { u in if u.absoluteString.hasPrefix(BindTicket.prefix) { companies.incoming = u.absoluteString } }
                 .task {
                     #if DEBUG
-                    DebugDrive.seed()
+                    DebugDrive.seed(companies)
                     #endif
-                    await session.start()
+                    await companies.start()
                     #if DEBUG
-                    await DebugDrive.run(session)
+                    await DebugDrive.run(companies)
                     #endif
                 }
         }
@@ -52,7 +55,34 @@ enum Appearance {
 }
 
 struct RootView: View {
-    @EnvironmentObject var session: Session
+    @EnvironmentObject var companies: Companies
+    /// A bind link from outside: on the first screen when no company is bound yet, else in a sheet over the app.
+    @State private var firstLink: String?
+    @State private var sheetLink: String?
+
+    var body: some View {
+        Group {
+            if let s = companies.session {
+                CellRoot(session: s).id(s.site.id)
+            } else {
+                BindView(first: true, link: firstLink).id(firstLink ?? "").transition(.opacity)
+            }
+        }
+        .animation(.spring(response: 0.55, dampingFraction: 0.86), value: companies.session?.site.id)
+        .onChange(of: companies.incoming, initial: true) { _, v in
+            guard let v else { return }
+            companies.incoming = nil
+            if companies.session == nil { firstLink = v } else { sheetLink = v }
+        }
+        .sheet(isPresented: Binding(get: { sheetLink != nil }, set: { if !$0 { sheetLink = nil } })) {
+            BindView(first: false, link: sheetLink).environmentObject(companies)
+        }
+    }
+}
+
+/// One company's screens: its sign-in, or its signed-in app (a new one for each company: nothing carries over).
+struct CellRoot: View {
+    @ObservedObject var session: Session
 
     var body: some View {
         ZStack {
@@ -68,10 +98,11 @@ struct RootView: View {
             case .signedOut:
                 LoginView().transition(.opacity)
             case .signedIn:
-                MainView().transition(.opacity.combined(with: .scale(scale: 0.98)))
+                MainView(site: session.site).transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
         }
         .animation(.spring(response: 0.55, dampingFraction: 0.86), value: session.phase)
+        .environmentObject(session)
     }
 }
 
@@ -79,9 +110,14 @@ struct RootView: View {
 /// History · AI · Chat · Docs. Settings is a sheet from the gear on AI.
 struct MainView: View {
     @EnvironmentObject var session: Session
-    @StateObject private var desk = DeskModel()
+    @StateObject private var desk: DeskModel
     @StateObject private var chat = ChatStore()
-    @StateObject private var calls = CallCenter()
+    @StateObject private var calls: CallCenter
+
+    init(site: CompanySite) {
+        _desk = StateObject(wrappedValue: DeskModel(site: site))
+        _calls = StateObject(wrappedValue: CallCenter(site: site))
+    }
     @State private var tab = 1
     @State private var showSettings = false
     @State private var banner: Banner?
@@ -166,12 +202,17 @@ struct MainView: View {
             .task {
                 // The desk and the chat start at sign-in, whichever tab is in front, so each is ready when opened.
                 guard let p = session.person else { return }
-                Task { await PushCenter.shared.start(gwToken: p.gwToken) }
-                Diag.token = p.gwToken
-                chat.start(login: p.login, gwToken: p.gwToken)
-                async let callsUp: Void = calls.start(login: p.login, gwToken: p.gwToken)
+                let device = session.vault.deviceId
+                session.onLeave = { [chat, calls] in
+                    chat.stop()
+                    if calls.call != nil { calls.hangup() }
+                }
+                Task { await PushCenter.shared.start(p, device: device) }
+                Diag.bind(p)
+                chat.start(p)
+                async let callsUp: Void = calls.start(p)
                 desk.prime(login: p.login)
-                await desk.start(token: p.gwToken)
+                await desk.start(p)
                 await callsUp
                 #if DEBUG
                 // Debug builds only: a banner as a colleague's message would bring (-tdhBannerTest 1).
@@ -249,16 +290,39 @@ struct MainView: View {
 /// or -tdhTestPhone n [-tdhTestCode c], -tdhTab 0|1|2, -tdhAsk "问题"). Not in a release build.
 enum DebugDrive {
     /// Before the start: a test device's id and remembered sign-in (minted on a test server for a test account),
-    /// so a check can open the app signed in without typing anything. -tdhTestDevice id -tdhTestRemember token.
-    static func seed() {
+    /// so a check can open the app signed in without typing anything. -tdhTestDevice id -tdhTestRemember token, into
+    /// the company in front.
+    @MainActor
+    static func seed(_ c: Companies) {
         let d = UserDefaults.standard
-        if let dev = d.string(forKey: "tdhTestDevice"), !dev.isEmpty { Keychain.set("device.id", dev) }
-        if let tok = d.string(forKey: "tdhTestRemember"), !tok.isEmpty { Keychain.set("remember.token", tok) }
+        guard let s = c.session else { return }
+        if let dev = d.string(forKey: "tdhTestDevice"), !dev.isEmpty { s.vault.set("device.id", dev) }
+        if let tok = d.string(forKey: "tdhTestRemember"), !tok.isEmpty { s.vault.set("remember.token", tok) }
+    }
+
+    /// Before the cells are read: the one-company app's own Keychain items, as a phone upgrading from it has them
+    /// (-tdhOldDevice id [-tdhOldRemember token]), to see them carried into the installer's company's cell.
+    static func seedOld() {
+        let d = UserDefaults.standard
+        if let dev = d.string(forKey: "tdhOldDevice"), !dev.isEmpty { KeychainStore.shared.set("device.id", dev) }
+        if let tok = d.string(forKey: "tdhOldRemember"), !tok.isEmpty { KeychainStore.shared.set("remember.token", tok) }
     }
 
     @MainActor
-    static func run(_ s: Session) async {
+    static func run(_ c: Companies) async {
         let d = UserDefaults.standard
+        // A company bound from the command line (-tdhBindLink 'tdh://bind?d=…'), the way a scanned code binds it.
+        if let l = d.string(forKey: "tdhBindLink"), !l.isEmpty {
+            do {
+                let site = try await Bind.run(try BindTicket.parse(l))
+                await c.bind(site)
+                print("DEBUG_DRIVE bound=\(site.id) name=\(site.name)")
+            } catch { print("DEBUG_DRIVE bind failed: \((error as? LocalizedError)?.errorDescription ?? "\(error)")") }
+        }
+        if let to = d.string(forKey: "tdhSwitchTo"), !to.isEmpty { await c.switchTo(to) }
+        print("DEBUG_DRIVE cells=" + c.cells.map { "\($0.id):\($0.name)\($0.legacy == true ? ":legacy" : "")" }.joined(separator: ",")
+              + " active=\(c.active?.id ?? "-")")
+        guard let s = c.session else { return }
         if s.phase == .signedOut {
             if let u = d.string(forKey: "tdhTestUser"), let p = d.string(forKey: "tdhTestPass") {
                 print("DEBUG_DRIVE signin=" + (await s.signIn(user: u, password: p, remember: true) ?? "ok"))
@@ -274,7 +338,8 @@ enum DebugDrive {
         // The sign-in screens without forgetting this phone's remembered sign-in (screenshots of the login flow).
         if d.bool(forKey: "tdhShowLogin") { s.phase = .signedOut }
         // The chat relay against the real server with no one signed in: the page and Tinode's long polling only.
-        if d.bool(forKey: "tdhChatProbe"), let u = try? await ChatRelay.shared.start(login: "", gwToken: "") {
+        if d.bool(forKey: "tdhChatProbe"),
+           let u = try? await ChatRelay.shared.start(Person(login: "", role: "", dept: "", gwToken: "", link: s.link)) {
             print("DEBUG_DRIVE relay=" + u.absoluteString)
         }
         print("DEBUG_DRIVE phase=\(s.phase) server=\(s.server)")

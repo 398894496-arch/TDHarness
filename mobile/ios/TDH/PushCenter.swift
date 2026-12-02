@@ -5,6 +5,9 @@
 //   - a notification tapped opens its chat or its conversation;
 //   - while the app is open, its own banners speak (company-phone-notices-v1), so Apple's are not shown again;
 //   - a silent push of what was read elsewhere (the desk) clears those chats' notifications and sets the badge.
+// company-phone-bind-v1: the phone tells only the company in front (its own Link, its own device id); another company
+// coming in front takes the address back from the one before first. A push says which company it is from ("c",
+// server/phone_bind.py stamp; its name is the alert's subtitle): tapped, that company comes in front, then the chat.
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -64,7 +67,16 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         let info = response.notification.request.content.userInfo
         let kind = info["k"] as? String ?? ""
         let target = (kind == "ai" ? info["s"] : info["t"]) as? String ?? ""
+        let cell = info["c"] as? String ?? ""
         Task { @MainActor in
+            // Another company's: that company first (if this phone still has it), then what the push is about.
+            if !cell.isEmpty, cell != Companies.shared.active?.id {
+                guard Companies.shared.cells.contains(where: { $0.id == cell }) else { completionHandler(); return }
+                PushCenter.shared.pending = target.isEmpty ? nil : Banner(kind: kind == "ai" ? .ai : .chat, target: target, title: "", body: "")
+                completionHandler()
+                await Companies.shared.switchTo(cell)
+                return
+            }
             if !target.isEmpty { PushCenter.shared.opened = Banner(kind: kind == "ai" ? .ai : .chat, target: target, title: "", body: "") }
             completionHandler()
         }
@@ -77,9 +89,12 @@ final class PushCenter: ObservableObject {
 
     /// A notification tapped: the app opens what it is about (MainView follows it as it follows a banner).
     @Published var opened: Banner?
+    /// A tapped notification of another company: opened once that company is in front and signed in.
+    var pending: Banner?
 
     private var token = ""
-    private var gwToken = ""
+    /// The person in front, of the company in front: their Link, token and that company's device id for this phone.
+    private var who: (link: Link, gwToken: String, device: String)?
     private var sent = ""
 
     /// Apple's server for this build's tokens: what its signing says (aps-environment in the embedded provisioning
@@ -102,8 +117,9 @@ final class PushCenter: ObservableObject {
     }()
 
     /// After sign-in: ask (the first time), register, and hand the server the address once it is known.
-    func start(gwToken: String) async {
-        self.gwToken = gwToken
+    func start(_ p: Person, device: String) async {
+        who = (p.link, p.gwToken, device)
+        if let b = pending { pending = nil; opened = b }
         let c = UNUserNotificationCenter.current()
         let ok = (try? await c.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         #if DEBUG
@@ -122,21 +138,22 @@ final class PushCenter: ObservableObject {
     }
 
     private func upload() async {
-        guard !token.isEmpty, !gwToken.isEmpty, sent != token + gwToken else { return }
-        let r = try? await Net.postJSON("/company/ext/chat/push", ["token": token, "env": env, "on": true, "device_id": Keychain.deviceId], token: gwToken, timeout: 20)
-        if (r?.1["ok"] as? Bool) == true { sent = token + gwToken }
+        guard !token.isEmpty, let w = who, sent != token + w.gwToken else { return }
+        let r = try? await w.link.postJSON("/company/ext/chat/push", ["token": token, "env": env, "on": true, "device_id": w.device], token: w.gwToken, timeout: 20)
+        if (r?.1["ok"] as? Bool) == true, who?.gwToken == w.gwToken { sent = token + w.gwToken }
         #if DEBUG
         print("DEBUG_PUSH registered \(String(describing: r?.1["ok"]))")
         #endif
     }
 
-    /// At sign-out: this phone no longer gets that person's notifications.
+    /// At sign-out, and before another company comes in front: this phone no longer gets that person's notifications.
     func stop() async {
-        if !token.isEmpty && !gwToken.isEmpty {
-            _ = try? await Net.postJSON("/company/ext/chat/push", ["token": token, "env": env, "on": false, "device_id": Keychain.deviceId], token: gwToken, timeout: 10)
-        }
-        gwToken = ""
+        let w = who
+        who = nil
         sent = ""
+        if !token.isEmpty, let w {
+            _ = try? await w.link.postJSON("/company/ext/chat/push", ["token": token, "env": env, "on": false, "device_id": w.device], token: w.gwToken, timeout: 10)
+        }
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         try? await UNUserNotificationCenter.current().setBadgeCount(0)
     }

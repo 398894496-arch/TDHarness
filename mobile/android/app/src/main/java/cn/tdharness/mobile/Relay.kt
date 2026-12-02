@@ -27,12 +27,20 @@ import javax.net.ssl.SSLSocket
  *
  * Other apps on an Android phone can reach 127.0.0.1 too: a connection is served only when it carries this run's
  * key in the cookie tdh_k (set in the web views' cookie jar, Desk.cookie), and the key is never passed on.
+ *
+ * company-phone-bind-v1: the relay serves the person of the company in front, through that company's Link (its
+ * address, its certificate check, its host); each connection reads who that is once, when it comes in. Another
+ * company in front gets a new key, so a page of the one before can no longer use the relay.
  */
 object Relay {
     @Volatile var port = 0
         private set
-    @Volatile var token = ""
-    val key: String = ByteArray(24).also { SecureRandom().nextBytes(it) }.let { Base64.encodeToString(it, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING) }
+    @Volatile private var bound: Person? = null
+    @Volatile var key: String = newKey()
+        private set
+
+    private fun newKey(): String =
+        ByteArray(24).also { SecureRandom().nextBytes(it) }.let { Base64.encodeToString(it, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING) }
 
     private var server: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
@@ -42,8 +50,10 @@ object Relay {
     @Volatile var streamGoneAt = System.currentTimeMillis()
 
     @Synchronized
-    fun start(tok: String): Int {
-        token = tok
+    fun start(p: Person): Int {
+        val was = bound
+        if (was != null && (was.link !== p.link || was.login != p.login)) key = newKey()
+        bound = p
         server?.takeIf { !it.isClosed }?.let { return port }
         for (p in listOf(17803, 17804, 17805, 0)) {
             try {
@@ -66,7 +76,8 @@ object Relay {
         runCatching { server?.close() }
         server = null
         port = 0
-        token = ""
+        bound = null
+        key = newKey()
     }
 
     private fun acceptLoop(s: ServerSocket) {
@@ -132,22 +143,24 @@ object Relay {
             }
             val stream = if (first.startsWith("GET /api/remote.mux")) UUID.randomUUID().toString() else null
             val upgrade = header(text, "upgrade").isNotEmpty()
-            val newHead = rewrite(text, stream) ?: run { plain(out, "403 Forbidden"); c.close(); return }
-            val root = Net.base ?: runBlocking { Net.findServer() }
+            val who = bound ?: run { plain(out, "503 Service Unavailable"); c.close(); return }
+            val link = who.link
+            val newHead = rewrite(text, stream, who) ?: run { plain(out, "403 Forbidden"); c.close(); return }
+            val root = link.base ?: runBlocking { link.findServer() }
             if (root == null) { Diag.say("relay", "no server answers"); plain(out, "502 Bad Gateway"); c.close(); return }
             val u = URI(root)
             val up = try {
-                (Site.ssl.socketFactory.createSocket() as SSLSocket).apply {
+                (link.ssl.socketFactory.createSocket() as SSLSocket).apply {
                     connect(InetSocketAddress(u.host, if (u.port > 0) u.port else 443), 10000)
                     tcpNoDelay = true
                     startHandshake()
                 }
             } catch (e: IOException) {
-                Net.forget()
+                link.forget()
                 Diag.say("relay", "${u.host}: ${e.javaClass.simpleName} ${e.message}")
                 plain(out, "502 Bad Gateway"); c.close(); return
             }
-            if (!Site.names.verify(Site.config.host, up.session)) { up.close(); plain(out, "502 Bad Gateway"); c.close(); return }
+            if (!link.names.verify(link.site.host, up.session)) { up.close(); plain(out, "502 Bad Gateway"); c.close(); return }
             // Both streams taken now: the answer can come and close the connection before the other side starts.
             val upOut = up.outputStream
             val upIn = up.inputStream
@@ -198,7 +211,7 @@ object Relay {
         header(text, "cookie").split(';').any { it.trim() == "tdh_k=$key" }
 
     /** The request head as the server must see it; null for one this relay does not answer (another Host). */
-    fun rewrite(text: String, stream: String?): ByteArray? {
+    fun rewrite(text: String, stream: String?, who: Person): ByteArray? {
         val lines = text.split("\r\n")
         val first = lines[0].split(" ", limit = 3)
         if (first.size != 3 || !first[1].startsWith("/")) return null
@@ -223,7 +236,7 @@ object Relay {
         }
         if (host != "127.0.0.1:$port" && host != "localhost:$port") return null
         val sb = StringBuilder("${first[0]} /desk-hub${first[1]} ${first[2]}\r\n")
-        sb.append("Host: ${Site.hostHeader()}\r\nAuthorization: Bearer $token\r\n")
+        sb.append("Host: ${who.link.hostHeader()}\r\nAuthorization: Bearer ${who.token}\r\n")
         sb.append(if (upgrade) "Connection: Upgrade\r\n" else "Connection: close\r\n")
         stream?.let { sb.append("X-TDH-Stream: $it\r\n") }
         kept.forEach { sb.append(it).append("\r\n") }

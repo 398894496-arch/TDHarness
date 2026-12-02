@@ -7,7 +7,7 @@ import path from "node:path";
 import { URL } from "node:url";
 import { open as openP, readdir as readdirP, readFile as readFileP, stat as statP } from "node:fs/promises";
 import { zstdDecompressSync } from "node:zlib";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { watchVideo } from "./video-watch.js";
 import { kernelWatchCutover, kernelWatchPlug, kernelWatchPublish, kernelWatchSnapshot, kernelWatchUpgrade } from "./kernel-watch.js";
 import { startChatRelay, systemNotify } from "./chat-relay.js";
@@ -533,6 +533,72 @@ function proxyCompany(pathName, method, body) {
 		if (body && body.length) req.write(body);
 		req.end();
 	});
+}
+
+// company-phone-bind-v1: the company's 「手机绑定」 code (server/phone_bind.py) for 「我 → 绑定手机 App」. Unlike
+// proxyCompany, the server's certificate must check out against this desk's own company root (NODE_EXTRA_CA_CERTS,
+// the only root trusted here), and the root the server hands the phone must be that same root: a code swapped on the
+// way would send a phone to another server, so this desk shows none rather than an unchecked one.
+function pemFingerprint(pem) {
+	const m = /-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/.exec(String(pem || ""));
+	if (!m) return "";
+	return createHash("sha256").update(Buffer.from(m[1].replace(/\s+/g, ""), "base64")).digest("hex");
+}
+
+function companyRootPem() {
+	const f = process.env.NODE_EXTRA_CA_CERTS || "";
+	if (!f) return "";
+	try {
+		const m = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/.exec(readFileSync(f, "utf8"));
+		return m ? m[0] : "";
+	} catch {
+		return "";
+	}
+}
+
+function strictCompanyGet(pathName, root) {
+	const u = new URL(pathName, siteBase());
+	return new Promise((resolve) => {
+		if (u.protocol !== "https:") { resolve({ status: 0, body: Buffer.alloc(0) }); return; }
+		const req = https.request({
+			method: "GET",
+			hostname: u.hostname,
+			port: u.port || 443,
+			path: u.pathname + (u.search || ""),
+			ca: [root],
+			rejectUnauthorized: true,
+			headers: { Accept: "application/json, image/svg+xml" },
+			timeout: 15000,
+		}, (res) => {
+			const chunks = [];
+			res.on("data", (c) => chunks.push(c));
+			res.on("end", () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks) }));
+		});
+		req.on("timeout", () => req.destroy(new Error("timeout")));
+		req.on("error", () => resolve({ status: 0, body: Buffer.alloc(0) }));
+		req.end();
+	});
+}
+
+async function phoneBindForDesk() {
+	const root = companyRootPem();
+	if (!root) return { ok: false, error: "no-root", hint: "这台电脑上找不到公司根证书，请在公司下载页上扫码绑定。" };
+	const got = await strictCompanyGet("/company/login/phone-bind", root);
+	let j = null;
+	try { j = JSON.parse(got.body.toString("utf8")); } catch { j = null; }
+	if (got.status !== 200 || !j || !j.ok) {
+		return { ok: false, error: "server", hint: (j && j.hint) || "公司服务器没给出手机绑定码，请稍后再试。" };
+	}
+	if (pemFingerprint(j.ca) !== pemFingerprint(root)) {
+		return { ok: false, error: "root-mismatch", hint: "服务器给的公司根证书和这台电脑上的不一致，二维码不显示。请联系管理员。" };
+	}
+	const svg = await strictCompanyGet("/company/login/phone-bind.svg", root);
+	const text = svg.body.toString("utf8");
+	if (svg.status !== 200 || text.indexOf("<svg") !== 0) return { ok: false, error: "server", hint: "二维码没取到，请稍后再试。" };
+	return {
+		ok: true, name: String(j.name || ""), host: String(j.host || ""), logo: String(j.logo || ""),
+		svg: "data:image/svg+xml;base64," + Buffer.from(text, "utf8").toString("base64"),
+	};
 }
 
 function proxyKnowledge(bodyObj, pathname) {
@@ -3606,6 +3672,22 @@ export function apply(ctx) {
 					role: loginRoleFile(),
 					login: loginNameFile(),
 				}));
+			},
+		}),
+	);
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/phone-bind",
+			handler: async (req, res) => {
+				if (String(req.method || "GET").toUpperCase() !== "GET") {
+					res.writeHead(405, { "content-type": "application/json" });
+					res.end(JSON.stringify({ ok: false, error: "method" }));
+					return;
+				}
+				const out = await phoneBindForDesk();
+				res.writeHead(out.ok ? 200 : 502, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+				res.end(JSON.stringify(out));
 			},
 		}),
 	);
