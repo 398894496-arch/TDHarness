@@ -73,7 +73,7 @@ struct HistoryPage: View {
             .searchable(text: $query, prompt: "搜索过往对话")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("设置")
+                    TopBarLead(showSettings: $showSettings)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -226,7 +226,7 @@ struct DocsPage: View {
             .searchable(text: $query, prompt: "搜索文档")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("设置")
+                    TopBarLead(showSettings: $showSettings)
                 }
             }
             .navigationDestination(for: DeskArtifact.self) { a in ArtifactPager(items: shown, start: a, tab: $tab) }
@@ -275,6 +275,8 @@ struct PhoneSettings: View {
                         LabeledContent { Text(l) } label: { Label("登录名", systemImage: "at") }
                     }
                 }
+                // company-phone-bind-v1: the companies on this phone (switch, add, remove).
+                CompaniesSection(onSwitch: { dismiss() })
                 // company-phone-dark-v1 (the user, 2026-11-25: 「设置里增加一个黑夜模式」).
                 Section("外观") {
                     Picker("外观", selection: $appearance) {

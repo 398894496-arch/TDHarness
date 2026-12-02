@@ -59,7 +59,7 @@ struct ChatListPage: View {
             .task(id: q) { await search() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("设置")
+                    TopBarLead(showSettings: $showSettings)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.8)) { showMenu = true } } label: {
@@ -259,11 +259,11 @@ struct ChatListPage: View {
     private func search() async {
         let word = q
         hits = []
-        guard !word.isEmpty, let tok = session.person?.gwToken else { searching = false; return }
+        guard !word.isEmpty, let p = session.person else { searching = false; return }
         searching = true
         try? await Task.sleep(nanoseconds: 450_000_000)  // while still typing, nothing is asked
         guard !Task.isCancelled else { return }
-        let got = try? await Net.postJSON("/company/ext/chat/find", ["q": word], token: tok, timeout: 30)
+        let got = try? await p.link.postJSON("/company/ext/chat/find", ["q": word], token: p.gwToken, timeout: 30)
         guard !Task.isCancelled, word == q else { return }
         searching = false
         let rows = (got?.1["hits"] as? [[String: Any]]) ?? []
@@ -857,10 +857,10 @@ private struct VoiceBubble: View {
     }
 
     private func transcribe() async {
-        guard let ref = a.ref, let tok = session.person?.gwToken else { return }
+        guard let ref = a.ref, let p = session.person else { return }
         for wait in [0, 4, 8, 15, 30] {
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000) }
-            guard let (code, j) = try? await Net.postJSON("/company/ext/chat/voice", ["ref": ref], token: tok, timeout: 15), code == 200 else { continue }
+            guard let (code, j) = try? await p.link.postJSON("/company/ext/chat/voice", ["ref": ref], token: p.gwToken, timeout: 15), code == 200 else { continue }
             if let t = j["text"] as? String, !t.isEmpty {
                 words = t
                 gist = (j["gist"] as? String) ?? ""

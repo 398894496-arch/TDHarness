@@ -33,8 +33,13 @@ final class CallCenter: ObservableObject {
     private lazy var handler = FileMessages { [weak self] body in self?.take(body) }
     private let coordinator = ChatWebView.Coordinator()
 
+    /// company-phone-bind-v1: the call page's storage is its company's own.
+    private let store: WKWebsiteDataStore
+    init(site: CompanySite) { store = site.webStore }
+
     lazy var web: WKWebView = {
         let c = WKWebViewConfiguration()
+        c.websiteDataStore = store
         c.allowsInlineMediaPlayback = true
         c.mediaTypesRequiringUserActionForPlayback = []
         c.userContentController.add(handler, name: "tdhcall")
@@ -45,10 +50,10 @@ final class CallCenter: ObservableObject {
         return w
     }()
 
-    func start(login: String, gwToken: String) async {
+    func start(_ p: Person) async {
         if loading { return }
         loading = true
-        guard let url = try? await ChatRelay.shared.start(login: login, gwToken: gwToken) else { loading = false; return }
+        guard let url = try? await ChatRelay.shared.start(p) else { loading = false; return }
         web.load(URLRequest(url: url))
     }
 

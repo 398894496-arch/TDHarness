@@ -552,7 +552,7 @@ private fun ChatRoom(topic: String, person: Person) {
                 if (topic.startsWith("usr")) GlassCircle(Sf.phone, "语音通话") { dial() }
             }
             PhoneComposer(Modifier.align(Alignment.BottomCenter).then(if (ime) Modifier else Modifier.navigationBarsPadding()).padding(start = 14.dp, end = 14.dp, bottom = 6.dp),
-                placeholder = "发消息…", plus = { plus = true }, token = person.token,
+                placeholder = "发消息…", plus = { plus = true }, person = person,
                 onVoice = { v -> AppScope.launch { if (!Chat.sendVoice(topic, v.wav, v.ms, v.preview)) Desk.say("语音没发出去，检查一下网络") } },
             ) { text -> if (text.isNotEmpty()) AppScope.launch { if (!Chat.sendText(topic, text)) Desk.say("没发出去，检查一下网络") } }
         }

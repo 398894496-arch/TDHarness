@@ -1,7 +1,7 @@
 // The company chat for this phone, the way a desk does it (desk/plugins/company-shell/lib/chat-relay.js):
 // a small HTTP server on 127.0.0.1 inside the app, which the chat tab's web view loads the chat page from.
 //
-// - The page and Tinode's API (/chat/*, /v0/*) are fetched from the company server through Net.session, so its
+// - The page and Tinode's API (/chat/*, /v0/*) are fetched from the company server through its Link, so its
 //   certificate is checked against the company CA in code (a web view on its own would refuse it).
 // - The page is given the chat's own token (logged in here with the person's gateway token, Tinode's basic login that
 //   the people service accepts), never the gateway token itself; and it is told to use long polling, which is plain
@@ -9,6 +9,9 @@
 // - /tdh/voice and /tdh/call (a voice message's words, a call's transcription pieces) go to the server with the
 //   person's gateway token, as a desk's relay does; only for the page that holds this start's key.
 // - Only Host 127.0.0.1:<port> or localhost:<port> is answered.
+// - company-phone-bind-v1: the relay serves the person signed in to the company in front, through that company's
+//   own Link. Each request reads who that is once, at its start, so a request begun for one company never goes on
+//   with another's token or to another's server; the chat token and Tinode's API key are kept per company.
 import Foundation
 import Network
 
@@ -22,15 +25,19 @@ final class ChatRelay {
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
     private(set) var pageKey = ""
-    private var login = ""
-    private var gwToken = ""
-    private var chatToken: (token: String, expires: String, at: Date)?
+    private let whoLock = NSLock()
+    private var bound: Person?
+    private var chatToken: (owner: String, token: String, expires: String, at: Date)?
+
+    private var who: Person? { whoLock.withLock { bound } }
+    private static func owner(_ p: Person) -> String { p.link.site.id + "\n" + p.login }
 
     /// The chat page's address on this phone (starting the relay the first time).
-    func start(login: String, gwToken: String) async throws -> URL {
-        if self.login != login { chatToken = nil }
-        self.login = login
-        self.gwToken = gwToken
+    func start(_ p: Person) async throws -> URL {
+        whoLock.withLock {
+            if bound.map(Self.owner) != Self.owner(p) { chatToken = nil }
+            bound = p
+        }
         if listener == nil || port == 0 {
             pageKey = Self.randomKey()
             port = try await listen()
@@ -42,9 +49,10 @@ final class ChatRelay {
         listener?.cancel()
         listener = nil
         port = 0
-        chatToken = nil
-        gwToken = ""
-        login = ""
+        whoLock.withLock {
+            chatToken = nil
+            bound = nil
+        }
     }
 
     private static func randomKey() -> String {
@@ -192,7 +200,7 @@ final class ChatRelay {
     }
 
     private func answer(_ c: NWConnection, _ r: Request) async {
-        let (status, headers, body) = await route(r)
+        let (status, headers, body) = await route(r, who)
         var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
         for (k, v) in headers { head += "\(k): \(v)\r\n" }
         head += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
@@ -217,25 +225,26 @@ final class ChatRelay {
          (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8))
     }
 
-    private func route(_ r: Request) async -> Reply {
+    private func route(_ r: Request, _ who: Person?) async -> Reply {
         let host = r.headers["host"] ?? ""
         guard host == "127.0.0.1:\(port)" || host == "localhost:\(port)" else { return plain(403, "forbidden") }
+        guard let b = who else { return plain(503, "还没登录。") }
         guard let u = URLComponents(string: "http://x" + r.target) else { return plain(400, "bad request") }
         let path = u.path
         let q: (String) -> String = { k in u.queryItems?.first(where: { $0.name == k })?.value ?? "" }
         if (path == "/chat/" || path == "/chat/index.html") && r.method == "GET" {
             guard q("k") == pageKey else { return plain(403, "请从 TDH 的「聊天」打开。") }
-            return await page()
+            return await page(b)
         }
-        if path.hasPrefix("/chat/") && r.method == "GET" { return await relay(r, long: false) }
-        if path.hasPrefix("/v0/") { return await relay(r, long: true) }
+        if path.hasPrefix("/chat/") && r.method == "GET" { return await relay(r, b, long: false) }
+        if path.hasPrefix("/v0/") { return await relay(r, b, long: true) }
         if path == "/tdh/voice" && r.method == "GET" {
             guard q("k") == pageKey else { return plain(403, "forbidden") }
             let ref = q("ref")
             guard ref.range(of: "^[A-Za-z0-9_/.:-]{4,200}$", options: .regularExpression) != nil else {
                 return json(400, ["ok": false, "error": "bad-request"])
             }
-            return await server("/company/ext/chat/voice", ["ref": ref], timeout: 15)
+            return await server(b, "/company/ext/chat/voice", ["ref": ref], timeout: 15)
         }
         if path == "/tdh/call" && r.method == "POST" {
             guard q("k") == pageKey else { return plain(403, "forbidden") }
@@ -263,16 +272,16 @@ final class ChatRelay {
             } else if op != "on" {
                 return json(400, ["ok": false, "error": "bad-request"])
             }
-            return await server("/company/ext/chat/call", out, timeout: 30)
+            return await server(b, "/company/ext/chat/call", out, timeout: 30)
         }
         if path.hasPrefix("/tdh/") { return json(404, ["ok": false, "error": "not-on-phone"]) }
         return plain(404, "not found")
     }
 
-    private func server(_ path: String, _ body: [String: Any], timeout: TimeInterval) async -> Reply {
-        guard !gwToken.isEmpty else { return json(400, ["ok": false, "error": "no-login"]) }
+    private func server(_ b: Person, _ path: String, _ body: [String: Any], timeout: TimeInterval) async -> Reply {
+        guard !b.gwToken.isEmpty else { return json(400, ["ok": false, "error": "no-login"]) }
         do {
-            let (code, j) = try await Net.postJSON(path, body, token: gwToken, timeout: timeout)
+            let (code, j) = try await b.link.postJSON(path, body, token: b.gwToken, timeout: timeout)
             return json(j.isEmpty ? 502 : code, j.isEmpty ? ["ok": false, "error": "server-\(code)"] : j)
         } catch {
             return json(502, ["ok": false, "error": "server"])
@@ -284,8 +293,8 @@ final class ChatRelay {
     private static let passRes = ["content-type", "cache-control", "etag", "last-modified", "content-disposition",
                                   "content-range", "accept-ranges", "expires", "vary"]
 
-    private func relay(_ r: Request, long: Bool) async -> Reply {
-        guard let url = try? await Net.url(r.target) else { return plain(502, "聊天服务器没连上。") }
+    private func relay(_ r: Request, _ b: Person, long: Bool) async -> Reply {
+        guard let url = try? await b.link.url(r.target) else { return plain(502, "聊天服务器没连上。") }
         var req = URLRequest(url: url)
         req.httpMethod = r.method
         // Long polling holds a request until there is something to say (Tinode answers within a minute).
@@ -293,7 +302,7 @@ final class ChatRelay {
         for k in Self.passReq { if let v = r.headers[k] { req.setValue(v, forHTTPHeaderField: k) } }
         if !r.body.isEmpty { req.httpBody = r.body }
         do {
-            let (data, resp) = try await Net.session.data(for: req)
+            let (data, resp) = try await b.link.data(for: req)
             guard let h = resp as? HTTPURLResponse else { return plain(502, "聊天服务器没连上。") }
             var out: [String: String] = [:]
             for (k, v) in h.allHeaderFields {
@@ -307,15 +316,15 @@ final class ChatRelay {
     }
 
     // ---- the page ------------------------------------------------------------------------------------------------
-    private func page() async -> Reply {
-        guard let url = try? await Net.url("/chat/") else { return plain(502, "聊天服务器没连上。") }
-        async let pageData = try? Net.session.data(from: url)
-        let tok = await token()
+    private func page(_ b: Person) async -> Reply {
+        guard let url = try? await b.link.url("/chat/") else { return plain(502, "聊天服务器没连上。") }
+        async let pageData = try? b.link.data(for: URLRequest(url: url))
+        let tok = await token(b)
         guard let (data, resp) = await pageData, (resp as? HTTPURLResponse)?.statusCode == 200,
               var html = String(data: data, encoding: .utf8) else {
             return plain(502, "聊天服务器没连上。")
         }
-        let boot = bootScript(login: login, token: tok)
+        let boot = bootScript(login: b.login, token: tok)
         if let r = html.range(of: "<head>") { html.replaceSubrange(r, with: "<head>\n" + boot) } else { html = boot + html }
         return (200, ["Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"],
                 Data(html.utf8))
@@ -351,31 +360,34 @@ final class ChatRelay {
         return "<script>" + js + "</script>"
     }
 
-    private func token() async -> (token: String, expires: String)? {
-        if let t = chatToken, Date().timeIntervalSince(t.at) < 6 * 3600 { return (t.token, t.expires) }
-        guard let t = await chatLogin() else { return nil }
-        chatToken = (t.token, t.expires, Date())
+    /// The person's chat token (kept six hours, for that person of that company only).
+    private func token(_ b: Person) async -> (token: String, expires: String)? {
+        let owner = Self.owner(b)
+        if let t = whoLock.withLock({ chatToken }), t.owner == owner, Date().timeIntervalSince(t.at) < 6 * 3600 { return (t.token, t.expires) }
+        guard let t = await chatLogin(b) else { return nil }
+        whoLock.withLock { if bound.map(Self.owner) == owner { chatToken = (owner, t.token, t.expires, Date()) } }
         return t
     }
 
     // One login over long polling: open a session, {hi}, {login basic "login:<gateway token>"}; the answer carries
     // the chat token.
-    private func chatLogin() async -> (token: String, expires: String)? {
-        guard let lp = await signedIn(login: login, gwToken: gwToken), let p = lp.params, let tok = p["token"] as? String else { return nil }
+    private func chatLogin(_ b: Person) async -> (token: String, expires: String)? {
+        guard let lp = await signedIn(b), let p = lp.params, let tok = p["token"] as? String else { return nil }
         return (tok, p["expires"] as? String ?? "")
     }
 
     /// A long-polling session of this person's own on the chat ({hi} and the basic login done); nil when it failed.
-    private func signedIn(login: String, gwToken: String) async -> LPSession? {
-        guard !login.isEmpty, !gwToken.isEmpty, let key = await apiKey() else { return nil }
+    private func signedIn(_ b: Person) async -> LPSession? {
+        let login = b.login, gwToken = b.gwToken
+        guard !login.isEmpty, !gwToken.isEmpty, let key = await apiKey(b.link) else { return nil }
         let lp = "/v0/channels/lp?apikey=" + (key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key)
-        guard let open = await get(lp) else { return nil }
+        guard let open = await Self.get(b.link, lp) else { return nil }
         var sid = ""
         for m in Self.lines(open) {
             if let ctrl = m["ctrl"] as? [String: Any], let p = ctrl["params"] as? [String: Any], let s = p["sid"] as? String { sid = s }
         }
         guard !sid.isEmpty else { return nil }
-        let s = LPSession(at: lp + "&sid=" + (sid.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? sid), relay: self)
+        let s = LPSession(at: lp + "&sid=" + (sid.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? sid), link: b.link)
         guard let hi = await s.send(["hi": ["id": "1", "ver": "0.25", "ua": "TDH-iOS/1.0"]], "1").ctrl,
               (hi["code"] as? Int ?? 500) < 300 else { return nil }
         let secret = Data((login + ":" + gwToken).utf8).base64EncodedString()
@@ -387,15 +399,15 @@ final class ChatRelay {
 
     final class LPSession {
         let at: String
-        unowned let relay: ChatRelay
+        let link: Link
         var params: [String: Any]?
-        init(at: String, relay: ChatRelay) { self.at = at; self.relay = relay }
+        init(at: String, link: Link) { self.at = at; self.link = link }
 
         /// Sends one message and waits (15 s at most) for its answer: the {ctrl} with its id, or a {meta} with its id
         /// (a {get}); every message seen on the way comes back too.
         func send(_ msg: [String: Any], _ id: String) async -> (ctrl: [String: Any]?, meta: [String: Any]?, seen: [[String: Any]]) {
             var seen: [[String: Any]] = []
-            guard let body = try? JSONSerialization.data(withJSONObject: msg), var got = await relay.post(at, body) else { return (nil, nil, seen) }
+            guard let body = try? JSONSerialization.data(withJSONObject: msg), var got = await ChatRelay.post(link, at, body) else { return (nil, nil, seen) }
             let deadline = Date().addingTimeInterval(15)
             while Date() < deadline {
                 for m in ChatRelay.lines(got) {
@@ -403,7 +415,7 @@ final class ChatRelay {
                     if let ctrl = m["ctrl"] as? [String: Any], (ctrl["id"] as? String) == id { return (ctrl, nil, seen) }
                     if let meta = m["meta"] as? [String: Any], (meta["id"] as? String) == id { return (nil, meta, seen) }
                 }
-                guard let more = await relay.get(at) else { break }
+                guard let more = await ChatRelay.get(link, at) else { break }
                 got = more
             }
             return (nil, nil, seen)
@@ -415,8 +427,8 @@ final class ChatRelay {
     // writes it). The phone checks it at sign-in and asks for one until there is one.
     enum AvatarState { case has, missing, unknown }
 
-    private func myCard(login: String, gwToken: String) async -> (LPSession, [String: Any])? {
-        guard let s = await signedIn(login: login, gwToken: gwToken) else { return nil }
+    private func myCard(_ p: Person) async -> (LPSession, [String: Any])? {
+        guard let s = await signedIn(p) else { return nil }
         guard let sub = await s.send(["sub": ["id": "3", "topic": "me"]], "3").ctrl, (sub["code"] as? Int ?? 500) < 300 else { return nil }
         let got = await s.send(["get": ["id": "4", "topic": "me", "what": "desc"]], "4")
         if let c = got.ctrl, (c["code"] as? Int ?? 500) >= 300 { return nil }
@@ -424,8 +436,8 @@ final class ChatRelay {
         return (s, desc?["public"] as? [String: Any] ?? [:])
     }
 
-    func avatarState(login: String, gwToken: String) async -> AvatarState {
-        guard let (_, pub) = await myCard(login: login, gwToken: gwToken) else { return .unknown }
+    func avatarState(_ p: Person) async -> AvatarState {
+        guard let (_, pub) = await myCard(p) else { return .unknown }
         let photo = pub["photo"] as? [String: Any]
         let data = (photo?["data"] as? String) ?? ""
         let ref = (photo?["ref"] as? String) ?? ""
@@ -433,46 +445,48 @@ final class ChatRelay {
     }
 
     /// The picture on the person's own chat card, when it is there inline.
-    func myPhoto(login: String, gwToken: String) async -> Data? {
-        guard let (_, pub) = await myCard(login: login, gwToken: gwToken),
+    func myPhoto(_ p: Person) async -> Data? {
+        guard let (_, pub) = await myCard(p),
               let s = (pub["photo"] as? [String: Any])?["data"] as? String, s.count > 64 else { return nil }
         return Data(base64Encoded: s)
     }
 
     /// Puts the picture on the person's chat card, the rest of the card kept as it is.
-    func setAvatar(_ jpeg: Data, login: String, gwToken: String) async -> Bool {
-        guard let (s, old) = await myCard(login: login, gwToken: gwToken) else { return false }
+    func setAvatar(_ jpeg: Data, _ p: Person) async -> Bool {
+        guard let (s, old) = await myCard(p) else { return false }
         var pub = old
         pub["photo"] = ["data": jpeg.base64EncodedString(), "type": "jpeg"]
         let r = await s.send(["set": ["id": "5", "topic": "me", "desc": ["public": pub]]], "5").ctrl
         return (r?["code"] as? Int ?? 500) < 300
     }
 
-    private var apiKeyCache = ""
-    private func apiKey() async -> String? {
-        if !apiKeyCache.isEmpty { return apiKeyCache }
-        guard let d = await get("/chat/tdh/config.js"), let s = String(data: d, encoding: .utf8),
+    /// Each company's chat has its own API key (its server's config.js).
+    private var apiKeys: [String: String] = [:]
+    private func apiKey(_ link: Link) async -> String? {
+        if let k = whoLock.withLock({ apiKeys[link.site.id] }) { return k }
+        guard let d = await Self.get(link, "/chat/tdh/config.js"), let s = String(data: d, encoding: .utf8),
               let r = s.range(of: "AQ[A-Za-z0-9_-]{30}", options: .regularExpression) else { return nil }
-        apiKeyCache = String(s[r])
-        return apiKeyCache
+        let k = String(s[r])
+        whoLock.withLock { apiKeys[link.site.id] = k }
+        return k
     }
 
-    fileprivate func get(_ path: String) async -> Data? {
-        guard let u = try? await Net.url(path) else { return nil }
+    fileprivate static func get(_ link: Link, _ path: String) async -> Data? {
+        guard let u = try? await link.url(path) else { return nil }
         var r = URLRequest(url: u)
         r.timeoutInterval = 20
-        return try? await Net.session.data(for: r).0
+        return try? await link.data(for: r).0
     }
 
-    fileprivate func post(_ path: String, _ body: Data) async -> Data? {
-        guard let u = try? await Net.url(path) else { return nil }
+    fileprivate static func post(_ link: Link, _ path: String, _ body: Data) async -> Data? {
+        guard let u = try? await link.url(path) else { return nil }
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
         r.timeoutInterval = 20
         // Not a form: Tinode reads a form-typed POST as a form and calls the message malformed.
         r.setValue("text/plain", forHTTPHeaderField: "Content-Type")
         r.httpBody = body
-        return try? await Net.session.data(for: r).0
+        return try? await link.data(for: r).0
     }
 
     static func lines(_ d: Data) -> [[String: Any]] {

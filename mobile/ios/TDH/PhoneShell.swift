@@ -45,7 +45,7 @@ struct ArtifactsTab: View {
             .navigationTitle("工件")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("设置")
+                    TopBarLead(showSettings: $showSettings)
                 }
             }
             .navigationDestination(for: DeskArtifact.self) { a in

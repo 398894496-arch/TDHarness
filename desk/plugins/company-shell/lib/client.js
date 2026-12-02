@@ -3943,8 +3943,41 @@ window.__ModuleLoader__.load({
 			today: ["M12 3v2M12 19v2M5 12H3M21 12h-2M6.3 6.3L4.9 4.9M19.1 19.1l-1.4-1.4M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4", "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"],
 			chat: ["M4 5.5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4.5 3.5V16.5H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"],
 			plugin: ["M9 4.5h3.5v2a1.5 1.5 0 0 0 3 0v-2H19v4h-2a1.5 1.5 0 0 0 0 3h2v4.5h-4.5v-2a1.5 1.5 0 0 0-3 0v2H5V11h2a1.5 1.5 0 0 0 0-3H5V4.5z"],
-			logout: ["M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3", "M10 16l-4-4 4-4M6 12h10"]
+			logout: ["M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3", "M10 16l-4-4 4-4M6 12h10"],
+			phone: ["M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3z", "M11 18h2"]
 		};
+		// company-phone-bind-v1: 「绑定手机 App」 — this company's code for the phone app's 「扫码绑定」 (one app, several
+		// companies, each in a cell of its own). The desk shows it only when the server's root is this desk's own root
+		// (index.js phoneBindForDesk); otherwise it says why and shows nothing to scan.
+		function PhoneBindSheet(props) {
+			const el = React.createElement;
+			const stateHook = React.useState(null);
+			const got = stateHook[0];
+			React.useEffect(function () {
+				let live = true;
+				fetch("/company/phone-bind", { credentials: "same-origin", cache: "no-store" })
+					.then(function (r) { return r.json(); })
+					.catch(function () { return { ok: false, hint: "公司服务器没连上，请稍后再试。" }; })
+					.then(function (j) { if (live) stateHook[1](j || { ok: false }); });
+				return function () { live = false; };
+			}, []);
+			const body = !got
+				? el("p", { style: { margin: "28px 0", textAlign: "center", color: "var(--look-ink2)" } }, "正在取绑定码…")
+				: !got.ok
+					? el("p", { style: { margin: "24px 4px", lineHeight: 1.6, color: "#e5484d" } }, String(got.hint || "绑定码没取到，请稍后再试。"))
+					: el("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "12px", padding: "6px 4px 4px" } },
+						el("img", { src: got.svg, alt: "手机绑定二维码", width: 248, height: 248, style: { borderRadius: "14px", background: "#fff", padding: "6px" } }),
+						el("b", { style: { fontSize: "15px" } }, got.name || "本公司"),
+						el("p", { style: { margin: 0, lineHeight: 1.6, fontSize: "13px", color: "var(--look-ink2)" } },
+							"打开手机上的 TDH App，点「扫码绑定公司」（已绑过别的公司：设置 → 公司 → 添加公司），扫这个码。手机会核对公司证书，对不上就不绑。绑好后用你在本公司的手机号登录；不同公司的账号各自登录、互不相通。"));
+			return ReactDOM.createPortal(el("div", { className: "cs-fwd-mask", onMouseDown: function (e) { if (e.target === e.currentTarget) props.onClose(); } },
+				el("div", { className: "cs-fwd", role: "dialog", "aria-label": "绑定手机 App", style: { padding: "0 18px 18px" } },
+					el("div", { className: "cs-fwd-head" },
+						el("b", null, "绑定手机 App"),
+						el("button", { type: "button", className: "cs-fwd-x", "aria-label": "关闭", onClick: props.onClose },
+							el("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.4, strokeLinecap: "round" }, el("path", { d: "M6 6l12 12M18 6L6 18" })))),
+					body)), document.body);
+		}
 		// The list's two own rows and the two panels kept here (定时任务, 工件); ERP and 邮箱 moved to the middle's
 		// switch, 插件 into 「我」, 聊天 has its column.
 		const LOOK_RAIL_PANELS = { schedules: "定时任务", artifacts: "工件", "artifact": "工件" };
@@ -4064,6 +4097,7 @@ window.__ModuleLoader__.load({
 			const box = React.useRef(null);
 			const menu = React.useRef(null);
 			const atHook = React.useState(null);
+			const bindHook = React.useState(false);
 			React.useEffect(function () {
 				if (!open) return undefined;
 				function away(ev) {
@@ -4107,10 +4141,13 @@ window.__ModuleLoader__.load({
 						safeSlot(function () { return props.renderSlot("sidebar.settings", { wide: true }); })),
 					hasPlugins ? React.createElement("button", { type: "button", className: "cs-me-item", onClick: function () { openHook[1](false); props.selectPanel("plugins"); } },
 						lookIcon(LOOK_ICONS.plugin, 17), React.createElement("span", null, "插件")) : null,
+					React.createElement("button", { type: "button", className: "cs-me-item", onClick: function () { openHook[1](false); bindHook[1](true); } },
+						lookIcon(LOOK_ICONS.phone, 17), React.createElement("span", null, "绑定手机 App")),
 					React.createElement("div", { className: "cs-me-line" }),
 					React.createElement("button", { type: "button", className: "cs-me-item is-danger", onClick: logout },
 						lookIcon(LOOK_ICONS.logout, 17), React.createElement("span", null, "退出登录"))
 				), document.body),
+				bindHook[0] ? React.createElement(PhoneBindSheet, { onClose: function () { bindHook[1](false); } }) : null,
 				React.createElement("button", { type: "button", className: "cs-me-btn", "aria-label": "我的设置", "aria-expanded": open, onClick: toggle },
 					React.createElement("span", { className: "cs-me-pic" }, name.slice(0, 1)),
 					props.wide ? React.createElement("span", { className: "cs-me-name" }, name, React.createElement("small", null, role)) : null));

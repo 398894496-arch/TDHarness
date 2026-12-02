@@ -133,9 +133,9 @@ object Voice {
     }
 
     /** The words in a recording, read by the company server; "" when nothing was heard, null when it could not ask. */
-    suspend fun words(wav: ByteArray, token: String): String? {
+    suspend fun words(wav: ByteArray, person: Person): String? {
         val body = JSONObject().put("audio", Base64.encodeToString(wav, Base64.NO_WRAP))
-        val r = try { Net.call("POST", "/company/ext/chat/asr", body, token = token, timeoutMs = 40000) } catch (e: Exception) { return null }
+        val r = try { person.link.call("POST", "/company/ext/chat/asr", body, token = person.token, timeoutMs = 40000) } catch (e: Exception) { return null }
         if (r.code != 200 || !r.json.optBoolean("ok")) {
             Diag.say("voice", "asr ${r.code} ${r.json.optString("error")}")
             return null

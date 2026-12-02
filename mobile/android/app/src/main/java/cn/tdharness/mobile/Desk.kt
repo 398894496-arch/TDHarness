@@ -98,7 +98,12 @@ object Desk {
     private var readyAt = 0L
     private var reloadAt = 0L
     private var boot = ""
-    private var token = ""
+    /** company-phone-bind-v1: the person this desk is open for; its requests go through their company's Link. */
+    private var who: Person? = null
+    private suspend fun get(path: String, timeoutMs: Int): Reply? {
+        val p = who ?: return null
+        return runCatching { p.link.call("GET", path, token = p.token, timeoutMs = timeoutMs) }.getOrNull()
+    }
     private var freshStart = true
     private var pendingOpen: String? = null
     private var results = HashMap<String, (String) -> Unit>()
@@ -109,9 +114,13 @@ object Desk {
   window.webkit.messageHandlers.tdh = { postMessage: function (m) { try { TDHAndroid.post(JSON.stringify(m)); } catch (e) {} } };
 })();"""
 
+    private var made: Context? = null
+
     fun create(ctx: Context) {
         if (web != null) return
+        made = ctx
         if (lookJs.isEmpty()) lookJs = runCatching { ctx.assets.open("look.js").bufferedReader().use { it.readText() } }.getOrDefault("")
+        WebCells.ready(Session.site)
         web = makeWeb(ctx, desk = true)
         chatWeb = makeWeb(ctx, desk = false)
     }
@@ -122,7 +131,19 @@ object Desk {
         state = DeskState.Idle; chatState = DeskState.Idle
     }
 
+    /** Another company in front (company-phone-bind-v1): this one's pages go, the next company's are made in its own
+     *  web storage (WebCells), nothing of the page before carried over. */
+    fun reset() {
+        destroy()
+        who = null
+        sessions = emptyList(); arts = null; current = ""; answered = emptySet(); failed = ""
+        boot = ""; freshStart = true; pendingOpen = null
+        made?.let { create(it) }
+    }
+
     private fun makeWeb(ctx: Context, desk: Boolean): WebView = WebView(ctx).apply {
+        // company-phone-bind-v1: first of all, the company in front's own web storage.
+        WebCells.attach(this, Session.site)
         // Match-parent, never wrap-content (what a view gets by default inside Compose): a WebView whose height is
         // wrap-content lays its page out at height 0, and the desk's height:100% layout collapsed to nothing.
         layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
@@ -237,16 +258,16 @@ object Desk {
 
     fun open(p: Person) {
         if (state == DeskState.Opening) return
-        token = p.token
+        who = p
         state = DeskState.Opening
         failed = ""
         scope.launch {
-            val port = try { withContext(Dispatchers.IO) { Relay.start(p.token) } } catch (e: Exception) {
+            val port = try { withContext(Dispatchers.IO) { Relay.start(p) } } catch (e: Exception) {
                 fail("这台手机上开不了本地通道"); return@launch
             }
             if (!p.serverDesk) { fail("这个账号还没切到服务器上的工作台，请联系管理员"); return@launch }
             if (!waitUp()) { fail("工作台没打开，点重试再试一次"); return@launch }
-            CookieManager.getInstance().apply {
+            WebCells.cookies(web).apply {
                 setAcceptCookie(true)
                 setCookie("http://127.0.0.1:$port", "tdh_k=${Relay.key}; Path=/; HttpOnly; SameSite=Lax")
                 flush()
@@ -265,10 +286,10 @@ object Desk {
     /** The person's kernel up on the server (started if it was not), its start remembered. */
     private suspend fun waitUp(): Boolean {
         for (i in 0 until 40) {
-            val s = runCatching { Net.call("GET", "/desk-hub/_hub/status", token = token, timeoutMs = 15000) }.getOrNull()
+            val s = get("/desk-hub/_hub/status", 15000)
             if (s != null && s.code == 200 && s.json.optString("state") == "up") { boot = s.json.optString("boot"); return true }
             if (i == 0 || (s != null && s.json.optString("state") == "down")) {
-                runCatching { Net.call("GET", "/desk-hub/_hub/warm", token = token, timeoutMs = 30000) }
+                get("/desk-hub/_hub/warm", 30000)
             }
             delay(2000)
         }
@@ -513,12 +534,12 @@ s.textContent='html::before,html::after{content:"";position:fixed;left:0;right:0
     }
 
     private suspend fun heal() {
-        if (healing || state != DeskState.Ready || token.isEmpty()) return
+        if (healing || state != DeskState.Ready || who == null) return
         healing = true
         try {
             val now = System.currentTimeMillis()
             var again = false
-            val s = runCatching { Net.call("GET", "/desk-hub/_hub/status", token = token, timeoutMs = 8000) }.getOrNull()
+            val s = get("/desk-hub/_hub/status", 8000)
             if (s != null && s.code == 200) {
                 if (s.json.optString("state") != "up") {
                     again = waitUp(); Diag.say("desk", "heal: kernel was down")
@@ -550,7 +571,7 @@ s.textContent='html::before,html::after{content:"";position:fixed;left:0;right:0
         if (chatState == DeskState.Opening || chatState == DeskState.Ready) return
         chatState = DeskState.Opening
         scope.launch {
-            val r = runCatching { Net.call("GET", "/desk-hub/company/chat/where", token = token, timeoutMs = 20000) }.getOrNull()
+            val r = get("/desk-hub/company/chat/where", 20000)
             val path = r?.json?.optString("url").orEmpty()
             if (r == null || r.code != 200 || !path.startsWith("/chat/")) {
                 chatState = DeskState.Failed
@@ -572,7 +593,8 @@ s.textContent='html::before,html::after{content:"";position:fixed;left:0;right:0
         Toast.makeText(ctx, "正在打开文件…", Toast.LENGTH_SHORT).show()
         scope.launch {
             val f = File(File(ctx.cacheDir, "files"), fileName)
-            val type = Net.download("/desk-hub$path", token, f)
+            val p = who ?: return@launch
+            val type = p.link.download("/desk-hub$path", p.token, f)
             if (type == null) { Toast.makeText(ctx, "文件没取下来", Toast.LENGTH_SHORT).show(); return@launch }
             openFile(ctx, f, mime ?: type.substringBefore(';'))
         }
