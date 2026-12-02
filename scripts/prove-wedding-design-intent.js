@@ -58,5 +58,15 @@ const skill = fs.readFileSync(path.join(DIR, "SKILL.md"), "utf8");
 for (const s of ["设计意向是什么", "视觉方向确认书", "只用真实照片", "不用 AI 生成", "元素短标签", "按区域组织", "不放座位图", "方向", "截取有价值的部分", "只截取、不改图", "一定是 PDF", "make-pdf.js", "审美档案", "不要把案例 PDF 渲染成图片"]) {
   assert.ok(skill.includes(s), "the skill says: " + s);
 }
+// wedding-intent-check-v1: it says itself what is missing and what is on each page, so nobody reads the PDF back.
+for (const p of ["missing.jpg", "no-site.jpg", "missing2.jpg"]) assert.ok(out.includes("IMG_MISSING " + path.join(tmp, p)), "a picture it cannot read is named: " + p);
+const mk = require(path.join(DIR, "make-pdf.js"));
+const summary = mk.pages(spec).summary;
+assert.strictEqual(summary.length, 8, "one line per page");
+assert.ok(/^封面「/.test(summary[0]) && /^新人资讯 3 行 照片 2$/.test(summary[1]) && /^结尾 二维码/.test(summary[7]), summary.join(" | "));
+assert.ok(summary.some((t) => /指引参考 \d+ 张：.*指示标识/.test(t)), "a reference page lists its pictures by label");
+assert.ok(summary.some((t) => t === "分区页「· 主仪式区设计元素」") && summary.some((t) => /^〔大型拱门架构〕/.test(t)), "section and direction pages named");
+for (const s of ["IMG_MISSING", "PAGE", "PROOF=", "不要自己写脚本去读 PDF"]) assert.ok(skill.includes(s), "the skill says how to check: " + s);
+assert.ok(js.includes('"--screenshot=" + proof') && js.includes('"-校样.png"'), "a proof picture of all pages");
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log("WEDDING_INTENT_PROVE_OK=1");
