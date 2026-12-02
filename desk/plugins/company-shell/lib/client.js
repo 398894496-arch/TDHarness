@@ -101,7 +101,7 @@ window.__ModuleLoader__.load({
 		const SITE_BRAND_RATIO = 0;
 		const SITE_BRAND_LABEL = "TDHarness";
 		// The middle tabs this site shows besides 助手 (site patch patch_site_brand.py, runtime\brand\tabs.txt): "*" all,
-		// otherwise a comma list of erp / mail ("" = 助手 only). @@SITE_TABS
+		// otherwise a comma list of erp / mail / library ("" = 助手 only). @@SITE_TABS
 		const SITE_TABS = "*";
 		// 1: draw the site's images in their own colours (a coloured logo), not as a mask in the chrome's ink.
 		const SITE_BRAND_COLOR = 0;
@@ -4143,8 +4143,8 @@ window.__ModuleLoader__.load({
 				const tick = setInterval(place, 1500);
 				return function () { if (ro) ro.disconnect(); window.removeEventListener("resize", place); clearInterval(tick); };
 			}, []);
-			const tabs = [{ id: null, label: "助手", icon: LOOK_ICONS.sessions }, { id: ERP_PANEL, label: "ERP", site: "erp" }, { id: MAIL_PANEL, label: "邮箱", site: "mail" }].filter(function (x) { return !x.site || SITE_TABS === "*" || SITE_TABS.split(",").indexOf(x.site) >= 0; });
-			if (active && active !== ERP_PANEL && active !== MAIL_PANEL && active !== CHAT_PANEL) {
+			const tabs = [{ id: null, label: "助手", icon: LOOK_ICONS.sessions }, { id: ERP_PANEL, label: "ERP", site: "erp" }, { id: MAIL_PANEL, label: "邮箱", site: "mail" }, { id: LIB_PANEL, label: "素材库", site: "library" }].filter(function (x) { return !x.site || SITE_TABS === "*" || SITE_TABS.split(",").indexOf(x.site) >= 0; });
+			if (active && active !== ERP_PANEL && active !== MAIL_PANEL && active !== LIB_PANEL && active !== CHAT_PANEL) {
 				tabs.push({ id: active, label: LOOK_RAIL_PANELS[active] || (/artifact/i.test(String(active)) ? "工件" : active === "plugins" ? "插件" : "面板"), extra: true });
 			}
 			const onIndex = Math.max(0, tabs.findIndex(function (x) { return x.id === active; }));
@@ -9488,6 +9488,198 @@ window.__ModuleLoader__.load({
 		// through this desk's host (/company/mail/call, a header a page elsewhere cannot send here without asking).
 		// Three columns: mailboxes and folders, the list, the mail; writing in place of the mail. 让助手回复 opens a
 		// session with the mail named; the agent shows a preview before it sends (company-mail skill).
+		// company-library-v1: 素材库. The company's reference pictures (server/library_api.py): filtered by 户外 / 室内,
+		// then the area, then materials and colours (only what can be measured: the user, 2026-12-03, 「风格很难说 每个人的
+		// 标准不同 我们只做可以量化的分类」). Anyone likes a picture or turns it away; an admin brings one back. 搜一批 puts a
+		// line in the assistant: it searches in this person's own Chrome and sends what it keeps through the same cleaning.
+		const LIB_PANEL = "company-library";
+		let libAskFn = null;
+		function libCall(route, body) {
+			return fetch("/company/library/call", {
+				method: "POST",
+				credentials: "same-origin",
+				headers: { "Accept": "application/json", "Content-Type": "application/json", "X-TDH-Library": "1" },
+				body: JSON.stringify({ route: "/" + route, body: body || {} })
+			}).then(function (res) {
+				return res.json().catch(function () { return { ok: false, error: "这台电脑连不上公司服务器。" }; }).then(function (j) {
+					if (j && j.error === "bad-token") j.error = "TDH 的登录过期了，请重新打开 TDH。";
+					if (j && j.error === "header") j.error = "这个页面不能打开素材库。";
+					return j || { ok: false, error: "没有回答" };
+				});
+			}, function () { return { ok: false, error: "这台电脑连不上公司服务器。" }; });
+		}
+		function libImg(id, size) { return "/company/library/img?id=" + encodeURIComponent(id) + "&s=" + (size === "f" ? "f" : "t"); }
+		const LIB_CSS = [
+			".tl-root { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: " + T.base + "; color: " + T.label + "; font-family: " + FONT + "; font-size: 13px; }",
+			".tl-bar { flex: none; padding: 10px 16px 6px; border-bottom: 0.5px solid " + T.border1 + "; display: flex; flex-direction: column; gap: 7px; }",
+			".tl-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }",
+			".tl-k { width: 38px; flex: none; color: " + T.label2 + "; font-size: 12px; }",
+			".tl-chip { border: 0.5px solid " + T.border2 + "; background: transparent; color: " + T.label + "; border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; font-family: inherit; }",
+			".tl-chip.on { background: " + tint(T.brand, 14) + "; border-color: " + T.brand + "; color: " + T.brand + "; }",
+			".tl-chip i { font-style: normal; color: " + T.label2 + "; margin-left: 3px; font-size: 11px; }",
+			".tl-sw { width: 20px; height: 20px; border-radius: 50%; border: 0.5px solid " + T.border2 + "; cursor: pointer; padding: 0; }",
+			".tl-sw.on { outline: 2px solid " + T.brand + "; outline-offset: 2px; }",
+			".tl-grid { flex: 1; overflow: auto; padding: 12px 16px 24px; columns: 220px; column-gap: 10px; }",
+			".tl-card { break-inside: avoid; margin: 0 0 10px; border-radius: 10px; overflow: hidden; background: " + tint(T.label, 4) + "; cursor: zoom-in; position: relative; }",
+			".tl-card img { width: 100%; display: block; }",
+			".tl-cap { padding: 5px 8px 7px; font-size: 11.5px; color: " + T.label2 + "; display: flex; justify-content: space-between; gap: 6px; }",
+			".tl-dots { display: flex; gap: 2px; } .tl-dots span { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }",
+			".tl-view { position: absolute; inset: 0; background: rgba(12,12,14,.92); display: flex; z-index: 20; }",
+			".tl-view img { max-width: 100%; max-height: 100%; object-fit: contain; }",
+			".tl-side { width: 300px; flex: none; padding: 16px; background: " + T.base + "; overflow: auto; display: flex; flex-direction: column; gap: 10px; }",
+			".tl-btn { border: 0.5px solid " + T.border2 + "; background: transparent; color: " + T.label + "; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; cursor: pointer; font-family: inherit; }",
+			".tl-btn.main { background: " + T.brand + "; color: #fff; border-color: " + T.brand + "; }",
+			".tl-note { font-size: 12px; color: " + T.label2 + "; line-height: 1.6; }"
+		].join("\n");
+		function LibGlyph(props) {
+			const size = (props && props.size) || 16;
+			return React.createElement("svg", {
+				width: size, height: size, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.3,
+				strokeLinejoin: "round", strokeLinecap: "round", "aria-hidden": true
+			},
+				React.createElement("rect", { x: 1.8, y: 2.6, width: 12.4, height: 10.8, rx: 1.8 }),
+				React.createElement("circle", { cx: 5.6, cy: 6.2, r: 1.3 }),
+				React.createElement("path", { d: "M2.4 12.2 6.6 8.4l2.6 2.4 1.8-1.6 2.6 2.4" })
+			);
+		}
+		function LibraryPage() {
+			const h = React.createElement;
+			const [facets, setFacets] = React.useState(null);
+			const [scene, setScene] = React.useState("");
+			const [zone, setZone] = React.useState("");
+			const [mats, setMats] = React.useState([]);
+			const [cols, setCols] = React.useState([]);
+			const [status, setStatus] = React.useState("ok");
+			const [sort, setSort] = React.useState("score");
+			const [list, setList] = React.useState(null);
+			const [err, setErr] = React.useState("");
+			const [sel, setSel] = React.useState(null);
+			const [queue, setQueue] = React.useState(null);
+			const seq = React.useRef(0);
+			const tax = (facets && facets.taxonomy) || { scenes: [], zones: {}, materials: [], colors: [] };
+			const counts = (facets && facets.counts) || { scene: {}, zone: {}, material: {} };
+			const admin = !!(facets && facets.admin);
+			function loadFacets() {
+				return libCall("facets", {}).then(function (j) {
+					if (!j || !j.ok) { setErr((j && j.error) || "素材库没打开"); return; }
+					setErr(""); setFacets(j);
+				});
+			}
+			function loadList() {
+				const n = ++seq.current;
+				return libCall("list", { scene: scene, zone: zone, materials: mats, colors: cols, status: status, sort: sort, limit: 120 }).then(function (j) {
+					if (n !== seq.current) return;
+					if (!j || !j.ok) { setErr((j && j.error) || "图片没打开"); setList({ items: [], total: 0 }); return; }
+					setErr(""); setList(j);
+				});
+			}
+			function loadQueue() {
+				return libCall("status", {}).then(function (j) { if (j && j.ok) setQueue(j); });
+			}
+			React.useEffect(function () {
+				const st = document.createElement("style");
+				st.textContent = LIB_CSS;
+				document.head.appendChild(st);
+				loadFacets(); loadQueue();
+				const t = setInterval(loadQueue, 20000);
+				return function () { clearInterval(t); st.remove(); };
+			}, []);
+			React.useEffect(function () { loadList(); }, [scene, zone, mats.join("|"), cols.join("|"), status, sort]);
+			function toggle(arr, setArr, v) { setArr(arr.indexOf(v) >= 0 ? arr.filter(function (x) { return x !== v; }) : arr.concat([v])); }
+			function chip(label, on, onClick, n) {
+				return h("button", { key: label, className: "tl-chip" + (on ? " on" : ""), onClick: onClick }, label, n != null ? h("i", null, n) : null);
+			}
+			function act(id, action) {
+				return libCall("feedback", { id: id, action: action }).then(function (j) {
+					if (!j || !j.ok) { setErr((j && j.error) || "没改成"); return; }
+					setSel(j.item); loadList(); loadFacets();
+				});
+			}
+			function retag(id, patch) {
+				return libCall("tag", Object.assign({ id: id }, patch)).then(function (j) {
+					if (!j || !j.ok) { setErr((j && j.error) || "没改成"); return; }
+					setSel(j.item); loadList(); loadFacets();
+				});
+			}
+			function open(it) {
+				libCall("item", { id: it.id }).then(function (j) { if (j && j.ok) setSel(j.item); });
+			}
+			function askSearch() {
+				const where = [scene || "户外", zone].filter(Boolean).join(" ");
+				const line = "帮我给素材库搜一批「" + (where || "婚礼") + (mats.length ? " " + mats.join(" ") : "") + "」的真实婚礼现场图片：用我的 Chrome 在小红书和 Pinterest 搜，挑好的下载进素材库（按 material-library 技能做）。";
+				if (libAskFn) libAskFn(line);
+			}
+			const zones = scene ? (tax.zones[scene] || []) : [];
+			const waiting = queue && queue.waiting ? queue.waiting.length : 0;
+			const bar = h("div", { className: "tl-bar" },
+				h("div", { className: "tl-row" },
+					h("span", { className: "tl-k" }, "场景"),
+					chip("全部", !scene, function () { setScene(""); setZone(""); }),
+					tax.scenes.map(function (s) { return chip(s, scene === s, function () { setScene(s); setZone(""); }, counts.scene[s] || 0); }),
+					h("span", { style: { flex: 1 } }),
+					h("span", { className: "tl-note" }, (facets ? facets.total : 0) + " 张" + (waiting ? " · 还有 " + waiting + " 批在处理" : "")),
+					h("select", { className: "tl-btn", value: sort, onChange: function (e) { setSort(e.target.value); } },
+						h("option", { value: "score" }, "按评分"), h("option", { value: "new" }, "最新"), h("option", { value: "used" }, "最常用"), h("option", { value: "likes" }, "点赞多")),
+					h("select", { className: "tl-btn", value: status, onChange: function (e) { setStatus(e.target.value); } },
+						h("option", { value: "ok" }, "在库"), h("option", { value: "rejected" }, "已淘汰"), h("option", { value: "pending" }, "待打标签")),
+					h("button", { className: "tl-btn main", onClick: askSearch }, "搜一批")),
+				scene ? h("div", { className: "tl-row" },
+					h("span", { className: "tl-k" }, "区域"),
+					chip("全部", !zone, function () { setZone(""); }),
+					zones.map(function (z) { return chip(z, zone === z, function () { setZone(z); }, counts.zone[scene + "/" + z] || 0); })) : null,
+				h("div", { className: "tl-row" },
+					h("span", { className: "tl-k" }, "材质"),
+					tax.materials.map(function (m) { return chip(m, mats.indexOf(m) >= 0, function () { toggle(mats, setMats, m); }, counts.material[m] || 0); })),
+				h("div", { className: "tl-row" },
+					h("span", { className: "tl-k" }, "颜色"),
+					tax.colors.map(function (c) {
+						return h("button", { key: c.name, title: c.name, className: "tl-sw" + (cols.indexOf(c.name) >= 0 ? " on" : ""), style: { background: c.hex }, onClick: function () { toggle(cols, setCols, c.name); } });
+					}),
+					cols.length ? h("button", { className: "tl-chip", onClick: function () { setCols([]); } }, "清除颜色") : null),
+				err ? h("div", { className: "tl-note", style: { color: T.err } }, err) : null);
+			const grid = h("div", { className: "tl-grid" },
+				list && !list.items.length ? h("div", { className: "tl-note" }, status === "ok" ? "这个条件下还没有图。点「搜一批」让助手去找。" : "没有。") : null,
+				(list ? list.items : []).map(function (it) {
+					return h("div", { key: it.id, className: "tl-card", onClick: function () { open(it); } },
+						h("img", { src: libImg(it.id, "t"), loading: "lazy", alt: it.label || "" }),
+						h("div", { className: "tl-cap" },
+							h("span", null, [it.zone, it.label].filter(Boolean).join(" · ") || it.scene),
+							h("span", { className: "tl-dots" }, (it.colors || []).slice(0, 4).map(function (c, i) { return h("span", { key: i, style: { background: c } }); }))));
+				}));
+			let view = null;
+			if (sel) {
+				const zs = tax.zones[sel.scene] || [];
+				view = h("div", { className: "tl-view", onClick: function (e) { if (e.target === e.currentTarget) setSel(null); } },
+					h("div", { style: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 20, minWidth: 0 }, onClick: function () { setSel(null); } },
+						h("img", { src: libImg(sel.id, "f"), alt: sel.label || "" })),
+					h("div", { className: "tl-side" },
+						h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
+							h("b", null, sel.label || "（没有标签）"), h("button", { className: "tl-btn", onClick: function () { setSel(null); } }, "关闭")),
+						h("div", { className: "tl-note" }, "评分 " + sel.score + (sel.status !== "ok" ? " · " + (sel.reason || sel.status) : "") + " · " + sel.w + "×" + sel.h +
+							(sel.notes && sel.notes.watermark ? " · 已去水印" : "") + (sel.notes && sel.notes.upscaled ? " · " + sel.notes.upscaled : "")),
+						h("label", { className: "tl-note" }, "场景 ",
+							h("select", { className: "tl-btn", value: sel.scene, onChange: function (e) { retag(sel.id, { scene: e.target.value, zone: "" }); } },
+								h("option", { value: "" }, "—"), tax.scenes.map(function (s) { return h("option", { key: s, value: s }, s); }))),
+						h("label", { className: "tl-note" }, "区域 ",
+							h("select", { className: "tl-btn", value: sel.zone, onChange: function (e) { retag(sel.id, { zone: e.target.value }); } },
+								h("option", { value: "" }, "—"), zs.map(function (z) { return h("option", { key: z, value: z }, z); }))),
+						h("div", { className: "tl-row" }, tax.materials.map(function (m) {
+							const on = (sel.materials || []).indexOf(m) >= 0;
+							return chip(m, on, function () { retag(sel.id, { materials: on ? sel.materials.filter(function (x) { return x !== m; }) : (sel.materials || []).concat([m]) }); });
+						})),
+						h("div", { className: "tl-row" }, (sel.color_shares || []).map(function (c, i) {
+							return h("span", { key: i, className: "tl-note", style: { display: "inline-flex", alignItems: "center", gap: 4 } },
+								h("span", { style: { width: 14, height: 14, borderRadius: 7, background: c.hex, display: "inline-block" } }), Math.round(c.share * 100) + "%");
+						})),
+						h("div", { className: "tl-note" }, "来源：" + (sel.source || "") + (sel.author ? " · " + sel.author : "") + (sel.source_likes ? " · 原帖收藏 / 赞 " + sel.source_likes : "")),
+						sel.source_url ? h("a", { className: "tl-note", href: sel.source_url, target: "_blank", rel: "noreferrer" }, "打开原帖") : null,
+						h("div", { className: "tl-row" },
+							h("button", { className: "tl-btn", onClick: function () { act(sel.id, sel.liked ? "unlike" : "like"); } }, sel.liked ? "取消点赞" : "点赞 " + (sel.likes || 0)),
+							sel.status === "ok" ? h("button", { className: "tl-btn", onClick: function () { act(sel.id, "reject"); } }, "淘汰") : null,
+							sel.status !== "ok" && admin ? h("button", { className: "tl-btn", onClick: function () { act(sel.id, "restore"); } }, "放回库里") : null)));
+			}
+			return h("div", { className: "tl-root", style: { position: "relative" } }, bar, grid, view);
+		}
 		const MAIL_PANEL = "company-mail";
 		const MAIL_UPLOAD_MAX = 11 * 1024 * 1024;
 		let mailAskFn = null;
@@ -10550,6 +10742,33 @@ window.__ModuleLoader__.load({
 					order: 32,
 					label: function () { return "邮箱"; }
 				}, MailGlyph);
+			});
+
+			// company-library-v1: 素材库 next to 邮箱; 搜一批 opens a session in the person's own workspace with the ask filled in.
+			libAskFn = function (line) {
+				try { ctx.layout.selectPanel(null); } catch (err) {}
+				startSessionFn(personalWorkspaceId() || undefined);
+				let tries = 0;
+				const put = function () {
+					tries++;
+					if (insertDeskTextFn(line, composerSessionId || undefined, true)) return;
+					if (tries < 8) setTimeout(put, 250);
+				};
+				setTimeout(put, 400);
+			};
+			ctx.slots.inject("main", function () {
+				return ctx.slots.register({
+					name: "main",
+					key: LIB_PANEL
+				}, LibraryPage);
+			});
+			ctx.slots.inject("sidebar.panellist", function () {
+				return ctx.slots.register({
+					name: "sidebar.panellist",
+					id: LIB_PANEL,
+					order: 33,
+					label: function () { return "素材库"; }
+				}, LibGlyph);
 			});
 
 			// company-chat-desk-v1: 聊天, the company chat (Tinode on the site). company-chat-dock-v1: in a column of

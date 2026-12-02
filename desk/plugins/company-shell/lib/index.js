@@ -2886,6 +2886,21 @@ export async function erpWhere(relay, call = companyExtCall) {
 }
 
 // company-mail-v1: one call of the 邮箱 page: { status, value } (the pack's JSON as it answered).
+// company-library-v1: one call of the 素材库 page to the site's library pack (route like /list), as this person.
+export async function libraryCall(route, body, call = companyExtCall) {
+	const r = String(route || "");
+	if (!/^\/[a-z_]{2,30}$/.test(r)) return { status: 400, value: { ok: false, error: "route" } };
+	let out = null;
+	try {
+		out = await call({ pack: "library", route: r, body: body && typeof body === "object" ? body : {} });
+	} catch {
+		out = null;
+	}
+	if (!out) return { status: 502, value: { ok: false, error: "这台电脑连不上公司服务器。" } };
+	if (out.value === undefined) return { status: 502, value: { ok: false, error: String(out.error || "公司服务器没有回答。") } };
+	return { status: out.status || 200, value: out.value };
+}
+
 export async function mailCall(route, body, call = companyExtCall) {
 	const r = String(route || "");
 	if (!/^\/[a-z_]{2,30}$/.test(r)) return { status: 400, value: { ok: false, error: "route" } };
@@ -3415,6 +3430,51 @@ export function apply(ctx) {
 				const out = ok ? await erpWhere(erpRelayNow) : { ok: false, error: "header" };
 				res.writeHead(out.ok ? 200 : ok ? 502 : 403, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
 				res.end(JSON.stringify(out));
+			},
+		}),
+	);
+	// company-library-v1: the 素材库 page's calls to the site's library (company_ext pack "library", this person's token),
+	// and its pictures (GET, ?id=<16 hex>&s=t|f). Only for the desk page: a header (calls) or this desk's own origin.
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/library/call",
+			handler: async (req, res) => {
+				const ok = req.headers["x-tdh-library"] === "1" && String(req.method || "").toUpperCase() === "POST";
+				let status = 403;
+				let out = { ok: false, error: "header" };
+				if (ok) {
+					let j = {};
+					try { j = JSON.parse((await collect(req)).toString("utf8") || "{}"); } catch { j = {}; }
+					const r = await libraryCall(j.route, j.body);
+					status = r.status;
+					out = r.value;
+				}
+				res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+				res.end(JSON.stringify(out));
+			},
+		}),
+	);
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/library/img",
+			handler: async (req, res) => {
+				const q = new URL(req.url || "/", "http://x").searchParams;
+				const id = String(q.get("id") || "");
+				const size = q.get("s") === "f" ? "f" : "t";
+				if (!/^[0-9a-f]{16}$/.test(id) || String(req.method || "").toUpperCase() !== "GET") {
+					res.writeHead(400, { "content-type": "text/plain" });
+					res.end("bad");
+					return;
+				}
+				const out = await proxyCompany("/company/ext/library/img/" + id + "?s=" + size, "GET", null);
+				const isImg = out.status === 200 && /^image\//.test(out.contentType);
+				res.writeHead(isImg ? 200 : out.status === 200 ? 502 : out.status, {
+					"content-type": isImg ? out.contentType : "text/plain",
+					"cache-control": isImg ? "private, max-age=86400" : "no-store",
+				});
+				res.end(isImg ? out.body : "");
 			},
 		}),
 	);

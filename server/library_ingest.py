@@ -82,8 +82,11 @@ def hamming(a: str, b: str) -> int:
 
 
 # ---- 3: watermarks ------------------------------------------------------------------------------------------------
-def watermark_mask(rgb: np.ndarray) -> tuple[np.ndarray, list]:
-    """A mask (255 = paint over) of the watermark text in the picture, and what was read there."""
+def watermark_mask(rgb: np.ndarray, boxes: list | None = None) -> tuple[np.ndarray, list]:
+    """A mask (255 = paint over) of the watermarks in the picture, and what was read there. Text counts when it is
+    small and in a corner or the bottom band, or reads like a watermark; text in the scene (a sign, handwriting on
+    cards) does not (BIGDAY test, 2026-12-03: 「拍立得签到处」 and the guests' cards were painted out). The model's
+    boxes (signatures in script, logos, platform marks: what OCR does not read) are added."""
     h, w = rgb.shape[:2]
     k = min(1.0, 1600.0 / max(h, w))
     small = cv2.resize(rgb, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA) if k < 1 else rgb
@@ -96,17 +99,26 @@ def watermark_mask(rgb: np.ndarray) -> tuple[np.ndarray, list]:
         x1, y1 = pts.max(axis=0)
         bh = (y1 - y0) / h
         cx, cy = (x0 + x1) / 2 / w, (y0 + y1) / 2 / h
-        in_margin = (cy < 0.16 or cy > 0.84) or (cx < 0.12 or cx > 0.88)
-        looks = bool(WATERMARK_WORDS.search(str(text)))
-        if bh > 0.08 and not looks:      # big lettering: part of the scene
-            continue
-        if not (looks or (in_margin and bh < 0.06)):
+        corner = (cx < 0.3 or cx > 0.7) and (cy < 0.12 or cy > 0.88) and bh < 0.05
+        bottom = cy > 0.9 and bh < 0.035
+        looks = bool(WATERMARK_WORDS.search(str(text))) and bh < 0.08
+        if not (looks or corner or bottom):
             continue
         # The 小红书 mark is a red badge left of the words: widen to take it too.
         padx = (x1 - x0) * (0.6 if looks else 0.25) + 6
         pady = (y1 - y0) * 0.45 + 4
         cv2.rectangle(mask, (int(max(0, x0 - padx)), int(max(0, y0 - pady))), (int(min(w - 1, x1 + padx * 0.3)), int(min(h - 1, y1 + pady))), 255, -1)
         found.append(str(text)[:40])
+    for b in boxes or []:
+        try:
+            bx0, by0, bx1, by1 = (float(v) for v in b[:4])
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= bx0 < bx1 <= 1 and 0 <= by0 < by1 <= 1) or (bx1 - bx0) * (by1 - by0) > 0.12:
+            continue  # not a box, or too big to be a mark: leave the picture alone
+        px, py = (bx1 - bx0) * 0.12 * w, (by1 - by0) * 0.2 * h
+        cv2.rectangle(mask, (int(max(0, bx0 * w - px)), int(max(0, by0 * h - py))), (int(min(w - 1, bx1 * w + px)), int(min(h - 1, by1 * h + py))), 255, -1)
+        found.append("（模型框出的水印）")
     if found:
         mask = cv2.dilate(mask, np.ones((7, 7), np.uint8), iterations=1)
     return mask, found
@@ -184,7 +196,11 @@ def ask_model(runtime: Path, cfg: dict, tax: dict, im: Image.Image, hints: dict)
            '{"scene": 场景, "zone": 区域, "materials": [材质], "label": "元素+做法 的短标签，4 到 12 个字，例如 原木框架&缠绕式花艺",'
            ' "real_event": 真实做出来的婚礼现场(true/false), "render_or_ai": 效果图/渲染/AI 生成(true/false),'
            ' "cheap": 廉价感/塑料感/卡通感(true/false), "clean": 0-10 画面干净高级, "feasible": 0-10 能落地,'
-           ' "clear": 0-10 要借鉴的元素一眼看得清, "taste": 0-10 符合下面这家公司的审美}\n'
+           ' "clear": 0-10 要借鉴的元素一眼看得清, "taste": 0-10 符合下面这家公司的审美,'
+           ' "collage": 几张图拼在一起、或是带界面的截图(true/false), "overlay_text": 后期压在画面上的大标题或文案(true/false),'
+           ' "people_dominant": 人物占了画面主体、布置反而看不清(true/false),'
+           ' "watermarks": [[x0,y0,x1,y1], ...] 水印、平台标志、摄影师签名、logo 的位置（0 到 1 的比例，左上角为原点）；'
+           '画面里本来就有的招牌、手写卡片、指示牌不算，没有就给 []}\n'
            "场景只能是：" + "、".join(tax.get("scenes", [])) + "。\n区域只能从对应场景的表里选一个：" +
            json.dumps(zones, ensure_ascii=False) + "\n材质只能从这个表里选零到三个：" + "、".join(tax.get("materials", [])) + "\n")
     if hints.get("scene") or hints.get("zone") or hints.get("label"):
@@ -218,6 +234,8 @@ def score_of(t: dict) -> int:
     s = n("clean") * 2.5 + n("feasible") * 2.0 + n("clear") * 2.0 + n("taste") * 3.5
     if t.get("cheap") is True:
         s -= 25
+    if t.get("people_dominant") is True:
+        s -= 15
     return int(max(0, min(100, round(s))))
 
 
@@ -236,13 +254,18 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
     for (other,) in con.execute("SELECT phash FROM items WHERE phash IS NOT NULL"):
         if other and hamming(ph, other) <= 6:
             return {"file": path, "result": "duplicate"}
-    if min(sw, sh) < int(cfg["min_short"]):
-        status, reason = "rejected", "太小：短边 %d 像素（至少 %d）" % (min(sw, sh), int(cfg["min_short"]))
+    # The company's own past work is its standard of taste: smaller pictures are kept (upscaled), and nothing of it is
+    # turned away by score (the user, 2026-12-03: their cases are what the library is measured against).
+    own = job.get("source") == "往期案例"
+    min_short = int(cfg["min_short_case"] if own else cfg["min_short"])
+    if min(sw, sh) < min_short:
+        status, reason = "rejected", "太小：短边 %d 像素（至少 %d）" % (min(sw, sh), min_short)
         tags, score = {}, 0
     else:
         status, reason = "ok", ""
+        tags = ask_model(runtime, cfg, tax, im, job)
         rgb = np.asarray(im)
-        mask, words = watermark_mask(rgb)
+        mask, words = watermark_mask(rgb, tags.get("watermarks") if isinstance(tags.get("watermarks"), list) else None)
         if words:
             rgb = paint_out(rgb, mask)
             notes["watermark"] = words
@@ -253,16 +276,21 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
         if max(im.size) > int(cfg["max_long"]):
             k = int(cfg["max_long"]) / max(im.size)
             im = im.resize((round(im.size[0] * k), round(im.size[1] * k)), Image.LANCZOS)
-        tags = ask_model(runtime, cfg, tax, im, job)
         if tags.get("error"):
             status, reason = "pending", "没打上标签：" + tags["error"]
             score = 0
         else:
             score = score_of(tags)
-            if tags.get("render_or_ai") is True:
+            if own:
+                pass
+            elif tags.get("render_or_ai") is True:
                 status, reason = "rejected", "像效果图或 AI 图"
             elif tags.get("real_event") is False:
                 status, reason = "rejected", "不是真实的婚礼现场"
+            elif tags.get("collage") is True:
+                status, reason = "rejected", "几张图拼在一起或是截图"
+            elif tags.get("overlay_text") is True:
+                status, reason = "rejected", "画面上压着后期加的大字"
             elif score < int(cfg["min_score"]):
                 status, reason = "rejected", "分数低：%d（至少 %d）" % (score, int(cfg["min_score"]))
     scene = tags.get("scene") if tags.get("scene") in tax.get("scenes", []) else (job.get("scene") or "")
@@ -284,7 +312,7 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
     th = im.copy()
     th.thumbnail((520, 520))
     th.save(root / lib.SUBDIRS["t"] / (iid + ".jpg"), "JPEG", quality=82, optimize=True)
-    sub = {k: tags.get(k) for k in ("real_event", "render_or_ai", "cheap", "clean", "feasible", "clear", "taste") if k in tags}
+    sub = {k: tags.get(k) for k in ("real_event", "render_or_ai", "cheap", "clean", "feasible", "clear", "taste", "collage", "overlay_text", "people_dominant") if k in tags}
     now = int(time.time())
     con.execute("""INSERT OR REPLACE INTO items (id, phash, status, reason, scene, zone, materials, colors, label, score, sub,
         w, h, src_w, src_h, source, source_url, author, likes, notes, added_at, added_by, used, liked_by, updated_at)
@@ -295,6 +323,47 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
                  json.dumps(notes, ensure_ascii=False), now, job.get("added_by") or "", now))
     con.commit()
     return {"file": path, "result": status, "id": iid, "score": score, "reason": reason, "notes": notes}
+
+
+def retry_pending(con, runtime: Path, company: Path, cfg: dict, tax: dict, lock: Path, most: int = 50) -> int:
+    """Pictures kept as 待打标签 (the model did not answer: the gateway was restarting, say) are asked again."""
+    rows = con.execute("SELECT id, source, scene, zone, label FROM items WHERE status='pending' ORDER BY added_at LIMIT ?", (most,)).fetchall()
+    n = 0
+    for r in rows:
+        f = lib.lib_root(company) / lib.SUBDIRS["f"] / (r["id"] + ".jpg")
+        if not f.is_file():
+            continue
+        lock.touch()
+        im = load(str(f))
+        tags = ask_model(runtime, cfg, tax, im, {"scene": r["scene"], "zone": r["zone"], "label": r["label"]})
+        if tags.get("error"):
+            log("RETRY", r["id"], "still", tags["error"])
+            break  # the model is still away: try again next run
+        score = score_of(tags)
+        status, reason = "ok", ""
+        if r["source"] != "往期案例":
+            if tags.get("render_or_ai") is True:
+                status, reason = "rejected", "像效果图或 AI 图"
+            elif tags.get("real_event") is False:
+                status, reason = "rejected", "不是真实的婚礼现场"
+            elif tags.get("collage") is True:
+                status, reason = "rejected", "几张图拼在一起或是截图"
+            elif tags.get("overlay_text") is True:
+                status, reason = "rejected", "画面上压着后期加的大字"
+            elif score < int(cfg["min_score"]):
+                status, reason = "rejected", "分数低：%d（至少 %d）" % (score, int(cfg["min_score"]))
+        scene = tags.get("scene") if tags.get("scene") in tax.get("scenes", []) else (r["scene"] or "")
+        zones = tax.get("zones", {}).get(scene) or []
+        zone = tags.get("zone") if tags.get("zone") in zones else (r["zone"] if r["zone"] in zones else "")
+        mats = [m for m in (tags.get("materials") or []) if m in tax.get("materials", [])][:3]
+        sub = {k: tags.get(k) for k in ("real_event", "render_or_ai", "cheap", "clean", "feasible", "clear", "taste", "collage", "overlay_text", "people_dominant") if k in tags}
+        con.execute("UPDATE items SET status=?, reason=?, scene=?, zone=?, materials=?, label=?, score=?, sub=?, updated_at=? WHERE id=?",
+                    (status, reason, scene, zone, json.dumps(mats, ensure_ascii=False), str(tags.get("label") or r["label"] or "")[:40], score,
+                     json.dumps(sub, ensure_ascii=False), int(time.time()), r["id"]))
+        con.commit()
+        log("RETRY", r["id"], status, score, reason)
+        n += 1
+    return n
 
 
 def run_once(runtime: Path, company: Path) -> int:
@@ -329,6 +398,7 @@ def run_once(runtime: Path, company: Path) -> int:
             job["finished"] = int(time.time())
             (done / jp.name).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
             jp.unlink(missing_ok=True)
+        n += retry_pending(con, runtime, company, cfg, tax, lock)
     finally:
         con.close()
         lock.unlink(missing_ok=True)

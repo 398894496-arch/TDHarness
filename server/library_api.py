@@ -91,7 +91,7 @@ def config(runtime: Path) -> dict:
         c = json.loads((Path(runtime) / "library.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         c = {}
-    out = {"min_short": 720, "target_short": 1080, "max_long": 2400, "min_score": 60, "model": "",
+    out = {"min_short": 720, "min_short_case": 480, "target_short": 1080, "max_long": 2400, "min_score": 70, "model": "",
            "esrgan": "", "aesthetic_file": "", "python": ""}
     if isinstance(c, dict):
         out.update({k: v for k, v in c.items() if k in out})
@@ -136,18 +136,21 @@ def _lab(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
     return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
 
 
-def color_share(colors: list, swatch_hex: str, near: float = 22.0) -> float:
-    """How much of a picture (its measured colours, [{hex, share}]) is near the swatch (CIE76 distance)."""
-    s = _lab(_hex_rgb(swatch_hex))
-    total = 0.0
+def swatch_shares(colors: list, swatches: list) -> dict:
+    """How much of a picture (its measured colours, [{hex, share}]) goes to each swatch: every measured colour counts
+    for the swatch nearest to it (CIE76 in Lab), so 白 and 浅粉 or 白 and 米 are told apart rather than both matching."""
+    sw = [(c["name"], _lab(_hex_rgb(c["hex"]))) for c in swatches if isinstance(c, dict) and str(c.get("hex", "")).startswith("#")]
+    out: dict = {}
+    if not sw:
+        return out
     for c in colors or []:
         try:
             l = _lab(_hex_rgb(str(c.get("hex", ""))))
         except (ValueError, TypeError):
             continue
-        if math.dist(s, l) <= near:
-            total += float(c.get("share") or 0)
-    return total
+        name = min(sw, key=lambda s: math.dist(s[1], l))[0]
+        out[name] = out.get(name, 0.0) + float(c.get("share") or 0)
+    return out
 
 
 # ---- reading -------------------------------------------------------------------------------------------------------
@@ -166,6 +169,7 @@ def _row(r: sqlite3.Row, login: str = "", full: bool = False) -> dict:
 
 
 def facets(con: sqlite3.Connection, tax: dict, role: str) -> dict:
+    """The tags and counts; inbox / pictures: where downloads go and where kept pictures are, company-relative."""
     counts = {"scene": {}, "zone": {}, "material": {}}
     total = 0
     for r in con.execute("SELECT scene, zone, materials FROM items WHERE status='ok'"):
@@ -177,7 +181,8 @@ def facets(con: sqlite3.Connection, tax: dict, role: str) -> dict:
             counts["material"][m] = counts["material"].get(m, 0) + 1
     by = {s: n for s, n in con.execute("SELECT status, COUNT(*) FROM items GROUP BY status")}
     return {"ok": True, "taxonomy": tax, "counts": counts, "total": total, "rejected": by.get("rejected", 0),
-            "pending": by.get("pending", 0), "admin": role in ADMIN_ROLES}
+            "pending": by.get("pending", 0), "admin": role in ADMIN_ROLES,
+            "inbox": LIB_DIR + "/收件", "pictures": LIB_DIR + "/" + SUBDIRS["f"]}
 
 
 def list_items(con: sqlite3.Connection, tax: dict, p: dict, login: str, role: str) -> dict:
@@ -203,11 +208,10 @@ def list_items(con: sqlite3.Connection, tax: dict, p: dict, login: str, role: st
     mats = [str(m) for m in (p.get("materials") or []) if m]
     if mats:
         rows = [r for r in rows if all(m in json.loads(r["materials"] or "[]") for m in mats)]
-    want = [s for s in (p.get("colors") or []) if s]
+    want = [str(s) for s in (p.get("colors") or []) if s]
     if want:
-        sw = {c["name"]: c["hex"] for c in tax.get("colors", []) if isinstance(c, dict)}
-        hexes = [sw.get(w, w) for w in want if sw.get(w, w).startswith("#")]
-        rows = [r for r in rows if all(color_share(json.loads(r["colors"] or "[]"), h) >= 0.15 for h in hexes)]
+        swatches = tax.get("colors", [])
+        rows = [r for r in rows if all(swatch_shares(json.loads(r["colors"] or "[]"), swatches).get(w, 0) >= 0.15 for w in want)]
     total = len(rows)
     off = max(0, int(p.get("offset") or 0))
     lim = min(120, max(1, int(p.get("limit") or 60)))
