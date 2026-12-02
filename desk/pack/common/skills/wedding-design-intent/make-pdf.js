@@ -21,7 +21,9 @@
 //   "palette": { "colors": [{ "hex": "#2f3b26", "label": "可省" }], "photos": ["…"] },
 //   "layout":  { "photo": "…/site.jpg", "note": "可省" },
 //   "pages":   [ { "groups": [ { "title": "指引参考", "items": [{ "image": "…/1.jpg", "label": "指示标识" }] },
-//                              { "title": "签到参考", "items": [ … ] } ] } ],
+//                              { "title": "签到参考", "items": [ … ] } ] },
+//                { "subtitle": "大型拱门架构", "groups": [ { "title": "设计方向", "items": [ … ] } ] },   ← one direction, named top right
+//                { "divider": "· 主仪式区设计元素" } ],                                                   ← a section page
 //   "end":     { "qr": "…/qr.png" }
 // }
 // Prints PDF_OK=<out> pages=<n> (TDH_PDF_HTML_ONLY=1: HTML_OK=<html> pages=<n>, nothing printed).
@@ -90,8 +92,9 @@ function pages(spec) {
   const lay = spec.layout || {};
   if (isPic(lay.photo)) out.push(frame(spec, '<h2 class="ptitle">场地布局</h2><div class="layout">' + img(lay.photo) + (lay.note ? "<p>" + esc(lay.note) + "</p>" : "") + "</div>"));
   for (const pg of Array.isArray(spec.pages) ? spec.pages : []) {
-    const gs = (pg.groups || []).map(group).filter(Boolean).slice(0, 2);
-    if (gs.length) out.push(frame(spec, '<div class="refs n' + gs.length + '">' + gs.join("") + "</div>"));
+    if (pg && typeof pg.divider === "string" && pg.divider.trim()) { out.push(frame(spec, '<div class="divider">' + esc(pg.divider) + "</div>")); continue; }
+    const gs = ((pg && pg.groups) || []).map(group).filter(Boolean).slice(0, 2);
+    if (gs.length) out.push(frame(spec, (pg.subtitle ? '<div class="sub">' + esc(pg.subtitle) + "</div>" : "") + '<div class="refs n' + gs.length + '">' + gs.join("") + "</div>"));
   }
   const e = spec.end || {};
   out.push(frame(spec, '<div class="end">' + (img(e.qr, "qr") || "") + "</div>", "is-end"));
@@ -155,6 +158,9 @@ figcaption { text-align: center; font-size: 22px; color: #333; padding-top: 14px
 .group h3 { font-size: 34px; font-weight: 500; margin: 0 0 30px; letter-spacing: 2px; }
 .group .row { max-height: 700px; }
 .end { flex: 1; display: flex; align-items: center; justify-content: center; }
+.divider { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 30px; letter-spacing: 6px; color: #555; }
+main { position: relative; }
+.sub { position: absolute; right: 20px; top: 26px; font-size: 24px; letter-spacing: 4px; color: #777; }
 .end .qr { width: 220px; height: 220px; object-fit: contain; }
 `;
 }

@@ -29,6 +29,8 @@ const spec = {
     { groups: [{ title: "指引参考", items: [{ image: P[3], label: "指示标识" }, { image: P[4], label: "·原木迎宾牌" }] }, { title: "签到参考", items: [{ image: P[5], label: "签到唱片" }] }] },
     { groups: [{ title: "仪式参考", items: P.concat(P).map((p, i) => ({ image: p, label: "元素" + i })) }] },
     { groups: [{ title: "空的", items: [{ image: path.join(tmp, "missing2.jpg"), label: "x" }] }] },
+    { divider: "· 主仪式区设计元素" },
+    { subtitle: "大型拱门架构", groups: [{ title: "设计方向", items: [{ image: P[6], label: "白色拱门" }] }] },
   ],
   end: { qr: pic("qr") },
 };
@@ -37,12 +39,13 @@ const out = execFileSync(process.execPath, [path.join(DIR, "make-pdf.js"), path.
   { env: Object.assign({}, process.env, { TDH_PDF_HTML_ONLY: "1" }), encoding: "utf8" });
 const m = /HTML_OK=(.+) pages=(\d+)/.exec(out);
 assert.ok(m, out);
-assert.strictEqual(Number(m[2]), 6, "cover, 新人资讯, 配色方案, two reference pages, end; no site photo, no empty page");
+assert.strictEqual(Number(m[2]), 8, "cover, 新人资讯, 配色方案, two reference pages, a section page, a direction page, end; no site photo, no empty page");
 const html = fs.readFileSync(m[1], "utf8");
 assert.ok(html.includes("@page { size: 1920px 1080px"), "landscape 16:9 pages");
 assert.ok(!html.includes("<script>x</script>") && html.includes("&lt;script&gt;x&lt;/script&gt;"), "text stays text");
 assert.ok(html.includes("<figcaption>·指示标识</figcaption>") && html.includes("<figcaption>·原木迎宾牌</figcaption>"), "one ·label under each picture, never two dots");
-assert.strictEqual((html.match(/<h3>/g) || []).length, 3, "group titles: 指引参考, 签到参考, 仪式参考");
+assert.strictEqual((html.match(/<h3>/g) || []).length, 4, "group titles: 指引参考, 签到参考, 仪式参考, 设计方向");
+assert.ok(html.includes('<div class="divider">· 主仪式区设计元素</div>') && html.includes('<div class="sub">大型拱门架构</div>'), "a section page; a direction named top right");
 const ceremony = html.slice(html.indexOf("<h3>仪式参考</h3>"));
 assert.strictEqual((ceremony.slice(0, ceremony.indexOf("</section>")).match(/<figure>/g) || []).length, 6, "at most six pictures in a group");
 assert.ok(!html.includes("missing") && !html.includes("no-site") && !html.includes(">bad<"), "what is not there is left out, not invented");
@@ -50,7 +53,7 @@ for (const s of ["studio.example", "est 2000", "STUDIO", "<span>wedding</span>"]
 const js = fs.readFileSync(path.join(DIR, "make-pdf.js"), "utf8");
 assert.ok(!/bigday|big day|一通达|壹通达|廣州|珠海/i.test(js), "no company in the script");
 const skill = fs.readFileSync(path.join(DIR, "SKILL.md"), "utf8");
-for (const s of ["设计意向是什么", "视觉方向确认书", "只用真实照片", "不用 AI 生成", "元素短标签", "按区域组织", "不放座位图", "一定是 PDF", "make-pdf.js", "审美档案", "不要把案例 PDF 渲染成图片"]) {
+for (const s of ["设计意向是什么", "视觉方向确认书", "只用真实照片", "不用 AI 生成", "元素短标签", "按区域组织", "不放座位图", "方向", "一定是 PDF", "make-pdf.js", "审美档案", "不要把案例 PDF 渲染成图片"]) {
   assert.ok(skill.includes(s), "the skill says: " + s);
 }
 fs.rmSync(tmp, { recursive: true, force: true });
