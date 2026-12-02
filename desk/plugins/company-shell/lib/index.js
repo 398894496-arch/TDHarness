@@ -1848,7 +1848,7 @@ export function runOpencliAction(args) {
 				hint: "TDH 更新带来了新版扩展，浏览器还在用旧的。带用户刷新一次，再调用 action=doctor 确认。" };
 		}
 		return { ...base, ok: false, status: "extension-missing", extensionDir: st.extensionDir || "", guide: opencliInstallGuide(st.extensionDir, st.platform),
-			hint: "带用户一步一步装：每次只说一步，等用户回复做完了再说下一步。装好后再调用一次 action=doctor 确认连上。还连不上：请用户确认 Chrome 开着，在扩展列表里点 OpenCLI 的刷新按钮，或关掉 Chrome 再打开。" };
+			hint: "先问一句他 Chrome 里是不是已经有 OpenCLI 扩展：有的话（常见于 TDH 刚更新过），请他在 chrome://extensions 点 OpenCLI 右下角的刷新按钮，再调用 action=doctor；没有再带他一步一步装：每次只说一步，等用户回复做完了再说下一步。装好后再调用一次 action=doctor 确认连上。还连不上：请用户确认 Chrome 开着，在扩展列表里点 OpenCLI 的刷新按钮，或关掉 Chrome 再打开。" };
 	}
 	if (action === "doctor") {
 		const r = spawnOpencli(bin, ["doctor"], { encoding: "utf8", timeout: 30000, cwd });

@@ -4410,7 +4410,10 @@ window.__ModuleLoader__.load({
 				React.createElement("p", null, "连上以后，助手能用你自己的 Chrome（你已经登录的小红书、Instagram 等）帮你查资料。每台电脑只要装一次。"),
 				// The easy way first, for people who rarely touch settings: the store page, one 「添加至 Chrome」. Most computers
 				// here cannot open the store; for them the four steps below.
-				React.createElement("p", null, "最简单：点「从应用商店添加」，在打开的页面点「添加至 Chrome」。页面打不开，就按下面四步装。"),
+				// Someone whose extension is already there (only the bridge behind it restarted, after an update): the
+				// refresh button, not the install steps (BIGDAY 2026-12-02: 「我本机本来就有openCLI 重新检查他还是说连不上」).
+				React.createElement("p", null, React.createElement("b", null, "已经装过 OpenCLI 扩展？"), "在 Chrome 打开 chrome://extensions，点 OpenCLI 右下角的刷新按钮（圆形箭头），再回来点「重新检查」。"),
+				React.createElement("p", null, "还没装：最简单是点「从应用商店添加」，在打开的页面点「添加至 Chrome」。页面打不开，就按下面四步装。"),
 				React.createElement("div", { className: "cs-browser-btns", style: { marginBottom: "6px" } },
 					btn("从应用商店添加", function () { window.open("https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk", "_blank"); }, true)),
 				React.createElement("ol", null,

@@ -233,17 +233,23 @@ extension App {
     startDesk()
   }
 
-  // company-operator-update-v1：工作台打开以后（已登录，有令牌）在后台查一次这家有没有新版包，之后每 6 小时一次；有就下载、
-  // 校验后放到 pack.next，下次进这家时换上（OpUpdate）。不弹窗，不打断正在用的这家。
+  // company-operator-update-v1：工作台打开以后（已登录，有令牌）在后台查一次这家有没有新版包，之后每 30 分钟一次（原来 6 小时：
+  // 客户那边发了版，运营版要等半天才看到，BIGDAY 2026-12-02）；有就下载、校验后放到 pack.next，下次进这家时换上（OpUpdate）。
+  // 不弹窗，不打断正在用的这家。查的只是很小的 version.json，有新版才下载。
   func operatorWatchUpdates() {
     guard opSite != nil else { return }
     opUpdateTimer?.invalidate()
     // 晚一点再查：先让工作台的页面加载完，下载不和它抢带宽。
-    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.operatorCheckUpdate() }
-    opUpdateTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.operatorCheckUpdate() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.operatorCheckUpdate(tries: 20) }
+    opUpdateTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in self?.operatorCheckUpdate() }
   }
 
-  func operatorCheckUpdate() {
+  func operatorCheckUpdate(tries: Int = 0) {
+    // 进门后 15 秒还没登录好（没有令牌）：每 15 秒再看一次，别把这次进门的检查丢掉（原来要等下一轮定时）。
+    if opSite != nil, !tokenPresent(), tries > 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.operatorCheckUpdate(tries: tries - 1) }
+      return
+    }
     guard let s = opSite, !opUpdating, tokenPresent() else { return }
     opUpdating = true
     DispatchQueue.global(qos: .utility).async {

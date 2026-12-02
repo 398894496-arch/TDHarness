@@ -45,7 +45,11 @@ function cliVersion() {
 // the same folder on every update — a newer extension is copied over it and Chrome only needs its reload button.
 function extensionHome() {
   const src = bundledExtension();
-  const dst = path.join(String(process.env.TDH_OPENCLI_HOME || os.homedir()), HOME_DIR, "opencli");
+  // The person's real home: the operator app runs each site with HOME set to that site's own folder, which is not
+  // where a person looks for 「TDH浏览器扩展」 (BIGDAY 2026-12-02: the card showed …/TDH运营/c-…/home/TDH浏览器扩展).
+  let home = "";
+  try { home = os.userInfo().homedir; } catch { home = os.homedir(); }
+  const dst = path.join(String(process.env.TDH_OPENCLI_HOME || home), HOME_DIR, "opencli");
   if (!src) return { dir: fs.existsSync(path.join(dst, "manifest.json")) ? dst : "", version: manifestVersion(dst), copied: false };
   const want = manifestVersion(src);
   let copied = false;
