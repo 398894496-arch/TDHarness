@@ -5,6 +5,7 @@
 //
 //   node opencli-remote.js <opencli args...>     one OpenCLI command on the person's computer
 //   node opencli-remote.js --tdh-status          that computer's browser connection, as JSON (opencli-local.js status())
+//   node opencli-remote.js --tdh-open <url>      company-chrome-only-v1: show the person that page in their own Chrome
 "use strict";
 const http = require("http");
 
@@ -32,12 +33,13 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   const timeoutMs = Number(process.env.TDH_OPENCLI_TIMEOUT_MS) || 120000;
   const status = args.length === 1 && args[0] === "--tdh-status";
-  call(status ? "status" : "run", status ? [] : args, timeoutMs).then(({ status: code, json }) => {
+  const open = args.length === 2 && args[0] === "--tdh-open";
+  call(status ? "status" : open ? "open" : "run", status ? [] : open ? [args[1]] : args, open ? 30000 : timeoutMs).then(({ status: code, json }) => {
     if (code !== 200) {
       process.stderr.write((json.hint || json.error || "转到你电脑上的 OpenCLI 没成功") + "\n");
       process.exit(code === 409 ? 3 : 1);
     }
-    if (status) { process.stdout.write(JSON.stringify(json.status || {}) + "\n"); process.exit(0); }
+    if (status || open) { process.stdout.write(JSON.stringify(json.status || {}) + "\n"); process.exit(open && !(json.status && json.status.ok) ? 2 : 0); }
     if (json.stdout) process.stdout.write(json.stdout);
     if (json.stderr) process.stderr.write(json.stderr);
     process.exit(Number.isInteger(json.code) ? json.code : 1);

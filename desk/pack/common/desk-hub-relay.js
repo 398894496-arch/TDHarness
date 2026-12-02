@@ -369,6 +369,8 @@ async function localJob(job) {
   // shareRoot: where the company share is on THIS computer, so the agent on the server can have a download land in
   // the person's folder there (D:\dsh\company\<rest> on the server is <shareRoot>\<rest> here).
   if (job.op === "status") return { id: job.id, code: 0, status: Object.assign(await local.status(), { shareRoot: localShare([]) }) };
+  // company-chrome-only-v1: a page the agent shows the person opens in their Chrome here.
+  if (job.op === "open") { const o = local.openUrl(job.argv[0]); process.stdout.write("OPEN_URL " + (o.ok ? (o.chrome ? "chrome" : "system") : o.why) + "\n"); return { id: job.id, code: o.ok ? 0 : 2, status: o }; }
   const ok = local.remoteAllowed(job.argv);
   if (!ok.ok) {
     process.stdout.write("OPENCLI_REFUSED " + ok.why + "\n");
@@ -406,8 +408,24 @@ function opencliRoute(req, res) {
     try {
       if (op === "status") { answerJson(res, Object.assign({ where: "relay" }, await local.status())); return; }
       if (op === "reveal") { answerJson(res, local.reveal()); return; }
+      if (op === "install-chrome") { answerJson(res, local.installChrome({ force: true })); return; }
       answerJson(res, { ok: false, why: "op" });
     } catch (e) { answerJson(res, { ok: false, state: "error", why: String((e && e.message) || e) }); }
+  });
+}
+
+// company-chrome-only-v1: the page's links (window.open) open in this computer's Chrome.
+function openUrlRoute(req, res) {
+  if (req.method !== "POST" || req.headers["x-tdh-local"] !== "1" || !ownPage(req)) { req.resume(); res.writeHead(403); res.end("forbidden"); return; }
+  const c = []; let n = 0;
+  req.on("data", (x) => { n += x.length; if (n <= 16384) c.push(x); });
+  req.on("end", () => {
+    let url = "";
+    try { url = String(JSON.parse(Buffer.concat(c).toString("utf8")).url || ""); } catch {}
+    if (!local || n > 16384) { answerJson(res, { ok: false, why: "off" }); return; }
+    const o = local.openUrl(url);
+    process.stdout.write("OPEN_URL " + (o.ok ? (o.chrome ? "chrome" : "system") : o.why) + "\n");
+    answerJson(res, o);
   });
 }
 
@@ -415,6 +433,7 @@ const srv = http.createServer((req, res) => {
   if (!hostOk(req)) { res.writeHead(403); res.end("forbidden"); return; }
   if (req.url === "/_tdh/reveal") { revealRoute(req, res); return; }
   if (req.url === "/company/opencli/local") { opencliRoute(req, res); return; }
+  if (req.url === "/company/open-url") { openUrlRoute(req, res); return; }
   if (req.method === "POST" && req.url === "/company/erp/where") { erpWhere(req, res); return; }
   const pathOnly = String(req.url || "").split("?")[0];
   if (req.method === "POST" && pathOnly === "/tdh/shot") { shotRoute(req, res); return; }
@@ -458,4 +477,6 @@ srv.on("upgrade", (req, sock, head) => {
 srv.listen(PORT, "127.0.0.1", () => {
   process.stdout.write("RELAY_LISTEN=" + srv.address().port + "\n");
   localLoop().catch(() => {});
+  // company-chrome-only-v1: a computer without Chrome gets it (the user: 「新用户默认下载chrome」).
+  if (local) { try { const c = local.ensureChromeAtStart(); process.stdout.write("CHROME " + c.state + "\n"); } catch {} }
 });

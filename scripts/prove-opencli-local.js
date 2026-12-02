@@ -60,6 +60,7 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
   ok("extension: ~/TDH浏览器扩展/opencli, copied again only on a new version, same folder");
 
   // 1b. the connection
+  let st0;
   for (const [fake, state] of [["missing", "extension-missing"], ["connected", "connected"], ["outdated", "extension-outdated"], ["old", "extension-missing"]]) {
     process.env.FAKE_DOCTOR = fake;
     const st = await L.status();
@@ -137,6 +138,32 @@ const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"))
   assert.ok(pub.includes("company-opencli-fetch-auto-v1") && pub.includes("'fetch-opencli.ps1'"), "publish fetches OpenCLI once");
   assert.ok(!/[^\x09\x0a\x0d\x20-\x7e]/.test(pub), "publish-site-update.ps1 stays ASCII");
   ok("relay, opencli.cmd, hub, tool, 今天 card, publish");
+
+  // 4. company-chrome-only-v1: pages the person is shown open in their Chrome; the sidebar browser is off.
+  const fakeChrome = path.join(tmp, "Google Chrome.app");
+  fs.mkdirSync(fakeChrome);
+  process.env.TDH_CHROME_PATH = fakeChrome;
+  assert.strictEqual(L.chromePath(), fakeChrome);
+  assert.strictEqual(L.webUrl("javascript:alert(1)"), "");
+  assert.strictEqual(L.webUrl("file:///etc/passwd"), "");
+  assert.strictEqual(L.webUrl("https://u:p@x.com/"), "", "no credentials in a link");
+  assert.strictEqual(L.webUrl("https://www.xiaohongshu.com/explore?q=婚礼"), "https://www.xiaohongshu.com/explore?q=%E5%A9%9A%E7%A4%BC");
+  assert.ok(!L.openUrl("file:///etc/passwd").ok, "only web addresses are opened");
+  st0 = await L.status();
+  assert.strictEqual(st0.chrome, true, "status says Chrome is there");
+  process.env.TDH_CHROME_PATH = path.join(tmp, "nope");
+  assert.strictEqual((await L.status()).chrome, false, "and when it is not");
+  for (const os2 of ["mac", "win"]) {
+    const ov = src("desk/pack/" + os2 + "/home/profiles/web/overlay.yml");
+    assert.ok(/- id: ui-sidebar-browser\n  disabled: true/.test(ov), os2 + " overlay: the sidebar browser is off");
+  }
+  for (const s of ["function installChromeLinks()", "window.open = function", 'fetch("/company/open-url"', "installChromeLinks();", '"安装 Chrome"']) assert.ok(client.includes(s), "card/links: " + s);
+  for (const s of ['path: "/company/open-url"', "openInPersonsChrome(url)", "chromeShown.add(url)", "lm.ensureChromeAtStart()", 'op === "install-chrome"']) assert.ok(shell.includes(s), "kernel: " + s);
+  for (const s of ['req.url === "/company/open-url"', 'job.op === "open"', "local.ensureChromeAtStart()", 'op === "install-chrome"']) assert.ok(relay.includes(s), "relay: " + s);
+  assert.ok(hubSrc.includes('b.op === "open"'), "hub: open");
+  const lsrc = src("desk/pack/common/opencli-local.js");
+  assert.ok(/O=Google LLC/.test(lsrc) && /TeamIdentifier=EQHXZ8M8AV/.test(lsrc), "only an installer signed by Google is run");
+  ok("Chrome: found, web addresses only, the sidebar browser off, links and sidebar_open to the person's Chrome, signed install");
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log("OPENCLI_LOCAL_PROVE_OK=1");
