@@ -214,6 +214,9 @@ jobs:
       - name: TDH's login for ERPNext on any server, read from its install (company-erp-site-v1)
         if: runner.os == 'Linux'
         run: python3 scripts/prove-erp-site.py
+      - name: ERPNext's roles follow TDH's roster (company-erp-follow-v1)
+        if: runner.os == 'Linux'
+        run: python3 scripts/prove-erp-follow.py
       - name: The chat's files onto the company disk, by kind (company-chat-archive-v1)
         if: runner.os == 'Linux'
         run: python3 scripts/prove-chat-archive.py

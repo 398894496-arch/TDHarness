@@ -91,10 +91,15 @@ def load_roster() -> dict:
     return data
 
 
+# company-erp-follow-v1: a roster change reaches ERPNext's users soon, not at the next ten-minute round.
+ERP_WAKE = threading.Event()
+
+
 def save_roster(data: dict) -> None:
     ROSTER.parent.mkdir(parents=True, exist_ok=True)
     ROSTER.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     secure_folders_soon()
+    ERP_WAKE.set()
 
 
 # Who can open what on the company share follows the roster and the share accounts
@@ -3028,11 +3033,13 @@ def erp_sync_loop() -> None:
     time.sleep(float(os.environ.get("TDH_ERP_SYNC_DELAY") or 30))
     every = float(os.environ.get("TDH_ERP_SYNC_EVERY") or 600)
     while True:
+        ERP_WAKE.clear()
         try:
             erp_sync_once()
         except Exception as exc:  # noqa: BLE001 - ERPNext may be down; the next round tries again
             sys.stderr.write("people-api erp-sync failed %s\n" % type(exc).__name__)
-        time.sleep(every)
+        if ERP_WAKE.wait(every):
+            time.sleep(5)       # the admin's next edits of the same change come in one round
 
 
 _ASSIST_MU = threading.Lock()
