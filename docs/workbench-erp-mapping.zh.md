@@ -135,26 +135,27 @@ ERPNext 规定商机必须挂一个往来方，所以每条机会都配一条自
 - `tags`、`colors`、`price_note`、`video`、`music` 是多行文字（Small Text），不受 140 字的限制（company-workbench-cases-v2）。
 - 第一版建的 TDH Case 没有 `video`、`music`，标签、颜色是 Data。`setup`（安装脚本会跑）发现旧单据时就地补齐：缺的字段加在图片子表前面，Data 改成 Small Text；别的字段、顺序和已有记录不动，第二次跑什么都不改。图片子表补 `src`。
 
-### 案例的导入（`--only case`）
+### 案例的导入（`--only case`，company-workbench-cases-v3）
 
-站点配置 `import.case`：
+旧系统的案例导出是一个 JSON（`{"meta", "dicts", "cases"}`），图片另外下载到 `<photos>/<案例 id>/<链接里的文件名>`。站点配置 `import.case`：
 
 | 键 | 意思 |
 |---|---|
-| `file` | 表：`.csv`（一行一个案例），或 `.json`（对象数组） |
-| `id` | 旧系统的案例 id 那一列（每条记成 `src = yowed:<id>`） |
-| `columns` | 列名 → 字段：`title`、`kind`、`tags`、`colors`、`hotel`、`price`、`price_note`、`description`、`venue_note`、`story`、`video`、`music`、`published` |
-| `images` | 图片那一列：`|`、`;` 或换行隔开；可以是 `photos` 下的相对路径，也可以是 http(s) 链接（导入时下载）；JSON 里可以是数组。这一列空着时，读 `photos/<案例id>/` 文件夹里的图（按文件名排序） |
-| `cover` | 封面那一列（可选）；没有就用第一张 |
-| `photos` | 图片目录 |
-| `thumbs` | 小图目录（可选）：`<图片相对路径>.jpg`。没有就用 Pillow 现做 640px 的；服务器没装 Pillow，就在 Mac 上先做好（`sips -Z 640`），否则网格里直接显示原图 |
+| `file`、`rows`、`id` | JSON 文件、案例列表的键、案例 id 的键（每条记成 `src = yowed:<id>`） |
+| `columns` | 旧键 → 字段：`title`、`kind`（类型 `{name}`）、`tags`（标签 `[{name}]`）、`colors`（颜色 `[{name, hex}]`）、`hotel`、`price`、`price_note`、`description`、`venue_note`、`story`（故事纯文字）、`music`、`published`（创建日期）。对象取 `name`，数组用逗号连起来 |
+| `images` + `image_url` | 图片列表和原图链接的键（按旧系统的顺序）；`story_images` 故事里的图接在后面 |
+| `cover` | 封面依次试的键（`coverOriginal`、`cover`）；封面不在图片列表里时也是一个文件 |
+| `videos` + `video_url` | 视频只存链接（换行分隔），详情里显示成「打开视频」 |
+| `dicts` + `dict_keys` | 筛选的字典：类型 `orderTypes`、标签 `labels`、颜色 `colors`（带色值），写进 `runtime/workbench-case-dicts.json` |
+| `photos` | 图片下载到哪 |
 
-- 标签、颜色：`,，、;；|` 和换行都算分隔，去重后用逗号存。
-- 价格：纯数字进 `price`；写成文字的（「5-8万」「面议」）放进 `price_note` 前面。
-- 日期：认 `2025-03-08`、`2025/3/8`、`2025年3月8日`。
-- 视频：只留 http(s) 链接，多个换行存。
-- 重复跑：按 `src` 找到已经导过的案例，只补空字段；图片按 `src`（相对路径或链接）判断，已经传过的不再传，新的接在后面，每 10 张存一次（中途断了，重跑从断的地方接着传）。每 20 个案例在 stderr 打一行进度。
-- 撤回：`undo --only case --yes` 只删导入的（`src` 以 `yowed:` 开头），手动加的不动。
+- **图片不进 ERPNext 的文件表**：导入把每张图复制到公司盘的案例图库 `<公司盘>/_cases/<案例名>_<id 前 8 位>/<文件名>`（站点配置 `case_library`，默认 `_cases`；复制而不是硬链接，所以继承公司盘的权限：员工只读、管理员能改），小图（640px JPEG）放在 `_cases/_small/<同一个文件夹>/`。单据和图片子表里只存 `lib:<相对路径>`；ERPNext 只把 `/files/…` 和 http 链接挂成附件，`lib:` 不会进它的 File 表。人员服务的取图接口按 `lib:` 从图库读文件，路径出了图库一律拒绝。
+- **小图要 Pillow**：用有 Pillow 的 Python 跑导入（服务器上是 `D:\dsh\ocr-venv\Scripts\python.exe`）。没有 Pillow 也能导，只是没有小图，网格直接显示原图；以后用有 Pillow 的 Python 再跑一次就补上。
+- **可以边下边导**：还没下载完的图记为「等下载」，不报错；再跑一次时按旧系统的顺序插到该在的位置，已经复制过的不再复制，文件夹不变。封面只在还是导入设的（空的或 `lib:`）时才跟着换，管理员自己换的封面不动。
+- 别的规则照旧：重复跑只补空字段，不改后来动过的；标签、颜色去重后用逗号存；价格写成文字的放进价格说明；`undo --only case --yes` 只删导入的案例（图库里的文件留着，再导会复用）。
+- 每 20 个案例在 stderr 打一行进度（`CASE_PROGRESS`）。
+
+**筛选的取值**：案例页的类型、标签、颜色 = 字典里的值（按旧系统的顺序）+ 案例里实际出现、字典没有的值（用得多的在前）。没有字典时用站点配置里的 `case_kinds` / `case_tags` / `case_colors`（婚庆的配置里已经不写死）。颜色的色值取字典的。
 
 案例列表一页 50 个，往下滚接着加载；「我的收藏」和「排序」由服务器按全部案例算。
 

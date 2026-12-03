@@ -6,6 +6,8 @@ from __future__ import annotations
 import csv
 import json
 import shutil
+import struct
+import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -13,6 +15,15 @@ HERE = Path(__file__).resolve().parent
 SCFG = HERE.parent / "schedule" / "wedding.json"
 NOW = datetime.now().replace(microsecond=0)
 JPEG = bytes.fromhex("ffd8ffe000104a46494600010100000100010000ffd9")
+
+
+def png(w: int, h: int, rgb: tuple) -> bytes:
+    """A real (tiny, one colour) PNG, so Pillow can make a small copy of it."""
+    def chunk(t, data):
+        return struct.pack(">I", len(data)) + t + data + struct.pack(">I", zlib.crc32(t + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw))
+            + chunk(b"IEND", b""))
 
 
 def d(n: int, fmt: str = "%Y-%m-%d") -> str:
@@ -80,19 +91,30 @@ def make_export(src: Path, cfg: dict) -> None:
         {"订单ID": "W3", "宴会场地": "没有日期的", "客户姓名": "庚", "订单状态": "意向收集中", "服务状态": "服务中"},
         {"订单ID": "W4", "宴会日期": d(-50), "宴会场地": "表里已有", "新娘": "表娘", "新郎": "表郎", "订单状态": "订单完成", "服务状态": "服务中"},
     ])
-    c = imp["case"]                                     # the showcase: pictures listed (one missing), or a folder per case
-    write_csv(src / c["file"], list(c["columns"]) + [c["id"], c["images"], c["cover"]], [
-        {"案例ID": "C1", "标题": "花园仪式", "案例类型": "婚礼", "标签": "户外婚礼、森系|草坪", "颜色": "绿色,白色", "酒店": "花园酒店", "价格": "68000",
-         "价格说明": "含花艺", "故事": "两个人在花园里认识。", "视频链接": "https://v.example/1 https://v.example/2", "音乐": "示例曲目",
-         "图片": "C1/1.jpg|C1/2.jpg|C1/不在.jpg", "封面": ""},
-        {"案例ID": "C2", "标题": "城市晚宴", "案例类型": "婚礼", "标签": "晚宴", "颜色": "红色", "价格": "5-8万", "发布日期": "2025年3月8日", "图片": ""},
-    ])
-    for rel in ("C1/1.jpg", "C1/2.jpg", "C2/a.jpg"):
+    # the showcase, in the old system's export shape: two cases (C1: three pictures, the middle one not downloaded yet, its cover one
+    # of them, two videos; C2: one picture and a cover of its own) and the dictionaries of its filters
+    cos = "https://cos.example/case/"
+    cases = {"meta": {"note": "made up"}, "dicts": {
+        "orderTypes": [{"id": 1, "name": "婚礼"}, {"id": 2, "name": "商业庆典"}],
+        "labels": [{"id": 1, "name": "户外婚礼"}, {"id": 2, "name": "小众"}, {"id": 3, "name": "法式"}],
+        "colors": [{"id": 1, "hex": "#759958", "name": "绿色"}, {"id": 2, "hex": "#FFFFFF", "name": "白色"}]},
+        "cases": [
+            {"id": "c1-0001", "title": "花园仪式", "type": {"id": 1, "name": "婚礼"}, "labels": [{"id": 1, "name": "户外婚礼"}, {"id": 9, "name": "森系"}],
+             "colors": [{"id": 1, "hex": "#759958", "name": "绿色"}, {"id": 2, "hex": "#FFFFFF", "name": "白色"}], "hotel": "花园酒店", "price": 68000,
+             "priceRemark": "含花艺", "remark": None, "venueRemark": None, "storyText": "两个人在花园里认识。", "storyImages": [], "music": [{"name": "示例曲目"}],
+             "createTime": "2025/03/08", "cover": cos + "c1/p1-ys.jpg", "coverOriginal": cos + "c1/p1.jpg",
+             "images": [{"url": cos + "c1/p1.jpg", "thumb": cos + "c1/p1-ys.jpg"}, {"url": cos + "c1/p2.jpg"}, {"url": cos + "c1/p3.jpg"}],
+             "videos": [{"url": "https://v.example/1.mp4", "originalUrl": "https://v.example/1o.mp4"}, {"url": "https://v.example/2.mp4"}]},
+            {"id": "c2-0002", "title": "城市晚宴", "type": None, "labels": [{"id": 8, "name": "晚宴"}], "colors": [{"id": 7, "hex": "#E05050", "name": "红色"}],
+             "hotel": None, "price": None, "priceRemark": "5-8万", "createTime": "2024/11/02", "cover": cos + "c2/cv-ys.jpg", "coverOriginal": cos + "c2/cv.jpg",
+             "images": [{"url": cos + "c2/a.jpg"}], "videos": []},
+        ]}
+    c = imp["case"]
+    (src / c["file"]).parent.mkdir(parents=True, exist_ok=True)
+    (src / c["file"]).write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
+    for rel, rgb in (("c1-0001/p1.jpg", (200, 40, 40)), ("c1-0001/p3.jpg", (40, 160, 60)), ("c2-0002/a.jpg", (40, 60, 200)), ("c2-0002/cv.jpg", (230, 200, 40))):
         (src / c["photos"] / rel).parent.mkdir(parents=True, exist_ok=True)
-        (src / c["photos"] / rel).write_bytes(JPEG + ("full-" + rel).encode())
-    (src / c["photos"] / "C2" / "b.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"full-C2/b.png")
-    (src / c["thumbs"] / "C1").mkdir(parents=True, exist_ok=True)
-    (src / c["thumbs"] / "C1" / "1.jpg").write_bytes(JPEG + b"thumb-C1/1")
+        (src / c["photos"] / rel).write_bytes(png(48, 32, rgb))
     sched = (src / imp["schedule_csv"]).resolve()
     sched.parent.mkdir(parents=True, exist_ok=True)
     sched.write_text("日期,新娘,新郎,场地,阶段,策划\n%s,表娘,表郎,表里已有,,\n%s,新娘甲,新郎甲,酒店,设计意向,阿美\n" % (d(-50), d(90)), encoding="utf-8")

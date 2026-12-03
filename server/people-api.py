@@ -2089,7 +2089,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
             return
         runtime = TOKEN_STORE.parent
-        st, ctype, data = workbench_api.image(kind, name, "f" if size == "f" else "t", runtime, row, workbench_erp.service_erp(runtime))
+        st, ctype, data = workbench_api.image(kind, name, "f" if size == "f" else "t", runtime, row, workbench_erp.service_erp(runtime), ROOT / "company")
         if st != 200:
             self._send(*json_bytes({"ok": False, "error": "not-found" if st == 404 else "erp"}, st))
             return

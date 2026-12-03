@@ -955,78 +955,6 @@
   "香槟",
   "玫红"
  ],
- "case_kinds": [
-  "婚礼",
-  "商业庆典",
-  "生日宴",
-  "其他",
-  "目的地婚礼"
- ],
- "case_tags": [
-  "戶外婚禮",
-  "個性化主題",
-  "商業活動&婚禮秀",
-  "小众",
-  "法式",
-  "中式",
-  "韩式",
-  "童话城堡",
-  "奢华"
- ],
- "case_colors": [
-  {
-   "name": "粉红色",
-   "hex": "#EBC5C8"
-  },
-  {
-   "name": "金色",
-   "hex": "#C8A56A"
-  },
-  {
-   "name": "橙黄色",
-   "hex": "#E3B25C"
-  },
-  {
-   "name": "黄色",
-   "hex": "#E8CF5A"
-  },
-  {
-   "name": "绿色",
-   "hex": "#7E9A62"
-  },
-  {
-   "name": "松石绿色",
-   "hex": "#7FB8AE"
-  },
-  {
-   "name": "蔚蓝色",
-   "hex": "#6E95C4"
-  },
-  {
-   "name": "深蓝色",
-   "hex": "#2E4A7A"
-  },
-  {
-   "name": "薰衣草紫色",
-   "hex": "#9C8CC2"
-  },
-  {
-   "name": "白色",
-   "hex": "#F3F1EC"
-  },
-  {
-   "name": "香槟色",
-   "hex": "#E6D8C3"
-  },
-  {
-   "name": "红色",
-   "hex": "#A8262B"
-  },
-  {
-   "name": "黑色",
-   "hex": "#26231F"
-  }
- ],
  "cases_tabs": [
   {
    "id": "company",
@@ -1049,6 +977,7 @@
    "label": "灵感"
   }
  ],
+ "case_library": "_cases",
  "import": {
   "source": "yowed",
   "lead": {
@@ -1191,27 +1120,39 @@
    }
   },
   "case": {
-   "file": "05 案例/案例.csv",
-   "id": "案例ID",
-   "images": "图片",
-   "cover": "封面",
-   "photos": "05 案例/图片",
-   "thumbs": "05 案例/缩略图",
+   "file": "05 案例/yowed-cases.json",
+   "rows": "cases",
+   "id": "id",
    "columns": {
-    "标题": "title",
-    "案例类型": "kind",
-    "标签": "tags",
-    "颜色": "colors",
-    "酒店": "hotel",
-    "价格": "price",
-    "价格说明": "price_note",
-    "案例说明": "description",
-    "场地说明": "venue_note",
-    "故事": "story",
-    "视频链接": "video",
-    "音乐": "music",
-    "发布日期": "published"
-   }
+    "title": "title",
+    "type": "kind",
+    "labels": "tags",
+    "colors": "colors",
+    "hotel": "hotel",
+    "price": "price",
+    "priceRemark": "price_note",
+    "remark": "description",
+    "venueRemark": "venue_note",
+    "storyText": "story",
+    "music": "music",
+    "createTime": "published"
+   },
+   "images": "images",
+   "image_url": "url",
+   "story_images": "storyImages",
+   "cover": [
+    "coverOriginal",
+    "cover"
+   ],
+   "videos": "videos",
+   "video_url": "url",
+   "dicts": "dicts",
+   "dict_keys": {
+    "kinds": "orderTypes",
+    "tags": "labels",
+    "colors": "colors"
+   },
+   "photos": "05 案例/图片"
   },
   "schedule_csv": "../档期导入/档期-导入.csv"
  },

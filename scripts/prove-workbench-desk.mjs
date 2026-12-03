@@ -218,6 +218,8 @@ try {
 	assert.equal(cases.all(".wb-facet").length, 3, "案例类型, 案例标签, 案例颜色: three rows");
 	assert.ok(cases.all(".wb-facet").every((f) => f.querySelector(".meas") && f.querySelector(".k")), "each row measures its chips (what does not fit goes under 更多)");
 	assert.ok(cases.text().includes("花园仪式") && cases.text().includes("城市晚宴"), "the imported cases are there");
+	const chips = cases.all(".wb-facet > button").map((b) => b.textContent);
+	assert.ok(chips.includes("商业庆典") && chips.includes("森系") && !chips.includes("户外婚礼 "), "the filters: the old system's dictionaries (商业庆典) and what the cases carry (森系), nothing fixed in the code");
 	cases.click("法式", ".wb-facet button");
 	await cases.until(() => cases.text().includes("没有符合条件的案例"), "filtered by a tag none has");
 	cases.click("小众", ".wb-facet button");

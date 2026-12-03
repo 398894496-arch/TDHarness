@@ -27,6 +27,7 @@ Ends with WORKBENCH_PROVE_OK=1.
 from __future__ import annotations
 
 import csv
+import importlib.util
 import io
 import json
 import os
@@ -54,7 +55,7 @@ import workbench_api as wa  # noqa: E402
 import workbench_erp as we  # noqa: E402
 import workbench_import as wi  # noqa: E402
 from fake_erp import FakeErp  # noqa: E402
-from wb_site import JPEG, NOW, d, make_export, runtime_for, write_csv  # noqa: E402,F401
+from wb_site import JPEG, NOW, d, make_export, png, runtime_for, write_csv  # noqa: E402,F401
 
 FAILS: list = []
 TODAY = NOW.date()
@@ -145,18 +146,31 @@ def prove_module(root: Path, erp: FakeErp) -> tuple:
     check(rep["order"]["made"] == 2 and rep["order"]["no_date"] == 1 and rep["order"]["same_day_and_names"] == 1 and rep["order"]["lost"] == 1
           and rep["order"]["linked_opps"] == 1, "past orders: 2 in, 1 without a day, 1 already in the table (the table wins), 1 lost")
     check("旧同事" in rep.get("names", {}) and "阿美" not in rep.get("names", {}), "names not on the roster are listed, those on it matched")
+    # the showcase (company-workbench-cases-v3): the old system's JSON, pictures as files in the company drive's case library
     cr = rep["case"]
-    check(cr["made"] == 2 and cr["pictures"] == 4 and cr["pictures_missing"] == 1 and cr["erp_count"] == 2,
-          "the showcase: 2 cases, 4 pictures (listed, or a folder per case), the one not there counted (%s)" % {k: cr[k] for k in ("made", "pictures", "pictures_missing", "small")})
+    pil = importlib.util.find_spec("PIL") is not None
+    cos = "https://cos.example/case/"
+    check(cr["made"] == 2 and cr["pictures"] == 3 and cr["pictures_waiting"] == 1 and cr["erp_count"] == 2 and cr["dicts"] == {"kinds": 2, "tags": 3, "colors": 2},
+          "the showcase: 2 cases, 3 pictures in, 1 not downloaded yet waits, the filters' dictionaries read (%s)" % {k: cr.get(k) for k in ("made", "pictures", "pictures_waiting", "small", "dicts")})
+    check(cr["small"] == (4 if pil else 0), "a 640 px small copy of each (and of a cover of its own) when Pillow is there (%s, Pillow %s)" % (cr["small"], pil))
     cases = {x["src"]: erp.docs[we.CASE_DOCTYPE][x["name"]] for x in erp.all(we.CASE_DOCTYPE) if x.get("src")}
-    c1, c2 = cases["yowed:C1"], cases["yowed:C2"]
-    check(c1["tags"] == "户外婚礼,森系,草坪" and c1["colors"] == "绿色,白色" and c1["price"] == 68000 and c1["video"] == "https://v.example/1\nhttps://v.example/2"
-          and c1["music"] == "示例曲目" and c1["story"] == "两个人在花园里认识。", "a case's fields: several tags and colours, price, video links, music, story")
-    check([i["src"] for i in c1["images"]] == ["C1/1.jpg", "C1/2.jpg"] and c1["cover"] == c1["images"][0]["image"]
-          and erp.files.get(c1["images"][0]["image"], b"").endswith(b"full-C1/1.jpg") and erp.files.get(c1["cover_thumb"], b"").endswith(b"thumb-C1/1")
-          and c1["images"][1]["thumb"] == "", "its pictures in order, the first is the cover; a small copy where the export has one")
-    check(c2["price_note"] == "5-8万" and not c2.get("price") and c2["published"] == "2025-03-08" and [i["src"] for i in c2["images"]] == ["C2/a.jpg", "C2/b.png"],
-          "a price in words goes to the price note; the date read; the pictures from the case's folder")
+    c1, c2 = cases["yowed:c1-0001"], cases["yowed:c2-0002"]
+    check(c1["kind"] == "婚礼" and c1["tags"] == "户外婚礼,森系" and c1["colors"] == "绿色,白色" and c1["price"] == 68000 and c1["price_note"] == "含花艺"
+          and c1["video"] == "https://v.example/1.mp4\nhttps://v.example/2.mp4" and c1["story"] == "两个人在花园里认识。" and c1["published"] == "2025-03-08"
+          and c1["hotel"] == "花园酒店", "a case's fields: type, several tags and colours, price and its note, the videos' links, story, date, hotel")
+    lib = company / "_cases"
+    files_before = set(erp.files)
+    check([i["src"] for i in c1["images"]] == [cos + "c1/p1.jpg", cos + "c1/p3.jpg"] and all(i["image"].startswith("lib:花园仪式_c10001/") for i in c1["images"])
+          and (lib / "花园仪式_c10001" / "p1.jpg").read_bytes() == (src / cfg["import"]["case"]["photos"] / "c1-0001" / "p1.jpg").read_bytes()
+          and not any(i["image"] in erp.files for i in c1["images"]),
+          "its pictures are files in the case library (<title>_<id head>/), in the old order, none in ERPNext's files")
+    check(c1["cover"] == c1["images"][0]["image"] and c1["cover_thumb"] == c1["images"][0]["thumb"]
+          and (c1["cover_thumb"].startswith("lib:_small/花园仪式_c10001/") if pil else c1["cover_thumb"] == ""), "the cover is its picture in the list (with its small copy)")
+    check(c2["price_note"] == "5-8万" and not c2.get("price") and not c2.get("kind") and c2["cover"] == "lib:城市晚宴_c20002/cv.jpg"
+          and [i["src"] for i in c2["images"]] == [cos + "c2/a.jpg"], "a cover of its own is a file too, not one of the pictures")
+    dic = json.loads((rt / wa.CASE_DICTS_FILE).read_text(encoding="utf-8"))
+    check(dic["kinds"] == ["婚礼", "商业庆典"] and dic["tags"] == ["户外婚礼", "小众", "法式"] and dic["colors"][0] == {"name": "绿色", "hex": "#759958"},
+          "the filters' dictionaries kept in runtime/%s" % wa.CASE_DICTS_FILE)
     leads = {x["tdh_src"]: x for x in erp.all("Lead") if x.get("tdh_src")}
     check(leads["yowed:L2"]["tdh_followers"] == "bob" and leads["yowed:L1"]["tdh_added_by"] == "amy", "people matched to logins by name")
     check("mobile_no" not in leads["yowed:L3"] and "1" in leads["yowed:L3"]["tdh_note"], "a contact that is not a phone number is kept in the note")
@@ -183,13 +197,15 @@ def prove_module(root: Path, erp: FakeErp) -> tuple:
     erp.docs["Opportunity"][o1["name"]]["tdh_venue"] = "改过的地点"
     erp.docs["Opportunity"][o1["name"]]["tdh_tags"] = ""
     c1["title"] = "改过的名字"
-    (src / cfg["import"]["case"]["photos"] / "C2" / "c.jpg").write_bytes(JPEG + b"full-C2/c.jpg")
+    (src / cfg["import"]["case"]["photos"] / "c1-0001" / "p2.jpg").write_bytes(png(40, 40, (90, 90, 90)))   # the one that was still downloading
     rc, out = quiet(wi.main, ["run", "--runtime", str(rt), "--source", str(src), "--company", str(company), "--as", "boss"])
     rep2 = report_of(out)
     check(all(rep2[k]["made"] == 0 for k in ("lead", "opp", "item", "order", "case")) and rep2["schedule"]["new"] == 0, "a second import adds nothing")
     check(erp.docs["Opportunity"][o1["name"]]["tdh_venue"] == "改过的地点" and c1["title"] == "改过的名字", "and never overwrites what someone changed since")
-    check(rep2["case"]["pictures"] == 1 and rep2["case"]["pictures_kept"] == 4 and [i["src"] for i in c2["images"]] == ["C2/a.jpg", "C2/b.png", "C2/c.jpg"]
-          and len(c1["images"]) == 2, "a case's pictures are not sent again; a new one is added after the others")
+    check(rep2["case"]["pictures"] == 1 and rep2["case"]["pictures_kept"] == 3 and rep2["case"]["pictures_waiting"] == 0
+          and [i["src"] for i in c1["images"]] == [cos + "c1/p1.jpg", cos + "c1/p2.jpg", cos + "c1/p3.jpg"]
+          and c1["images"][1]["image"] == "lib:花园仪式_c10001/p2.jpg" and set(erp.files) == files_before,
+          "a picture downloaded since is added in its place (the old order), in the same folder; nothing copied again (%s)" % rep2["case"])
     check(len(schedule_api.load(rt)["bookings"]) == 4, "the bookings: 2 from the table, 2 past orders (no copies)")
     rc, out = quiet(wi.main, ["undo", "--runtime", str(rt), "--only", "lead,opp,item,order"])
     u = json.loads(out.splitlines()[0])
@@ -325,10 +341,20 @@ def prove_routes(rt: Path, company: Path, people: dict) -> None:
           and "story" not in cn["rows"][0], "我的收藏 by names over all of them; oldest first; the grid's rows are light (no story)")
     imported = next(c for c in cn["rows"] if c["title"] == "改过的名字")  # the imported 花园仪式, renamed by someone in the module proof
     st, cg = call(rt, company, people, "cat", "case_get", {"name": imported["name"]})
-    check(cg["record"]["video"].startswith("https://v.example/1") and cg["record"]["music"] == "示例曲目" and len(cg["images"]) == 2,
+    check(cg["record"]["video"].startswith("https://v.example/1") and cg["record"]["music"] == "示例曲目" and len(cg["images"]) == 3,
           "a case's detail has its video links, music and pictures")
-    sst, ct, data = wa.image("case", imported["name"] + "~1", "f", rt, {}, we.service_erp(rt))
-    check(sst == 200 and data.endswith(b"full-C1/2.jpg"), "a case's picture by its place, full size (the viewer)")
+    sst, ct, data = wa.image("case", imported["name"] + "~1", "f", rt, {}, we.service_erp(rt), company)
+    sst2, ct2, data2 = wa.image("case", imported["name"], "t", rt, {}, we.service_erp(rt), company)
+    check(sst == 200 and ct == "image/png" and data == (company / "_cases" / "花园仪式_c10001" / "p2.jpg").read_bytes()
+          and sst2 == 200 and ct2 in ("image/jpeg", "image/png"), "a case's picture by its place, full size (the viewer), and the cover's small copy: files from the library")
+    bad = wa.library_file(rt, company, "lib:../runtime/roster.json")
+    check(bad is None, "a path out of the library is refused")
+    fc = cn["facets"]
+    check(fc["case_kinds"][:2] == ["婚礼", "商业庆典"] and fc["case_tags"][:3] == ["户外婚礼", "小众", "法式"] and {"森系", "晚宴"} <= set(fc["case_tags"])
+          and fc["case_colors"][0]["hex"] == "#759958" and any(c["name"] == "红色" for c in fc["case_colors"]),
+          "the filters: the old system's values in its order, then what the cases carry besides (nothing fixed in the code)")
+    st, cfgj = call(rt, company, people, "cat", "config")
+    check(cfgj["case_tags"] == fc["case_tags"], "config gives the same filter values (the form's 类型 list)")
     st, x = call(rt, company, people, "cat", "case_save", {"fields": {"title": "x"}})
     check(st == 403, "an employee does not add one")
     st, tl = call(rt, company, people, "boss", "task_list")

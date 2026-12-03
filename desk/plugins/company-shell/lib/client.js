@@ -12473,8 +12473,9 @@ window.__ModuleLoader__.load({
 			React.useEffect(function () { const t = setTimeout(function () { setQ(qIn); }, 300); return function () { clearTimeout(t); }; }, [qIn]);
 			// company-workbench-cases-v2: 860 cases from the old system's showcase: a page of 50, the next as the grid scrolls
 			// down; 我的收藏 and 排序 are the server's, so they cover all of them, not the pages loaded.
+			const [facets, setFacets] = React.useState(null); // company-workbench-cases-v3: the filters' values, the server's (dicts + the cases')
 			const ask = function (page) { return wbCall("case_list", { kind: kind, tag: tag, color: color, q: q, size: 50, page: page, order: oldest ? "old" : "new", names: favOnly ? favs : undefined }); };
-			React.useEffect(function () { if (!cfg || !cfg.erp) return undefined; let live = true; more.current = false; ask(1).then(function (x) { if (live) setJ(x); }); return function () { live = false; }; }, [cfg, kind, tag, color, q, round, oldest, favOnly, favOnly ? favs.join("|") : ""]);
+			React.useEffect(function () { if (!cfg || !cfg.erp) return undefined; let live = true; more.current = false; ask(1).then(function (x) { if (live) { setJ(x); if (x && x.facets) setFacets(x.facets); } }); return function () { live = false; }; }, [cfg, kind, tag, color, q, round, oldest, favOnly, favOnly ? favs.join("|") : ""]);
 			const loadMore = function () {
 				if (!j || !j.ok || more.current || j.rows.length >= j.total) return;
 				more.current = true;
@@ -12507,9 +12508,9 @@ window.__ModuleLoader__.load({
 						h("button", { type: "button", className: !favOnly ? "on" : "", onClick: function () { setFavOnly(false); } }, "全部 ", h("b", { className: "wb-num" }, String((j && j.ok && !favOnly ? j.total : j && j.all) || 0))),
 						h("button", { type: "button", className: favOnly ? "on" : "", onClick: function () { setFavOnly(true); } }, "我的收藏 ", h("b", { className: "wb-num" }, String(favs.length))))),
 				h("div", { className: "wb-facets" },
-					h(WbFacet, { label: wbL(cfg, "case.kind", "案例类型"), list: cfg.case_kinds || [], cur: kind, set: setKind }),
-					h(WbFacet, { label: wbL(cfg, "case.tags", "案例标签"), list: cfg.case_tags || [], cur: tag, set: setTag }),
-					h(WbFacet, { label: wbL(cfg, "case.colors", "案例颜色"), list: cfg.case_colors || [], cur: color, set: setColor, swatch: true })),
+					h(WbFacet, { label: wbL(cfg, "case.kind", "案例类型"), list: (facets || cfg).case_kinds || [], cur: kind, set: setKind }),
+					h(WbFacet, { label: wbL(cfg, "case.tags", "案例标签"), list: (facets || cfg).case_tags || [], cur: tag, set: setTag }),
+					h(WbFacet, { label: wbL(cfg, "case.colors", "案例颜色"), list: (facets || cfg).case_colors || [], cur: color, set: setColor, swatch: true })),
 				h("div", { className: "wb-scroll", onScroll: function (e) { const g = e.currentTarget; if (g.scrollTop + g.clientHeight > g.scrollHeight - 600) loadMore(); } }, grid,
 					j && j.ok && rows.length < j.total ? h("div", { className: "wb-muted", style: { textAlign: "center", fontSize: 12, padding: "4px 0 16px" } }, "已显示 " + rows.length + " / " + j.total + " 个，往下滚接着加载") : null))
 				: h("div", { className: "wb-cmain" }, h(WbEmpty, { icon: "tiles", title: "还没有" + ((tabs.find(function (t) { return t.id === tab; }) || {}).label || ""), note: "旧系统前台的这一栏还没有导出。" }));

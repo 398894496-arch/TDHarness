@@ -97,6 +97,7 @@ ORDER_EDIT = {"tags", "slot", "hall", "kind", "budget", "source", "source_note",
               "groom_job", "bride_job", "other_contact", "guests_note"}
 CASE_KEYS = ("title", "kind", "hotel", "price", "price_note", "description", "venue_note", "tags", "colors", "story", "published", "video", "music")
 CASE_LIST_KEYS = ("title", "kind", "hotel", "price", "tags", "colors", "published")  # the grid's; the rest is read one case at a time
+CASE_DICTS_FILE = "workbench-case-dicts.json"  # the filters' values as the old system had them (written by the import)
 
 
 class Refused(Exception):
@@ -472,6 +473,11 @@ def r_config(ctx, p):
         out["noun"] = sc.get("noun") or ""
     out["people"] = [{"login": k, "name": str(v.get("name") or k), "admin": str(v.get("role") or "") == "admin"} for k, v in sorted(ctx["people"].items())
                      if (v.get("status") or "active") == "active"]
+    if ctx.get("erp") is not None:
+        try:
+            out.update(case_facets(ctx))
+        except Refused:
+            pass
     return out
 
 
@@ -1293,6 +1299,36 @@ def case_rows(ctx) -> list:
     return got
 
 
+def case_facets(ctx, cs=None) -> dict:
+    """company-workbench-cases-v3: 案例's filters: the old system's values in its order (runtime/workbench-case-dicts.json,
+    from the import; else the site config's case_kinds / case_tags / case_colors), then what the cases carry that those
+    do not name, most used first. Nothing is fixed in the code."""
+    cfg = ctx["cfg"]
+    try:
+        d = json.loads((Path(ctx["runtime"]) / CASE_DICTS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    base = {"kinds": d.get("kinds") or cfg.get("case_kinds") or [], "tags": d.get("tags") or cfg.get("case_tags") or [],
+            "colors": d.get("colors") or cfg.get("case_colors") or []}
+    cs = case_rows(ctx) if cs is None else cs
+    seen = {"kinds": {}, "tags": {}, "colors": {}}
+    for c in cs:
+        for key, f in (("kinds", "kind"), ("tags", "tags"), ("colors", "colors")):
+            for x in re.split(r"[,，、]", str(c.get(f) or "")):
+                x = x.strip()
+                if x:
+                    seen[key][x] = seen[key].get(x, 0) + 1
+    hexes = {str(c.get("name")): c.get("hex") for c in cfg.get("item_colors") or [] if isinstance(c, dict)}
+    out = {}
+    for key in ("kinds", "tags", "colors"):
+        names = [x if isinstance(x, str) else str((x or {}).get("name") or "") for x in base[key]]
+        hexes.update({str(x.get("name")): x.get("hex") for x in base[key] if isinstance(x, dict) and x.get("hex")})
+        extra = [n for n, _ in sorted(seen[key].items(), key=lambda kv: -kv[1]) if n not in names]
+        full = [n for n in names if n] + extra
+        out["case_" + key] = [{"name": n, "hex": hexes.get(n) or "#c8c8c8", "count": seen[key].get(n, 0)} for n in full] if key == "colors" else full
+    return out
+
+
 def r_case_list(ctx, p):
     cs = case_rows(ctx)
     out = cs
@@ -1310,6 +1346,7 @@ def r_case_list(ctx, p):
     size = size if size in (15, 20, 30, 50, 100) else 30
     page = max(1, int(p.get("page") or 1))
     return {"ok": True, "total": len(out), "all": len(cs), "page": page, "size": size, "admin": _admin(ctx["row"]),
+            "facets": case_facets(ctx, cs) if page == 1 else None,
             "rows": [dict(c, has_image=bool(c.get("cover") or c.get("cover_thumb"))) for c in out[(page - 1) * size: page * size]]}
 
 
@@ -1611,7 +1648,22 @@ def handle(route: str, payload: dict, row: dict, people: dict, runtime: Path, co
 
 # ---------- pictures ----------
 
-def image(kind: str, name: str, size: str, runtime: Path, row: dict, erp) -> tuple:
+def library_file(runtime: Path, company, ref: str) -> Path | None:
+    """company-workbench-cases-v3: a case picture kept as a file ("lib:<path>") in the company drive's case library."""
+    rel = str(ref or "")[4:].replace("\\", "/")
+    if not rel or rel.startswith("/") or ".." in rel.split("/"):
+        return None
+    cfg = load_config(Path(runtime)) or {}
+    root = (Path(company) if company else Path(runtime).parent / "company") / str(cfg.get("case_library") or "_cases")
+    p = (root / rel).resolve()
+    try:
+        p.relative_to(root.resolve())
+    except ValueError:
+        return None
+    return p if p.is_file() else None
+
+
+def image(kind: str, name: str, size: str, runtime: Path, row: dict, erp, company=None) -> tuple:
     """(status, content type, bytes) of a thing's picture (item) or a showcase's (case: cover, or images/<n>)."""
     if erp is None:
         return 409, "text/plain", b""
@@ -1636,6 +1688,13 @@ def image(kind: str, name: str, size: str, runtime: Path, row: dict, erp) -> tup
         return 502, "text/plain", b""
     if not url:
         return 404, "text/plain", b""
+    if str(url).startswith("lib:"):
+        p = library_file(runtime, company, url)
+        if p is None:
+            return 404, "text/plain", b""
+        data = p.read_bytes()
+        ct = "image/png" if data[:4] == b"\x89PNG" else "image/webp" if data[8:12] == b"WEBP" else "image/gif" if data[:4] == b"GIF8" else "image/jpeg"
+        return 200, ct, data
     st, ct, data = erp.file(url)
     if st != 200 or not data:
         return 404 if st in (403, 404) else 502, "text/plain", b""

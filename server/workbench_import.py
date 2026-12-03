@@ -8,7 +8,8 @@ used before (its exported tables, as runtime/workbench.json "import" maps their 
       enquiries -> Lead, opportunities -> Opportunity (each with a Lead of its own as party), the store's things ->
       Item (+ the picture and its small copy), past orders -> the company's bookings (schedule_api's store: done, or
       archived when they were lost; no folders), a bookings table (CSV) -> schedule_api's own import, the showcase
-      (a table, one case a row, its pictures as files or links) -> TDH Case with its table of pictures
+      (one JSON file; its pictures downloaded beside it) -> TDH Case, the pictures as files in the company drive's case
+      library (needs --company; run it with a Python that has Pillow for the small copies)
   python workbench_import.py check  --runtime ... --source ...      what is there against the tables (counts)
   python workbench_import.py undo   --runtime ... --only lead,opp,item,order,case [--yes]   remove what an import made
 
@@ -21,13 +22,14 @@ win: a past order with the same day and names is left out. Prints a line per kin
 from __future__ import annotations
 
 import argparse
+import concurrent.futures as cf
 import csv
-import io
 import json
+import os
 import re
+import shutil
 import sys
 import time
-import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 
@@ -158,6 +160,7 @@ class Run:
     def __init__(self, args):
         self.runtime = Path(args.runtime)
         self.source = Path(args.source) if args.source else None
+        self.company_root = getattr(args, "company", "") or ""
         self.dry = bool(getattr(args, "dry", False))
         self.limit = int(getattr(args, "limit", 0) or 0)
         self.cfg = wa.load_config(self.runtime)
@@ -395,15 +398,34 @@ class Run:
             break
         return out
 
-    # ---------- the showcase (company-workbench-cases-v2) ----------
-    # import.case: {"file": table (.csv, or .json: a list of objects), "id": its id column, "columns": {column: key},
-    # "images": the column listing a case's pictures (files under "photos", or http(s) links; | ; or new lines between
-    # them), "cover": a column naming the cover (else the first picture), "photos": the pictures' folder (a folder per
-    # case named by its id also works when the images column is empty), "thumbs": small copies (<name>.jpg) if the export
-    # has them, at the picture's path with .jpg; otherwise made here when Pillow is installed, or none (the grid then shows
-    # the picture itself)}.
-    # Run again: the cases it made are found by src; empty fields are filled, nothing set since is changed; a picture
-    # already there (same src: its file name or link) is not sent again, new ones are added after the others.
+    # ---------- the showcase (company-workbench-cases-v3) ----------
+    # import.case: the old system's showcase as one JSON file ({"cases": [...], "dicts": {...}}; keys in the config):
+    #   "file", "rows" (the list's key), "id", "columns" {its key: ours} (a list of {name} becomes "a,b"; a number its
+    #   digits), "images" + "image_url" (the pictures, in order), "story_images", "cover" (keys tried in turn),
+    #   "videos" + "video_url" (links only), "dicts" + "dict_keys" {kinds|tags|colors: its key} (the filters' values),
+    #   "photos" (where the pictures were downloaded: <photos>/<case id>/<the link's file name>).
+    # The pictures are files, not ERPNext's: each is copied into the company drive's case library (config "case_library",
+    # default _cases: <case title>_<id head>/<file>, employees may read it, admins change it), a small copy (640 px)
+    # made beside it under _small/ when Pillow is there; the case's rows keep "lib:<path>" (ERPNext attaches only
+    # /files/... and http links, so nothing goes to its File table). Run again: a case is found by src; empty fields are
+    # filled, nothing set since is changed; pictures not downloaded yet are counted as waiting and added by a later run,
+    # in the old system's order; a picture without its small copy gets one when Pillow is there.
+
+    @staticmethod
+    def flat(v) -> str:
+        if v is None:
+            return ""
+        if isinstance(v, bool):
+            return "1" if v else ""
+        if isinstance(v, float) and v.is_integer():
+            return str(int(v))
+        if isinstance(v, (int, float)):
+            return str(v)
+        if isinstance(v, dict):
+            return str(v.get("name") or v.get("url") or "").strip()
+        if isinstance(v, list):
+            return ",".join(x for x in (Run.flat(i) for i in v) if x)
+        return str(v).strip()
 
     MULTI = re.compile(r"[,，、;；|\n]+")
 
@@ -425,62 +447,37 @@ class Run:
             doc["published"] = "%s-%02d-%02d" % (m.group(1), int(m.group(2)), int(m.group(3)))
         return {k: x for k, x in doc.items() if x not in (None, "")}
 
-    def picture(self, ref: str, photos: Path) -> tuple:
-        """(bytes, file name) of a picture named in the table, or (None, why)."""
-        if re.match(r"^https?://", ref, re.I):
-            try:
-                req = urllib.request.Request(ref, headers={"User-Agent": "tdh-import"})
-                with urllib.request.urlopen(req, timeout=40) as res:
-                    data = res.read(40 * 1024 * 1024 + 1)
-            except Exception as exc:  # noqa: BLE001 - any failure is a missing picture, counted and named
-                return None, "link: %s" % str(exc)[:80]
-            name = re.sub(r"[?#].*$", "", ref).rstrip("/").rsplit("/", 1)[-1] or "picture.jpg"
-        else:
-            base = self.source.resolve()
-            p = (photos / ref).resolve()
-            if not p.is_file():
-                p = (self.source / ref).resolve()
-            if base not in p.parents or not p.is_file():
-                return None, "no file %s" % ref[-60:]
-            data, name = p.read_bytes(), p.name
-        if len(data) > 40 * 1024 * 1024:
-            return None, "too big %s" % name[-60:]
-        if not (data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n" or data[8:12] == b"WEBP" or data[:4] in (b"GIF8",)):
-            return None, "not a picture %s" % name[-60:]
-        return data, name
+    @staticmethod
+    def small_copy(src: Path, out: Path) -> bool:
+        """A 640 px JPEG of a picture, made once (Pillow, when installed: the server's OCR venv has it)."""
+        if out.is_file() and out.stat().st_size:
+            return True
+        try:
+            from PIL import Image, ImageOps  # optional: not in every Python
+        except ImportError:
+            return False
+        try:
+            with Image.open(src) as im:
+                im.draft("RGB", (1280, 1280))           # JPEG: decode at a fraction of the size (much faster)
+                im = ImageOps.exif_transpose(im)
+                im.thumbnail((640, 640))
+                out.parent.mkdir(parents=True, exist_ok=True)
+                tmp = out.with_name(out.name + ".part")
+                im.convert("RGB").save(tmp, "JPEG", quality=80, optimize=True)
+                os.replace(tmp, out)
+            return True
+        except Exception:  # noqa: BLE001 - a picture Pillow cannot read just has no small copy
+            return False
 
     @staticmethod
-    def small_copy(data: bytes) -> bytes | None:
-        try:
-            from PIL import Image, ImageOps  # optional: not on every server
-        except ImportError:
-            return None
-        try:
-            im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
-            im.thumbnail((640, 640))
-            out = io.BytesIO()
-            im.convert("RGB").save(out, "JPEG", quality=82)
-            return out.getvalue()
-        except Exception:  # noqa: BLE001 - a picture Pillow cannot read just has no small copy
-            return None
+    def folder_for(title: str, cid: str) -> str:
+        t = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", str(title or "")).strip().strip(".")[:40].strip() or "case"
+        return "%s_%s" % (t, re.sub(r"[^0-9A-Za-z]", "", cid)[:8] or "x")
 
-    def case_refs(self, raw: dict, m: dict, cid: str, photos: Path) -> list:
-        col = m.get("images")
-        text = str(raw.get(col) or "").strip() if col else ""
-        if text.startswith("["):
-            try:
-                refs = [str(x).strip() for x in json.loads(text)]
-            except ValueError:
-                refs = []
-        else:
-            refs = [x.strip() for x in re.split(r"[|;；\n]+", text)]
-        refs = [x for x in refs if x]
-        if not refs and photos and (photos / cid).is_dir():
-            refs = [str(Path(cid) / p.name) for p in sorted((photos / cid).iterdir()) if p.is_file() and not p.name.startswith(".")]
-        cover = str(raw.get(m.get("cover") or "") or "").strip()
-        if cover and cover not in refs:
-            refs.insert(0, cover)
-        return list(dict.fromkeys(refs))
+    def case_library(self) -> Path:
+        if not self.company_root:
+            raise SystemExit("--company is needed for the case pictures (the company drive's root)")
+        return Path(self.company_root) / str(self.cfg.get("case_library") or "_cases")
 
     def cases(self):
         m = self.imp.get("case") or {}
@@ -491,35 +488,39 @@ class Run:
         if not f.is_file():
             self.report["case"] = {"skipped": "no %s" % m["file"]}
             return
-        if f.suffix.lower() == ".json":
-            data = json.loads(f.read_text(encoding="utf-8-sig"))
-            rows = [{k: (json.dumps(x, ensure_ascii=False) if isinstance(x, list) else x) for k, x in r.items()} for r in (data if isinstance(data, list) else data.get("rows") or [])]
-        else:
-            rows = read_csv(f)
+        data = json.loads(f.read_text(encoding="utf-8-sig"))
+        rows = data.get(m.get("rows") or "cases") if isinstance(data, dict) else data
+        rows = rows if isinstance(rows, list) else []
         if self.limit:
             rows = rows[:self.limit]
         rep = {"source": len(rows), "made": 0, "filled": 0, "kept": 0, "failed": 0, "no_id": 0,
-               "pictures": 0, "pictures_kept": 0, "pictures_missing": 0, "small": 0}
+               "pictures": 0, "pictures_kept": 0, "pictures_waiting": 0, "small": 0, "covers": 0}
         self.need_erp()
+        self.case_dicts(data, m, rep)
         keys = ["title", "kind", "hotel", "price", "price_note", "description", "venue_note", "tags", "colors", "story", "video", "music", "published"]
         have = {r["src"]: r for r in self.erp.all(we.CASE_DOCTYPE, ["name", "src", "cover", "cover_thumb"] + keys, [["src", "like", self.tag + ":%"]])}
         photos = self.source / m["photos"] if m.get("photos") else self.source
-        thumbs = self.source / m["thumbs"] if m.get("thumbs") else None
+        lib = self.case_library()
         n = 0
         for raw in rows:
-            cid = str(raw.get(m.get("id") or "") or "").strip()
-            if not cid:
+            if not isinstance(raw, dict):
+                continue
+            cid = self.flat(raw.get(m.get("id") or "id"))
+            if not cid or not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", cid):
                 rep["no_id"] += 1
                 continue
             src = "%s:%s" % (self.tag, cid)
-            doc = self.case_doc(mapped(raw, m.get("columns") or {}), cid)
-            refs = self.case_refs(raw, m, cid, photos)
+            v = {key: self.flat(raw.get(col)) for col, key in (m.get("columns") or {}).items()}
+            vids = raw.get(m.get("videos") or "videos") or []
+            v["video"] = " ".join(self.flat((x or {}).get(m.get("video_url") or "url") if isinstance(x, dict) else x) for x in vids if x)
+            doc = self.case_doc(v, cid)
+            refs = self.case_refs(raw, m)
             try:
                 old = have.get(src)
                 if old is None:
                     rep["made"] += 1
                     if self.dry:
-                        rep["pictures"] += len(refs)
+                        self.count_waiting(photos, cid, refs, rep)
                         continue
                     old = self.erp.insert(we.CASE_DOCTYPE, dict(doc, src=src))
                     have[src] = old
@@ -529,63 +530,136 @@ class Run:
                         self.erp.update(we.CASE_DOCTYPE, old["name"], fill)
                     rep["filled" if fill else "kept"] += 1
                     if self.dry:
+                        self.count_waiting(photos, cid, refs, rep)
                         continue
-                self.case_pictures(old["name"], refs, photos, thumbs, rep)
+                self.case_pictures(old["name"], cid, doc["title"], refs, photos, lib, rep)
             except we.ErpError as exc:
                 rep["failed"] += 1
                 rep.setdefault("why", []).append("%s %s" % (cid[-12:], exc.why[:120]))
             n += 1
             if n % 20 == 0:
-                print("CASE_PROGRESS %d/%d pictures=%d" % (n, len(rows), rep["pictures"]), file=sys.stderr, flush=True)
+                print("CASE_PROGRESS %d/%d pictures=%d waiting=%d" % (n, len(rows), rep["pictures"], rep["pictures_waiting"]), file=sys.stderr, flush=True)
         rep["erp_count"] = None if self.dry else self.erp.count(we.CASE_DOCTYPE, [["src", "like", self.tag + ":%"]])
         self.report["case"] = rep
 
-    def case_pictures(self, name: str, refs: list, photos: Path, thumbs: Path | None, rep: dict) -> None:
+    def case_dicts(self, data, m: dict, rep: dict) -> None:
+        """The filters' values as the old system named and ordered them (and the colours' swatches), for 案例's rows."""
+        d = data.get(m.get("dicts") or "dicts") if isinstance(data, dict) else None
+        if not isinstance(d, dict):
+            return
+        dk = m.get("dict_keys") or {"kinds": "orderTypes", "tags": "labels", "colors": "colors"}
+        out = {"kinds": [self.flat(x) for x in d.get(dk.get("kinds", ""), []) or [] if self.flat(x)],
+               "tags": [self.flat(x) for x in d.get(dk.get("tags", ""), []) or [] if self.flat(x)],
+               "colors": [{"name": self.flat(x), "hex": str((x or {}).get("hex") or "")} for x in d.get(dk.get("colors", ""), []) or []
+                          if isinstance(x, dict) and self.flat(x)]}
+        rep["dicts"] = {k: len(v) for k, v in out.items()}
+        if not self.dry:
+            p = self.runtime / wa.CASE_DICTS_FILE
+            tmp = p.with_name(p.name + ".tmp")
+            tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, p)
+
+    def case_refs(self, raw: dict, m: dict) -> dict:
+        """{"pictures": the links in order (the pictures, then the story's), "cover": the cover's link or ""}."""
+        key = m.get("image_url") or "url"
+        pics = []
+        for k in (m.get("images") or "images", m.get("story_images") or "storyImages"):
+            for x in raw.get(k) or []:
+                u = self.flat(x.get(key) if isinstance(x, dict) else x)
+                if re.match(r"^https?://", u, re.I):
+                    pics.append(u)
+        cover = ""
+        for k in m.get("cover") or ["coverOriginal", "cover"]:
+            u = self.flat(raw.get(k))
+            if re.match(r"^https?://", u, re.I):
+                cover = u
+                break
+        return {"pictures": list(dict.fromkeys(pics)), "cover": cover}
+
+    @staticmethod
+    def file_of(photos: Path, cid: str, url: str) -> Path:
+        return photos / cid / re.sub(r"[?#].*$", "", url).rstrip("/").rsplit("/", 1)[-1]
+
+    def count_waiting(self, photos: Path, cid: str, refs: dict, rep: dict) -> None:
+        for u in refs["pictures"]:
+            rep["pictures" if self.file_of(photos, cid, u).is_file() else "pictures_waiting"] += 1
+
+    def place(self, local: Path, lib: Path, folder: str) -> tuple:
+        """Copy a downloaded picture into the case library (once) and make its small copy: ("lib:" paths, small made)."""
+        name = local.name
+        dst = lib / folder / name
+        if not (dst.is_file() and dst.stat().st_size == local.stat().st_size):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(dst.name + ".part")
+            shutil.copyfile(local, tmp)                   # a copy, not a link: it takes the library's permissions
+            os.replace(tmp, dst)
+        sm = lib / "_small" / folder / (Path(name).stem + ".jpg")
+        ok = self.small_copy(dst, sm)
+        return "lib:%s/%s" % (folder, name), ("lib:_small/%s/%s.jpg" % (folder, Path(name).stem) if ok else ""), ok
+
+    def case_pictures(self, name: str, cid: str, title: str, refs: dict, photos: Path, lib: Path, rep: dict) -> None:
         doc = self.erp.get(we.CASE_DOCTYPE, name) or {}
-        rows = list(doc.get("images") or [])
-        done = {r.get("src") for r in rows if r.get("src")}
-        cover = {"cover": doc.get("cover"), "cover_thumb": doc.get("cover_thumb")}
-        new = []
+        rows = [dict(r) for r in (doc.get("images") or [])]
+        by_src = {r.get("src"): r for r in rows if r.get("src")}
+        folder = next((r["image"][4:].split("/", 1)[0] for r in rows if str(r.get("image") or "").startswith("lib:")), "") or self.folder_for(title, cid)
+        todo = []                                         # (link, the row there now or None, the local file)
+        for u in refs["pictures"]:
+            r = by_src.get(u)
+            if r and r.get("image") and (r.get("thumb") or not str(r["image"]).startswith("lib:")):
+                todo.append((u, r, None))
+                continue
+            local = self.file_of(photos, cid, u)
+            if local.is_file():
+                todo.append((u, r, local))
+            elif r and r.get("image"):
+                todo.append((u, r, None))
+            else:
+                rep["pictures_waiting"] += 1
 
-        def flush():
-            if not new:
-                return
-            ch = {"images": rows + new}
-            first = (rows + new)[0]
-            if not cover["cover"]:
-                ch["cover"] = cover["cover"] = first.get("image")
-                ch["cover_thumb"] = cover["cover_thumb"] = first.get("thumb") or ""
-            got = self.erp.update(we.CASE_DOCTYPE, name, ch)
-            rows[:] = list(got.get("images") or (rows + new))
-            new.clear()
-
-        for ref in refs:
-            if ref in done:
+        def work(job):
+            u, r, local = job
+            if local is None:
+                return u, r, None
+            return u, r, self.place(local, lib, folder)
+        with cf.ThreadPoolExecutor(4) as ex:
+            done = list(ex.map(work, todo))
+        new_rows = []
+        for u, r, placed in done:
+            if placed is None:
+                new_rows.append(r)
                 rep["pictures_kept"] += 1
                 continue
-            data, fname = self.picture(ref, photos)
-            if data is None:
-                rep["pictures_missing"] += 1
-                rep.setdefault("missing", [])
-                if len(rep["missing"]) < 20:
-                    rep["missing"].append(fname)
-                continue
-            url = self.erp.upload(we.CASE_DOCTYPE, name, fname, data)
-            small = None
-            rel = Path(fname) if re.match(r"^https?://", ref, re.I) else Path(ref)
-            tf = thumbs / rel.with_suffix(".jpg") if thumbs else None
-            if tf and tf.is_file():
-                small = tf.read_bytes()
-            else:
-                small = self.small_copy(data)
-            turl = self.erp.upload(we.CASE_DOCTYPE, name, "t-" + Path(fname).stem + ".jpg", small) if small else ""
-            rep["small"] += 1 if turl else 0
-            new.append({"image": url, "thumb": turl, "src": ref})
-            done.add(ref)
-            rep["pictures"] += 1
-            if len(new) >= 10:
-                flush()
-        flush()
+            img, small, made = placed
+            row = dict(r or {}, image=img, thumb=small, src=u)
+            rep["pictures" if not r else "pictures_kept"] += 1
+            rep["small"] += 1 if made else 0
+            new_rows.append(row)
+        mine = set(refs["pictures"])
+        final = new_rows + [r for r in rows if r.get("src") not in mine]   # pictures someone added by hand stay, after
+        for i, r in enumerate(final):
+            r["idx"] = i + 1
+        ch = {}
+        sig = lambda rs: [(r.get("src"), r.get("image"), r.get("thumb")) for r in rs]  # noqa: E731
+        if sig(final) != sig(rows):
+            ch["images"] = final
+        # the cover: the old system's (one of the pictures, or a file of its own), else the first picture; only while the
+        # cover is still the import's (empty or lib:), never one an admin set
+        want_img = want_small = ""
+        cu = refs["cover"]
+        hit = next((r for r in final if r.get("src") == cu), None) if cu else None
+        if hit:
+            want_img, want_small = hit.get("image") or "", hit.get("thumb") or ""
+        elif cu and self.file_of(photos, cid, cu).is_file():
+            want_img, want_small, made = self.place(self.file_of(photos, cid, cu), lib, folder)
+            rep["small"] += 1 if made else 0
+        elif final:
+            want_img, want_small = final[0].get("image") or "", final[0].get("thumb") or ""
+        cur = str(doc.get("cover") or "")
+        if want_img and (not cur or cur.startswith("lib:")) and (cur, doc.get("cover_thumb") or "") != (want_img, want_small):
+            ch["cover"], ch["cover_thumb"] = want_img, want_small
+            rep["covers"] += 1
+        if ch:
+            self.erp.update(we.CASE_DOCTYPE, name, ch)
 
     # ---------- the bookings ----------
 
