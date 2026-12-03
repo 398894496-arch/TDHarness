@@ -10940,6 +10940,10 @@ window.__ModuleLoader__.load({
 			".wb-irow .q, .wb-irow .p { text-align: right; font-size: 13px; color: var(--ink); white-space: nowrap; } .wb-irow .p.none { color: var(--ink3); } .wb-irow small { font-size: 11px; color: var(--ink3); margin-left: 2px; }",
 			".wb-gcard > button { display: block; width: 100%; text-align: left; padding: 0; } .wb-gcard > .ph { cursor: zoom-in; } .wb-gcard > .tx { margin-top: 0; }",
 			"button.wb-photo { width: 100%; padding: 0; cursor: zoom-in; } .wb-case button.ph { padding: 0; cursor: zoom-in; }",
+			// company-workbench-cases-v4: the detail's pictures, rows of one height, each at its proportions (fitted, never cut)
+			".wb-jrows { display: flex; flex-direction: column; gap: 6px; width: 100%; } .wb-jrow { display: flex; flex: none; }",
+			".wb-jpic { flex: none; padding: 0; border-radius: 8px; overflow: hidden; background: var(--soft); cursor: zoom-in; }",
+			".wb-jpic img { width: 100%; height: 100%; object-fit: contain; display: block; }",
 		].join("\n");
 		function wbStyle2() {
 			if (document.getElementById("company-workbench-v1b")) return;
@@ -10977,8 +10981,13 @@ window.__ModuleLoader__.load({
 
 		// company-workbench-store-v2: a picture opens large in the 素材库's viewer (LibViewer: zoom, drag, ‹ ›, Esc), the
 		// others in the same list one arrow away. Its styles are the 素材库's, put in while it is open.
+		// company-workbench-cases-v4 (the user, 2026-12-04: the big picture as in 素材库): the same side as the 素材库's — 交给助手
+		// (a new chat with the picture in its box), 转发 (to colleagues or a chat), 下载 — and which one of how many, its size.
 		function WbViewer(props) {
 			const h = React.createElement;
+			const [fwd, setFwd] = React.useState(false);
+			const fwdOpen = React.useRef(false);
+			fwdOpen.current = fwd;
 			React.useEffect(function () {
 				const st = document.createElement("style");
 				st.textContent = LIB_CSS;
@@ -10990,8 +10999,92 @@ window.__ModuleLoader__.load({
 			const it = items[at];
 			if (!it) return null;
 			const go = function (d) { const n = items[at + d]; if (n) props.pick(n.key); };
-			return ReactDOM.createPortal(h("div", { className: "tl-view", "data-tdh-no-media-bar": "1", "data-wb-viewer": "1", role: "dialog", "aria-label": it.alt || "大图" },
-				h(LibViewer, { src: it.src, alt: it.alt || "", hasPrev: at > 0, hasNext: at < items.length - 1, onPrev: function () { go(-1); }, onNext: function () { go(1); }, onClose: props.close })), document.body);
+			const fileName = function () { return String(it.name || it.alt || "图片").replace(/[\\/:*?"<>|\s&]+/g, "").slice(0, 40) + (items.length > 1 ? "-" + (at + 1) : "") + ".jpg"; };
+			const asFile = function () {
+				return fetch(it.src, { credentials: "same-origin" }).then(function (res) {
+					if (!res.ok) throw new Error("HTTP " + res.status);
+					return res.blob();
+				}).then(function (b) { return new File([b], fileName(), { type: b.type || "image/jpeg" }); });
+			};
+			const give = function () {
+				if (!libGiveFn) { wbToast("助手还没准备好，稍后再试"); return; }
+				asFile().then(function (f) { props.close(); return libGiveFn(f); }, function () { wbToast("这张图没读出来，稍后再试"); });
+			};
+			const download = function () {
+				const a = document.createElement("a");
+				a.href = it.src;
+				a.download = fileName();
+				a.style.display = "none";
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+			};
+			return h(React.Fragment, null, ReactDOM.createPortal(h("div", { className: "tl-view", "data-tdh-no-media-bar": "1", "data-wb-viewer": "1", role: "dialog", "aria-label": it.alt || "大图" },
+				h(LibViewer, { src: it.src, alt: it.alt || "", hasPrev: at > 0, hasNext: at < items.length - 1, onPrev: function () { go(-1); }, onNext: function () { go(1); }, onClose: props.close,
+					busy: function () { return fwdOpen.current; } }),
+				h("div", { className: "tl-side" },
+					h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } },
+						h("b", { style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, it.alt || "图片"),
+						h("button", { className: "tl-btn", onClick: props.close }, "关闭")),
+					h("div", { className: "tl-row" },
+						h("button", { className: "tl-btn main", title: "开一个新对话，把这张图放进输入框", onClick: give }, "交给助手"),
+						h("button", { className: "tl-btn", title: "发给同事或群聊", onClick: function () { setFwd(true); } }, "转发"),
+						h("button", { className: "tl-btn", title: "下载这张图", onClick: download }, "下载")),
+					h("div", { className: "tl-note" }, "第 " + (at + 1) + " / " + items.length + " 张" + (it.w && it.h ? " · " + it.w + "×" + it.h : "")))), document.body),
+				fwd ? h(ForwardSheet, { item: { title: fileName(), name: fileName() }, send: function (topics, note) { return asFile().then(function (f) { return forwardFile(f, topics, note); }); },
+					onClose: function () { setFwd(false); } }) : null);
+		}
+		// company-workbench-cases-v4: rows of the same height that fill the width (the user, 2026-12-04: 「横构图预览横着竖构图预览竖着」):
+		// each picture at its own proportions (the import measured them), so nothing is cut and nothing jumps while they
+		// load; a row is closed when it reaches the width at the aimed height, then scaled to fit it exactly; the last row
+		// keeps the aimed height. A picture without a size counts as 4:3 (and is fitted, not cut).
+		function wbJustify(list, width, aim, gap) {
+			const rows = [];
+			let cur = [];
+			let sum = 0;
+			const close = function (last) {
+				const h = last ? aim : (width - gap * (cur.length - 1)) / sum;
+				let used = 0;
+				rows.push({ h: Math.round(h * 10) / 10, items: cur.map(function (x, i) {
+					const w = last || i < cur.length - 1 ? Math.floor(x.ar * h) : width - used;
+					used += w + gap;
+					return { it: x.it, w: Math.max(1, w), ar: x.ar };
+				}) });
+				cur = [];
+				sum = 0;
+			};
+			list.forEach(function (it) {
+				const ar = it.width > 0 && it.height > 0 ? it.width / it.height : 4 / 3;
+				cur.push({ it: it, ar: ar });
+				sum += ar;
+				if (sum * aim + gap * (cur.length - 1) >= width) close(false);
+			});
+			if (cur.length) close(true);
+			return rows;
+		}
+		function WbJustified(props) {
+			const h = React.createElement;
+			const box = React.useRef(null);
+			const [width, setWidth] = React.useState(0);
+			React.useLayoutEffect(function () {
+				const el = box.current;
+				if (!el) return undefined;
+				const read = function () { setWidth(el.clientWidth); };
+				read();
+				const ro = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+				if (ro) ro.observe(el);
+				return function () { if (ro) ro.disconnect(); };
+			}, []);
+			const w = width || 700;                     // before it is measured (and where nothing is laid out)
+			const gap = 6;
+			const aim = w < 520 ? 180 : 270;           // 760 wide: two to four in a row (four upright, or one landscape and two upright)
+			const rows = wbJustify(props.items, w, aim, gap);
+			return h("div", { className: "wb-jrows", ref: box }, rows.map(function (row, i) {
+				return h("div", { key: i, className: "wb-jrow", style: { height: row.h + "px", gap: gap + "px" } }, row.items.map(function (x) {
+					return h("button", { key: x.it.key, type: "button", className: "wb-jpic", "aria-label": "看大图", "data-ar": x.ar.toFixed(3), style: { width: x.w + "px", height: row.h + "px" },
+						onClick: function () { props.open(x.it.key); } }, h("img", { alt: x.it.alt || "", loading: "lazy", src: x.it.thumb, width: x.w, height: Math.round(row.h) }));
+				}));
+			}));
 		}
 
 		// ---- 工作台首页 ----
@@ -12606,13 +12699,14 @@ window.__ModuleLoader__.load({
 			const r = j.record;
 			const keys = ["kind", "hotel", "price", "price_note", "tags", "colors", "music", "venue_note", "description", "story"];
 			const links = String(r.video || "").split(/\s+/).filter(function (x) { return /^https?:\/\//i.test(x); });
+			const pics = (j.images || []).map(function (im) { return { key: String(im.idx), width: im.width, height: im.height, alt: im.caption || r.title,
+				thumb: wbImg("case", r.name + "~" + im.idx, "t"), src: wbImg("case", r.name + "~" + im.idx, "f") }; });
 			return h(WbSheet, { title: r.title, close: props.close, tools: props.edit ? h("button", { type: "button", className: "wb-btn", onClick: function () { props.edit(r); } }, "编辑") : null },
-				r.cover ? h("button", { type: "button", className: "wb-photo", "aria-label": "看大图", onClick: function () { setBig("c"); } }, h("img", { alt: r.title, src: wbImg("case", r.name, "f") })) : null,
-				(j.images || []).length ? h("div", { className: "wb-cgrid", style: { padding: 0 } }, j.images.map(function (im) {
-					return h("div", { key: im.idx, className: "wb-case" }, h("button", { type: "button", className: "ph", style: { width: "100%" }, "aria-label": "看大图", onClick: function () { setBig(String(im.idx)); } }, h("img", { alt: im.caption || "", loading: "lazy", src: wbImg("case", r.name + "~" + im.idx, "t") })), im.caption ? h("div", { className: "s" }, im.caption) : null);
-				})) : null,
-				big ? h(WbViewer, { items: (r.cover ? [{ key: "c", src: wbImg("case", r.name, "f"), alt: r.title }] : []).concat((j.images || []).map(function (im) { return { key: String(im.idx), src: wbImg("case", r.name + "~" + im.idx, "f"), alt: im.caption || r.title }; })),
-					cur: big, pick: setBig, close: function () { setBig(null); } }) : null,
+				// company-workbench-cases-v4: the pictures at their own proportions, in rows that fill the width; with none, the cover
+				!(j.images || []).length && r.cover ? h("button", { type: "button", className: "wb-photo", "aria-label": "看大图", onClick: function () { setBig("c"); } }, h("img", { alt: r.title, src: wbImg("case", r.name, "f") })) : null,
+				(j.images || []).length ? h(WbJustified, { items: pics, open: setBig }) : null,
+				big ? h(WbViewer, { items: (j.images || []).length ? pics.map(function (x) { return { key: x.key, src: x.src, alt: r.title, name: r.title, w: x.width, h: x.height }; })
+					: [{ key: "c", src: wbImg("case", r.name, "f"), alt: r.title, name: r.title }], cur: big, pick: setBig, close: function () { setBig(null); } }) : null,
 				h("div", { className: "wb-fields" }, keys.filter(function (k) { return r[k]; }).map(function (k) { return h("div", { key: k, className: /story|description|venue_note/.test(k) ? "wide" : "" }, h("span", null, wbL(cfg, "case." + k)), h("b", { style: { whiteSpace: "pre-wrap" } }, String(r[k]))); }),
 					links.length ? h("div", { className: "wide" }, h("span", null, wbL(cfg, "case.video", "视频链接")), h("b", null, links.map(function (u, i) { return h("a", { key: i, href: u, target: "_blank", rel: "noopener noreferrer", style: { display: "block", color: "var(--accent)", wordBreak: "break-all" } }, links.length > 1 ? "视频 " + (i + 1) : "打开视频"); }))) : null));
 		}

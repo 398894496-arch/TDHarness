@@ -4,6 +4,16 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.03.6
+
+**案例：列表封面用横图，详情里横图横着、竖图竖着（不裁），点开是素材库的大图查看器**
+- 用户（BIGDAY 看导入后的案例页）：「我接受你案例都用横构图 那就换成构图来作为案例主图 但是点进去以后 你能不能横构图预览横着竖构图预览竖着？」——详情「双向奔赴」的图一律被裁成同样大小的横图，竖拍的头脚被切掉。
+- 尺寸（`company-workbench-cases-v4`）：TDH Case Image 加「宽」「高」，导入时读图片本身（EXIF 方向算进去）；没有 Pillow 用导出里的数。`setup` 给服务器上的单据就地加这两列；已经导入的 22,302 张，发版后重跑 `--only case` 补上（报告 `sized`），复制和小图跳过。
+- 封面：旧封面是横图就用；是竖图换成本案例第一张横图；整个案例没有横图才用旧封面（卡片居中裁）；管理员手动换的封面不动。
+- 详情：两端对齐的等高行，每张按自己的比例、不裁，宽高来自导入所以加载时版面不跳；760 宽一行 2–4 张（四张竖图，或一张横图两张竖图）。没有图片的案例照旧显示封面。
+- 点图：素材库的大图查看器（放大、缩小、拖动、左右切换），侧边加交给助手、转发、下载，写第几张和尺寸；仓库物品的大图也一样。
+- 证明：`scripts/prove-workbench.py` 136 项（封面挑横图三种情形、后下载的横图接替封面、管理员封面不动、宽高导入时记下、老数据下次补上（下载目录删了也行）、有没有 Pillow 都过）；`scripts/prove-workbench-desk.mjs` 加详情里竖图竖着、横图横着、同一行等高，大图侧边有交给助手 / 转发 / 下载。
+
 ## 2026.12.03.5
 
 **案例导入：旧系统超过 140 个字的图片地址不再让整个案例存不进去**

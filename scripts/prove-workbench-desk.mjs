@@ -218,6 +218,21 @@ try {
 	assert.equal(cases.all(".wb-facet").length, 3, "案例类型, 案例标签, 案例颜色: three rows");
 	assert.ok(cases.all(".wb-facet").every((f) => f.querySelector(".meas") && f.querySelector(".k")), "each row measures its chips (what does not fit goes under 更多)");
 	assert.ok(cases.text().includes("花园仪式") && cases.text().includes("城市晚宴"), "the imported cases are there");
+	// company-workbench-cases-v4: the detail lays the pictures out at their own proportions (sizes from the import, so
+	// before any has loaded), in rows of one height; a picture opens in the big viewer with 交给助手 / 转发 / 下载.
+	cases.all(".wb-case").find((e) => e.textContent.includes("花园仪式")).querySelector("button.ph").click();
+	await cases.until(() => cases.all(".wb-jpic").length === 3, "花园仪式's pictures in rows");
+	const pics = cases.all(".wb-jpic").map((b) => ({ ar: Number(b.getAttribute("data-ar")), w: parseFloat(b.style.width), h: parseFloat(b.style.height) }));
+	assert.ok(pics.every((p) => Math.abs(p.w / p.h - p.ar) < 0.05 * p.ar + 1 / p.h), "each picture keeps its proportions: " + JSON.stringify(pics));
+	assert.ok(pics[0].h > pics[0].w && pics[1].w > pics[1].h && pics[2].w > pics[2].h, "the upright one stands, the landscape ones lie");
+	assert.ok(cases.all(".wb-jrow").every((row) => Array.from(row.children).every((b) => b.style.height === row.style.height)), "one height in a row");
+	cases.all(".wb-jpic")[0].click();
+	await cases.until(() => cases.all("[data-wb-viewer] img").some((i) => /&s=f$/.test(i.getAttribute("src"))), "a picture opens large");
+	const side = cases.all("[data-wb-viewer] .tl-side button").map((b) => b.textContent);
+	assert.ok(["交给助手", "转发", "下载"].every((x) => side.includes(x)) && /第 1 \/ 3 张 · 32×48/.test(cases.w.document.querySelector("[data-wb-viewer] .tl-side").textContent),
+		"the big viewer has 交给助手, 转发, 下载 and says which one and its size");
+	cases.all("[data-wb-viewer] .tl-side button").find((b) => b.textContent === "关闭").click();
+	cases.all(".wb-sheet-h button[aria-label=返回]")[0].click();
 	const chips = cases.all(".wb-facet > button").map((b) => b.textContent);
 	assert.ok(chips.includes("商业庆典") && chips.includes("森系") && !chips.includes("户外婚礼 "), "the filters: the old system's dictionaries (商业庆典) and what the cases carry (森系), nothing fixed in the code");
 	cases.click("法式", ".wb-facet button");

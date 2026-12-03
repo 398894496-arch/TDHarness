@@ -88,7 +88,10 @@ CASE_FIELDS = [
 ]
 # A picture's source link (the old system's, up to 180 characters) and the small copy's path do not fit Data (140): Small
 # Text, like the image itself (Attach Image is a text column). A DocType made before is widened by ensure_schema.
-CASE_IMAGE_FIELDS = [("image", "Attach Image", "", "图片"), ("thumb", "Small Text", "", "小图"), ("caption", "Data", "", "说明"), ("src", "Small Text", "", "导入来源")]
+# width / height (company-workbench-cases-v4): the picture's own size, as it shows (EXIF turn applied), so 案例's detail
+# lays the pictures out at their proportions before any of them has loaded.
+CASE_IMAGE_FIELDS = [("image", "Attach Image", "", "图片"), ("thumb", "Small Text", "", "小图"), ("caption", "Data", "", "说明"), ("src", "Small Text", "", "导入来源"),
+                     ("width", "Int", "", "宽"), ("height", "Int", "", "高")]
 WIDER = {("Data", "Small Text"), ("Data", "Text"), ("Small Text", "Text")}  # changes ERPNext allows and that lose nothing
 NAME_RE = re.compile(r"^[^/\\\x00-\x1f]{1,140}$")
 

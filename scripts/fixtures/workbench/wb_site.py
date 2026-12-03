@@ -104,19 +104,25 @@ def make_export(src: Path, cfg: dict) -> None:
              "colors": [{"id": 1, "hex": "#759958", "name": "绿色"}, {"id": 2, "hex": "#FFFFFF", "name": "白色"}], "hotel": "花园酒店", "price": 68000,
              "priceRemark": "含花艺", "remark": None, "venueRemark": None, "storyText": "两个人在花园里认识。", "storyImages": [], "music": [{"name": "示例曲目"}],
              "createTime": "2025/03/08", "cover": cos + "c1/p1-ys.jpg", "coverOriginal": cos + "c1/p1.jpg",
-             "images": [{"url": cos + "c1/p1.jpg", "thumb": cos + "c1/p1-ys.jpg"}, {"url": cos + "c1/p2.jpg"}, {"url": cos + "c1/p3.jpg"}, {"url": cos + longp}],
+             "images": [{"url": cos + "c1/p1.jpg", "thumb": cos + "c1/p1-ys.jpg", "width": 32, "height": 48}, {"url": cos + "c1/p2.jpg", "width": 60, "height": 40},
+                        {"url": cos + "c1/p3.jpg", "width": 48, "height": 32}, {"url": cos + longp, "width": 50, "height": 30}],
              "videos": [{"url": "https://v.example/1.mp4", "originalUrl": "https://v.example/1o.mp4"}, {"url": "https://v.example/2.mp4"}]},
             {"id": "c2-0002", "title": "城市晚宴", "type": None, "labels": [{"id": 8, "name": "晚宴"}], "colors": [{"id": 7, "hex": "#E05050", "name": "红色"}],
              "hotel": None, "price": None, "priceRemark": "5-8万", "createTime": "2024/11/02", "cover": cos + "c2/cv-ys.jpg", "coverOriginal": cos + "c2/cv.jpg",
-             "images": [{"url": cos + "c2/a.jpg"}], "videos": []},
+             "images": [{"url": cos + "c2/a.jpg", "width": 32, "height": 48}], "videos": []},
+            {"id": "c3-0003", "title": "竖图婚礼", "labels": [], "colors": [], "createTime": "2024/05/01", "cover": cos + "c3/q2-ys.jpg", "coverOriginal": cos + "c3/q2.jpg",
+             "images": [{"url": cos + "c3/q1.jpg", "width": 30, "height": 50}, {"url": cos + "c3/q2.jpg", "width": 36, "height": 54}], "videos": []},
         ]}
     c = imp["case"]
     (src / c["file"]).parent.mkdir(parents=True, exist_ok=True)
     (src / c["file"]).write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
-    for rel, rgb in (("c1-0001/p1.jpg", (200, 40, 40)), ("c1-0001/p3.jpg", (40, 160, 60)), ("c2-0002/a.jpg", (40, 60, 200)), ("c2-0002/cv.jpg", (230, 200, 40)),
-                     ("c1-0001/" + longp.rsplit("/", 1)[-1], (120, 120, 200))):
+    # sizes as the JSON says (C1's old cover p1 is upright, its first landscape p3; C2's own cover is landscape; C3 has
+    # only upright ones); p2 is still downloading
+    for rel, (w, hh), rgb in (("c1-0001/p1.jpg", (32, 48), (200, 40, 40)), ("c1-0001/p3.jpg", (48, 32), (40, 160, 60)),
+                              ("c1-0001/" + longp.rsplit("/", 1)[-1], (50, 30), (120, 120, 200)), ("c2-0002/a.jpg", (32, 48), (40, 60, 200)),
+                              ("c2-0002/cv.jpg", (60, 40), (230, 200, 40)), ("c3-0003/q1.jpg", (30, 50), (90, 30, 120)), ("c3-0003/q2.jpg", (36, 54), (30, 90, 120))):
         (src / c["photos"] / rel).parent.mkdir(parents=True, exist_ok=True)
-        (src / c["photos"] / rel).write_bytes(png(48, 32, rgb))
+        (src / c["photos"] / rel).write_bytes(png(w, hh, rgb))
     sched = (src / imp["schedule_csv"]).resolve()
     sched.parent.mkdir(parents=True, exist_ok=True)
     sched.write_text("日期,新娘,新郎,场地,阶段,策划\n%s,表娘,表郎,表里已有,,\n%s,新娘甲,新郎甲,酒店,设计意向,阿美\n" % (d(-50), d(90)), encoding="utf-8")

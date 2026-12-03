@@ -494,7 +494,7 @@ class Run:
         if self.limit:
             rows = rows[:self.limit]
         rep = {"source": len(rows), "made": 0, "filled": 0, "kept": 0, "failed": 0, "no_id": 0,
-               "pictures": 0, "pictures_kept": 0, "pictures_waiting": 0, "small": 0, "covers": 0}
+               "pictures": 0, "pictures_kept": 0, "pictures_waiting": 0, "small": 0, "sized": 0, "covers": 0}
         self.need_erp()
         self.case_dicts(data, m, rep)
         keys = ["title", "kind", "hotel", "price", "price_note", "description", "venue_note", "tags", "colors", "story", "video", "music", "published"]
@@ -560,21 +560,30 @@ class Run:
             os.replace(tmp, p)
 
     def case_refs(self, raw: dict, m: dict) -> dict:
-        """{"pictures": the links in order (the pictures, then the story's), "cover": the cover's link or ""}."""
+        """{"pictures": the links in order (the pictures, then the story's), "cover": the cover's link or "",
+        "sizes": {link: (width, height)} as the export gives them (used when Pillow cannot measure)}."""
         key = m.get("image_url") or "url"
-        pics = []
+        wk, hk = m.get("image_w") or "width", m.get("image_h") or "height"
+        pics, sizes = [], {}
         for k in (m.get("images") or "images", m.get("story_images") or "storyImages"):
             for x in raw.get(k) or []:
                 u = self.flat(x.get(key) if isinstance(x, dict) else x)
                 if re.match(r"^https?://", u, re.I):
                     pics.append(u)
+                    if isinstance(x, dict):
+                        try:
+                            w, h = int(float(x.get(wk) or 0)), int(float(x.get(hk) or 0))
+                        except (TypeError, ValueError):
+                            w = h = 0
+                        if w > 0 and h > 0:
+                            sizes[u] = (w, h)
         cover = ""
         for k in m.get("cover") or ["coverOriginal", "cover"]:
             u = self.flat(raw.get(k))
             if re.match(r"^https?://", u, re.I):
                 cover = u
                 break
-        return {"pictures": list(dict.fromkeys(pics)), "cover": cover}
+        return {"pictures": list(dict.fromkeys(pics)), "cover": cover, "sizes": sizes}
 
     @staticmethod
     def file_of(photos: Path, cid: str, url: str) -> Path:
@@ -584,8 +593,25 @@ class Run:
         for u in refs["pictures"]:
             rep["pictures" if self.file_of(photos, cid, u).is_file() else "pictures_waiting"] += 1
 
+    @staticmethod
+    def size_of(path: Path) -> tuple:
+        """(width, height) as the picture shows (EXIF turn applied), read from its header; (0, 0) without Pillow."""
+        try:
+            from PIL import Image  # optional
+        except ImportError:
+            return 0, 0
+        try:
+            with Image.open(path) as im:
+                w, h = im.size
+                if im.getexif().get(0x0112) in (5, 6, 7, 8):   # turned a quarter: the picture shows the other way round
+                    w, h = h, w
+                return int(w), int(h)
+        except Exception:  # noqa: BLE001 - not a picture Pillow reads: no size
+            return 0, 0
+
     def place(self, local: Path, lib: Path, folder: str) -> tuple:
-        """Copy a downloaded picture into the case library (once) and make its small copy: ("lib:" paths, small made)."""
+        """Copy a downloaded picture into the case library (once), make its small copy, measure it:
+        ("lib:" path, "lib:" small path or "", small made, (width, height))."""
         name = local.name
         dst = lib / folder / name
         if not (dst.is_file() and dst.stat().st_size == local.stat().st_size):
@@ -595,74 +621,104 @@ class Run:
             os.replace(tmp, dst)
         sm = lib / "_small" / folder / (Path(name).stem + ".jpg")
         ok = self.small_copy(dst, sm)
-        return "lib:%s/%s" % (folder, name), ("lib:_small/%s/%s.jpg" % (folder, Path(name).stem) if ok else ""), ok
+        return ("lib:%s/%s" % (folder, name), ("lib:_small/%s/%s.jpg" % (folder, Path(name).stem) if ok else ""), ok,
+                self.size_of(dst))
 
     def case_pictures(self, name: str, cid: str, title: str, refs: dict, photos: Path, lib: Path, rep: dict) -> None:
         doc = self.erp.get(we.CASE_DOCTYPE, name) or {}
         rows = [dict(r) for r in (doc.get("images") or [])]
         by_src = {r.get("src"): r for r in rows if r.get("src")}
         folder = next((r["image"][4:].split("/", 1)[0] for r in rows if str(r.get("image") or "").startswith("lib:")), "") or self.folder_for(title, cid)
-        todo = []                                         # (link, the row there now or None, the local file)
+
+        def whole(r):
+            """A row that needs nothing more: not ours (an upload), or ours with its small copy and its size."""
+            if not str(r.get("image") or "").startswith("lib:"):
+                return True
+            return bool(r.get("thumb")) and int(r.get("width") or 0) > 0 and int(r.get("height") or 0) > 0
+
+        todo = []                                         # (link, the row there now or None, the downloaded file or None)
         for u in refs["pictures"]:
             r = by_src.get(u)
-            if r and r.get("image") and (r.get("thumb") or not str(r["image"]).startswith("lib:")):
-                todo.append((u, r, None))
-                continue
             local = self.file_of(photos, cid, u)
-            if local.is_file():
-                todo.append((u, r, local))
-            elif r and r.get("image"):
-                todo.append((u, r, None))
+            if r and r.get("image"):
+                todo.append((u, r, local if not whole(r) and local.is_file() else None))
+            elif local.is_file():
+                todo.append((u, None, local))
             else:
                 rep["pictures_waiting"] += 1
 
         def work(job):
             u, r, local = job
-            if local is None:
-                return u, r, None
-            return u, r, self.place(local, lib, folder)
+            if local is not None:
+                return u, r, self.place(local, lib, folder)
+            if r is not None and not whole(r):            # the download is gone: measure the library's copy
+                p = wa.library_file(self.runtime, self.company_root, r["image"])
+                return u, r, (r["image"], r.get("thumb") or "", False, self.size_of(p) if p else (0, 0))
+            return u, r, None
         with cf.ThreadPoolExecutor(4) as ex:
             done = list(ex.map(work, todo))
-        got = {"pictures": 0, "pictures_kept": 0, "small": 0, "covers": 0}   # counted once ERPNext has taken them
+        got = {"pictures": 0, "pictures_kept": 0, "small": 0, "covers": 0, "sized": 0}   # counted once ERPNext has taken them
         new_rows = []
         for u, r, placed in done:
             if placed is None:
                 new_rows.append(r)
                 got["pictures_kept"] += 1
                 continue
-            img, small, made = placed
-            row = dict(r or {}, image=img, thumb=small, src=u)
+            img, small, made, (w, h) = placed
+            if not (w and h):
+                w, h = refs["sizes"].get(u, (0, 0))       # Pillow could not measure: the export's numbers
+            row = dict(r or {}, image=img, thumb=small or (r or {}).get("thumb") or "", src=u)
+            if w and h:
+                if (int((r or {}).get("width") or 0), int((r or {}).get("height") or 0)) != (w, h):
+                    got["sized"] += 1
+                row["width"], row["height"] = w, h
             got["pictures" if not r else "pictures_kept"] += 1
-            got["small"] += 1 if made else 0
+            got["small"] += 1 if made and not (r or {}).get("thumb") else 0
             new_rows.append(row)
         mine = set(refs["pictures"])
         final = new_rows + [r for r in rows if r.get("src") not in mine]   # pictures someone added by hand stay, after
         for i, r in enumerate(final):
             r["idx"] = i + 1
         ch = {}
-        sig = lambda rs: [(r.get("src"), r.get("image"), r.get("thumb")) for r in rs]  # noqa: E731
+        sig = lambda rs: [(r.get("src"), r.get("image"), r.get("thumb"), int(r.get("width") or 0), int(r.get("height") or 0)) for r in rs]  # noqa: E731
         if sig(final) != sig(rows):
             ch["images"] = final
-        # the cover: the old system's (one of the pictures, or a file of its own), else the first picture; only while the
-        # cover is still the import's (empty or lib:), never one an admin set
-        want_img = want_small = ""
+        # the cover (company-workbench-cases-v4: the grid's cards are landscape): the old system's cover when it is
+        # landscape; else the first landscape picture of the case; only when the case has none, the old cover (or the
+        # first picture), cut to the card in the middle. Only while the cover is still the import's (empty or lib:),
+        # never one an admin set.
+        land = lambda w, h: bool(w and h and w > h)  # noqa: E731
         cu = refs["cover"]
+        own = None                                        # the old cover: (image, small, (w, h)) or None
         hit = next((r for r in final if r.get("src") == cu), None) if cu else None
         if hit:
-            want_img, want_small = hit.get("image") or "", hit.get("thumb") or ""
+            own = (hit.get("image") or "", hit.get("thumb") or "", (int(hit.get("width") or 0), int(hit.get("height") or 0)))
         elif cu and self.file_of(photos, cid, cu).is_file():
-            want_img, want_small, made = self.place(self.file_of(photos, cid, cu), lib, folder)
-            got["small"] += 1 if made else 0
+            img, small, made, wh = self.place(self.file_of(photos, cid, cu), lib, folder)
+            got["small"] += 1 if made and str(doc.get("cover_thumb") or "") != small else 0
+            own = (img, small, wh)
+        elif cu and str(doc.get("cover") or "").startswith("lib:") and doc.get("cover") not in {r.get("image") for r in final}:
+            p = wa.library_file(self.runtime, self.company_root, doc["cover"])   # copied before, its download gone
+            own = (doc["cover"], doc.get("cover_thumb") or "", self.size_of(p) if p else (0, 0))
+        first_land = next((r for r in final if str(r.get("image") or "").startswith("lib:") and land(int(r.get("width") or 0), int(r.get("height") or 0))), None)
+        if own and land(*own[2]):
+            want = own[:2]
+        elif first_land:
+            want = (first_land.get("image") or "", first_land.get("thumb") or "")
+        elif own:
+            want = own[:2]
         elif final:
-            want_img, want_small = final[0].get("image") or "", final[0].get("thumb") or ""
+            want = (final[0].get("image") or "", final[0].get("thumb") or "")
+        else:
+            want = ("", "")
         cur = str(doc.get("cover") or "")
-        if want_img and (not cur or cur.startswith("lib:")) and (cur, doc.get("cover_thumb") or "") != (want_img, want_small):
-            ch["cover"], ch["cover_thumb"] = want_img, want_small
+        if want[0] and (not cur or cur.startswith("lib:")) and (cur, doc.get("cover_thumb") or "") != want:
+            ch["cover"], ch["cover_thumb"] = want
             got["covers"] += 1
         if ch:
             self.erp.update(we.CASE_DOCTYPE, name, ch)
         for k, x in got.items():
-            rep[k] += x
+            rep[k] = rep.get(k, 0) + x
 
     # ---------- the bookings ----------
 

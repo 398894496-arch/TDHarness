@@ -1360,7 +1360,8 @@ def r_case_get(ctx, p):
         raise Refused("ERPNext 没有回答（%s）。" % exc.status, 502) from None
     if not doc:
         raise Refused("没有这个案例。", 404)
-    images = [{"idx": i, "caption": x.get("caption") or ""} for i, x in enumerate(doc.get("images") or [])]
+    images = [{"idx": i, "caption": x.get("caption") or "", "width": int(x.get("width") or 0), "height": int(x.get("height") or 0)}
+              for i, x in enumerate(doc.get("images") or [])]
     return {"ok": True, "record": {k: doc.get(k) for k in ("name", "cover", "creation", "modified") + CASE_KEYS}, "images": images,
             "admin": _admin(ctx["row"])}
 
