@@ -23,6 +23,7 @@ written, only that it changed). A booking's own lines come with it to the people
 runtime/schedule.json (the server's own), else server/industry/schedule.json (an industry branch's); every key (the
 proof's: scripts/fixtures/schedule/):
   {"noun": "场次",                       the word on the page (最近的<noun>)
+   "tab": "档期",                         the name of the desk's 今天 tab while this is on (none: 今天), 6 characters at most
    "title": ["a", "b"], "join": "&",     the fields that make a booking's name
    "where": "place",                     the field shown beside the date
    "fields": [{"key": "a", "label": "甲方"}, {"key": "tel", "label": "电话", "contact": true}, ...],
@@ -157,6 +158,7 @@ def load_config(runtime: Path) -> dict:
     cfg = dict(raw)
     cfg.update({
         "noun": str(raw.get("noun") or "场次"),
+        "tab": "".join(ch for ch in str(raw.get("tab") or "") if ch.isprintable()).strip()[:6],
         "stages": stages, "fields": fields, "roles": roles,
         "title": [k for k in (raw.get("title") or []) if any(f["key"] == k for f in fields)] or [f["key"] for f in fields[:1]],
         "join": str(raw.get("join") if raw.get("join") is not None else " "),
@@ -661,7 +663,7 @@ def _move(cfg: dict, b: dict, target: int, at: str) -> None:
 
 def r_config(ctx, p):
     cfg, row = ctx["cfg"], ctx["row"]
-    out = {"ok": True, "noun": cfg["noun"], "fields": [{"key": f["key"], "label": f["label"], "contact": bool(f.get("contact"))} for f in cfg["fields"]],
+    out = {"ok": True, "noun": cfg["noun"], "tab": cfg["tab"], "fields": [{"key": f["key"], "label": f["label"], "contact": bool(f.get("contact"))} for f in cfg["fields"]],
            "stages": [{"id": s["id"], "name": s["name"], "signs": bool(s.get("signs")), "folder": s.get("folder") or "",
                        "due": _due_of(s), "assist": s["id"] in cfg["assist"],
                        "checks": [c for c in _checks(cfg) if c["step"] == s["id"]]}
