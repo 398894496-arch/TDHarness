@@ -12,7 +12,8 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - 站点按安装读（`company-erp-site-v1`）：ERPNext 站点名取自它自己的安装（`/opt/tdh-erpnext/.env` 的 `ERP_SITE_NAME`）。站点名就是本机 Tailscale 名，照旧走 Tailscale Serve；否则 ERPNext 后端走 TDH 站点自己的 `https://<site.yml 主机>:<端口>/erp/tdh-sso`：信任站点自己的根证书（安装时挑出能验过站点证书的那张，和镜像自带的根证书合成一份），用 WSL 看到的 Windows 主机地址（`tdh-erpnext-winhost.service` 每次发行版启动时更新，地址变了才重建 backend）。不新开任何端口，浏览器照旧只经桌面里的中转打开 ERPNext。
 - `erp.caddy` 不再带主机名，安装时填这家的 ERPNext 站点名放进 `runtime\caddy\ext`；内容没变就不碰 Caddy，变了先校验，Caddy 没有管理端口就等没有模型回复在流时再重启（同邮件的安装）。
 - `server/erp/erp-site-setup.py`：浏览器授权仍在 `<站点>/tdh-sso/authorize`，换票和用户信息改用 `CFG["sso"]`（没给就和以前一样）。
-- 证明：新增 `scripts/prove-erp-site.py`（站点读取、两条路线、`erp.caddy` 填名和拒绝坏名、`tdh-login.yaml`、用假 `ip`/`docker` 实跑 `winhost.sh` 三种情况、ERP 安装文件不含任何 tailnet 主机名），接进 CI。
+- 界面语言（`company-erp-lang-v1`）：设置向导不管给的是什么语言，都把全局默认 `lang`、`language` 留成英文；之后同步建的每个用户都跟着是英文（BIGDAY 实测 tdh 登进去是英文界面）。`server/erp/erp-company-setup.py` 在向导之后把这两个默认值和系统语言都设成配置里的语言。
+- 证明：新增 `scripts/prove-erp-site.py`（站点读取、两条路线、`erp.caddy` 填名和拒绝坏名、`tdh-login.yaml`、用假 `ip`/`docker` 实跑 `winhost.sh` 三种情况、ERP 安装文件不含任何 tailnet 主机名、向导后默认语言），接进 CI。
 
 ## 2026.12.02.8
 
