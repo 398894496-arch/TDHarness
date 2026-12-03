@@ -3005,6 +3005,12 @@ export async function erpLink(call = companyExtCall) {
 	return { ok: true, url };
 }
 
+// company-erp-auto-v1: the relay's ticket (erp-relay.js opts.ticket): the one-time link, or "".
+export async function erpTicket(call = companyExtCall) {
+	const link = await erpLink(call);
+	return link.ok ? link.url : "";
+}
+
 export async function erpOpen(call = companyExtCall, open = openInBrowser, platform = process.platform) {
 	const link = await erpLink(call);
 	if (!link.ok) return link;
@@ -3658,7 +3664,8 @@ export function apply(ctx) {
 		if (mine) mine.close().catch(() => {});
 	});
 	const erpRelayNow = () => {
-		if (!erpRelay) erpRelay = startErpRelay({ site: siteBase });
+		// company-erp-auto-v1: when ERPNext wants a login, the relay asks for this person's one-time link itself.
+		if (!erpRelay) erpRelay = startErpRelay({ site: siteBase, ticket: erpTicket });
 		return erpRelay;
 	};
 	ctx.effect(() =>

@@ -12,6 +12,17 @@
 //     Content-Security-Policy); Origin and Referer are ERPNext's own on the way there (its websocket checks Origin).
 // The relay keeps nothing: no cookie, no token. The frame's first address is the one-time login link the desk's host
 // gets for this person (erpOpen's ticket), turned into this relay's /tdh-sso/start?t=….
+//
+// company-erp-auto-v1 (BIGDAY, 2026-12-03: 「ERP的登陆直接跟着账号权限走！」 — the 运营版 once showed ERPNext's own Sign
+// In page: the login went through, the browser kept none of its cookies, and ERPNext sent the next page to /login):
+// ERPNext's login page never shows in the frame. A page load ERPNext would answer with it (/login, or a redirect there:
+// no session, an expired one, a cookie not kept, ERPNext's own 退出) is answered here with a fresh one-time link for
+// the desk's person (opts.ticket, the same ticket erpOpen gets), so they are logged in again as themself.
+//   - Only for the frame this desk opened: when its first link is let in (the site answers a ticket's start with a
+//     redirect), the frame gets a cookie of this relay's (FRAME_COOKIE: a random key of this process, never sent on to
+//     the site). A page without it (another program on this computer) gets TDH's note, never a login.
+//   - At most AUTO_MAX in AUTO_WINDOW_MS (a browser that keeps no cookie would go round and round): then the note too.
+import crypto from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
@@ -25,6 +36,10 @@ const DROP_RES = new Set(["x-frame-options", "content-security-policy", "content
 	"connection", "keep-alive", "transfer-encoding", "alt-svc", "set-cookie", "location"]);
 const AGENT = new https.Agent({ keepAlive: true, maxSockets: 24, rejectUnauthorized: false });
 const START_RE = /^\/tdh-sso\/start\?t=[A-Za-z0-9_-]{8,80}$/;
+export const FRAME_COOKIE = "tdh_erp_frame";
+const FRAME_S = 12 * 3600;
+const AUTO_MAX = 4;
+const AUTO_WINDOW_MS = 120000;
 
 // company-erp-dark-v1 (the user, 2026-11-24: 「工件也好 ERP 也好，切换夜晚模式以后背景色一样变成深色」): ERPNext's own
 // pages get a few lines at the top of <head>: they put ERPNext's own dark or light theme on (html[data-theme], as its
@@ -91,11 +106,84 @@ export function upstreamPath(p) {
 	return "/erp" + (p.charAt(0) === "/" ? p : "/" + p);
 }
 
+// ERPNext's login page (a path of this relay's, or a Location already made one).
+export function isLoginPath(p) {
+	const path = String(p || "").split(/[?#]/, 1)[0];
+	return path === "/login" || path === "/login/";
+}
+
+export function cookieValue(header, name) {
+	for (const part of String(header || "").split(";")) {
+		const i = part.indexOf("=");
+		if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+	}
+	return "";
+}
+
+// TDH's note in the frame, in place of ERPNext's login page.
+export function notePage(text) {
+	const esc = String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c]);
+	return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>ERPNext</title></head>" +
+		"<body style=\"font:15px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;padding:40px;color:#61666b\"><p>" + esc + "</p></body></html>";
+}
+const NOTE = {
+	frame: "这个页面要从 TDH 里打开：请点上面的「重新打开」。",
+	loop: "ERPNext 没能自动登录（这个窗口没留住登录）。请点上面的「重新打开」；还不行就找管理员。",
+	ticket: "ERPNext 没能自动登录：TDH 这边没拿到登录凭证。请点上面的「重新打开」；还不行就重启 TDH 再试。",
+};
+
 export function startErpRelay(opts) {
 	const site = typeof opts.site === "function" ? opts.site : () => opts.site;
 	let erp = opts.erp || "";               // ERPNext's own address (https://<erp host>), from the login link
 	let port = 0;
 	const sockets = new Set();
+	// company-erp-auto-v1: the frame's key (this process only) and the automatic logins' times.
+	const frameKey = crypto.randomBytes(24).toString("base64url");
+	let autos = [];
+
+	// A one-time login link (https://<erp host>/tdh-sso/start?t=…) as this relay's path, or "".
+	function startPath(link) {
+		let u;
+		try {
+			u = new URL(String(link));
+		} catch {
+			return "";
+		}
+		if (u.protocol !== "https:" || !START_RE.test(u.pathname + u.search)) return "";
+		erp = u.origin;
+		return u.pathname + u.search;
+	}
+
+	function ownFrame(req) {
+		const v = Buffer.from(cookieValue(req.headers.cookie, FRAME_COOKIE));
+		const k = Buffer.from(frameKey);
+		return v.length === k.length && crypto.timingSafeEqual(v, k);
+	}
+
+	function note(res, status, text) {
+		const body = Buffer.from(notePage(text), "utf8");
+		res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-length": String(body.length) });
+		res.end(body);
+	}
+
+	// ERPNext wants a login: this person's, at once, with a fresh one-time link.
+	async function autoLogin(req, res) {
+		if (!ownFrame(req)) { note(res, 403, NOTE.frame); return; }
+		const now = Date.now();
+		autos = autos.filter((t) => now - t < AUTO_WINDOW_MS);
+		if (autos.length >= AUTO_MAX) { note(res, 429, NOTE.loop); return; }
+		autos.push(now);
+		let link = "";
+		try {
+			link = typeof opts.ticket === "function" ? await opts.ticket() : "";
+		} catch {
+			link = "";
+		}
+		const to = startPath(link);
+		if (!to) { note(res, 503, NOTE.ticket); return; }
+		res.writeHead(302, { location: to, "cache-control": "no-store", "content-length": "0" });
+		res.end();
+	}
 
 	function hostOk(req) {
 		const h = String(req.headers.host || "");
@@ -135,6 +223,8 @@ export function startErpRelay(opts) {
 		const base = site();
 		const up = new URL(upstreamPath(u.pathname) + u.search, base);
 		const page = wantsPage(req, u.pathname);
+		const start = page && START_RE.test(u.pathname + u.search);
+		if (page && isLoginPath(u.pathname)) { autoLogin(req, res); return; }
 		const headers = headersFor(req);
 		// The page comes back plain so the shim can go in (a page is small; files and API answers stay compressed).
 		if (page) headers["accept-encoding"] = "identity";
@@ -154,6 +244,13 @@ export function startErpRelay(opts) {
 			if (ures.headers.location) {
 				const loc = localLocation(ures.headers.location, erp, base);
 				if (loc) h.location = loc;
+				// company-erp-auto-v1: a page ERPNext sends to its login comes back logged in instead.
+				if (page && loc && isLoginPath(loc)) { ures.resume(); autoLogin(req, res); return; }
+			}
+			// company-erp-auto-v1: the site let a ticket in, so this is the frame the desk opened.
+			if (start && ures.statusCode >= 300 && ures.statusCode < 400) {
+				const own = FRAME_COOKIE + "=" + frameKey + "; Path=/; Max-Age=" + FRAME_S + "; HttpOnly; SameSite=Lax";
+				h["set-cookie"] = (h["set-cookie"] || []).concat(own);
 			}
 			const enc = String(ures.headers["content-encoding"] || "identity").toLowerCase();
 			const len = Number(ures.headers["content-length"] || 0);
@@ -280,15 +377,9 @@ export function startErpRelay(opts) {
 		ready,
 		// The frame's address for a one-time login link (https://<erp host>/tdh-sso/start?t=…): this relay's.
 		pageFor(link) {
-			let u;
-			try {
-				u = new URL(String(link));
-			} catch {
-				return "";
-			}
-			if (u.protocol !== "https:" || !START_RE.test(u.pathname + u.search) || port <= 0) return "";
-			erp = u.origin;
-			return "http://127.0.0.1:" + port + u.pathname + u.search;
+			if (port <= 0) return "";
+			const p = startPath(link);
+			return p ? "http://127.0.0.1:" + port + p : "";
 		},
 		close() {
 			for (const s of sockets) s.destroy();
