@@ -4,6 +4,24 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02.9
+
+**ERPNext 的单点登录能装到任何一台服务器，不再只认第一家的地址**
+- 用户（BIGDAY 上线 ERPNext）：照第一家的做法装一套干净的 ERPNext，接上 TDH 登录，从 TDH 左栏的「ERPNext」点开就用 TDH 账号登录。
+- 原因：`server/erp/install-erp-sso.py` 和 `server/erp/erp.caddy` 写死了第一家服务器的 Tailscale 主机名；ERPNext 后端换票、问用户是谁，只能走那台机器的 Tailscale Serve。BIGDAY 的服务器没装 Tailscale。
+- 站点按安装读（`company-erp-site-v1`）：ERPNext 站点名取自它自己的安装（`/opt/tdh-erpnext/.env` 的 `ERP_SITE_NAME`）。站点名就是本机 Tailscale 名，照旧走 Tailscale Serve；否则 ERPNext 后端走 TDH 站点自己的 `https://<site.yml 主机>:<端口>/erp/tdh-sso`：信任站点自己的根证书（安装时挑出能验过站点证书的那张，和镜像自带的根证书合成一份），用 WSL 看到的 Windows 主机地址（`tdh-erpnext-winhost.service` 每次发行版启动时更新，地址变了才重建 backend）。不新开任何端口，浏览器照旧只经桌面里的中转打开 ERPNext。
+- `erp.caddy` 不再带主机名，安装时填这家的 ERPNext 站点名放进 `runtime\caddy\ext`；内容没变就不碰 Caddy，变了先校验，Caddy 没有管理端口就等没有模型回复在流时再重启（同邮件的安装）。
+- `server/erp/erp-site-setup.py`：浏览器授权仍在 `<站点>/tdh-sso/authorize`，换票和用户信息改用 `CFG["sso"]`（没给就和以前一样）。
+- 界面语言（`company-erp-lang-v1`）：设置向导不管给的是什么语言，都把全局默认 `lang`、`language` 留成英文；之后同步建的每个用户都跟着是英文（BIGDAY 实测 tdh 登进去是英文界面）。`server/erp/erp-company-setup.py` 在向导之后把这两个默认值和系统语言都设成配置里的语言。
+- 证明：新增 `scripts/prove-erp-site.py`（站点读取、两条路线、`erp.caddy` 填名和拒绝坏名、`tdh-login.yaml`、用假 `ip`/`docker` 实跑 `winhost.sh` 三种情况、ERP 安装文件不含任何 tailnet 主机名、向导后默认语言），接进 CI。
+
+**点 ERP 直接进 ERPNext，不再出 ERPNext 自己的登录页；ERPNext 里的角色跟着 TDH 花名册走**
+- 用户（BIGDAY）：「ERP的登陆直接跟着账号权限走！」。运营版里郑飞飞点「ERP」，出来的是 ERPNext 自己的 Sign In 页。
+- 原因：那次单点登录本身走通了，可浏览器没留住 ERPNext 刚发的 cookie，下一页 `/desk/home` 没带任何 cookie，ERPNext 就把它送到了自己的 `/login`（Caddy 日志：回调 302 之后的 `/desk/home` 请求里没有 Cookie）。点「重新打开」再走一遍就好了。员工这边：同步按部门给角色，可 `runtime/erp-roles.json` 还是第一家的部门，BIGDAY 的策划、设计、行政、市场部一个也没对上，员工在 ERPNext 里没有任何角色，看不到菜单。
+- 自动登录（`company-erp-auto-v1`，`erp-relay.js`）：框里的页面只要会落到 ERPNext 的登录页（请求 `/login`，或 ERPNext 让它跳去 `/login`：没登录、过期、cookie 没留住、在 ERPNext 里点了退出），中转就直接向桌面要这个人的一次性登录链接，重新用 TDH 账号登进去，ERPNext 的登录页不出现。只认桌面自己打开的那个框：桌面的链接被站点放行时，中转给框一个只有它认的 cookie（本进程的随机钥匙，不往站点送）；没有这个 cookie 的请求（这台电脑上别的程序）只看到 TDH 的提示，拿不到登录。两分钟最多自动登录四次，还不行就显示 TDH 的提示「点上面的『重新打开』」，不会来回转。接口请求（不是页面）照旧原样回给 ERPNext 自己的页面处理。
+- 角色跟着花名册（`company-erp-follow-v1`，`server/erp_sso.py`）：`erp-roles.json` 写 `"exact": true` 时，一个人在 ERPNext 里的桌面角色就是 TDH 角色和部门说的那些：换了部门，旧部门的角色拿掉；管理员改成员工，管理角色拿掉；ERPNext 自己的、网站用的角色不动。主管（TDH 角色 `director`）在部门角色之外再加 `"director"` 里给这个部门的（`"*"` 是任何部门）。`"homes"` 按部门定登录后落在哪个工作台（`"*"` 是其他部门）。不写 `"exact"` 的服务器和以前一样只加不减。花名册一保存，几秒后就同步一轮，不用等十分钟（`people-api.py`）。
+- 证明：`scripts/prove-erp-desk.mjs` 加自动登录（被拒的票不给框 cookie；放行的给；没会话的页面和 `/login` 都变成新的一次性链接，站点的 `/login` 一次也没被请求；框 cookie 不往站点送；不是这个框的请求、拿不到票、票不是 TDH 的都只给提示；第五次给提示；接口请求原样回）；新增 `scripts/prove-erp-follow.py`（严格模式下换部门、升主管、管理员降员工、没写部门、第二轮不改、不写 exact 只加不减、落地工作台、花名册保存唤醒同步），接进 CI。
+
 ## 2026.12.02.3
 
 **把烟台服务器上一直没进仓库的改动合回来（和烟台在用的版本对齐）**

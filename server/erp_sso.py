@@ -1,13 +1,14 @@
 """company-erp-sso-v1: TDH accounts in ERPNext, and TDH's login for it.
 
-The user, 2026-11-21: ERPNext (on this server, in WSL, https://tdharness.tail9c7cc7.ts.net on the tailnet only) takes
+The user, 2026-11-21: ERPNext (on this server, in WSL, at https://<its site>, reached through the desk) takes
 the TDH accounts as they are ("按照TDH账号映射过去"), with an entry under 聊天 in the desk's left column; what each
 role does in ERPNext is tuned later.
 
-Login. ERPNext's own social login with TDH as the provider (OAuth 2 authorization code). Tailscale Serve sends
-https://<erp host>/tdh-sso/* to the people service's /company/sso/*, so the browser and ERPNext's backend reach it at
-the same tailnet name with its real certificate (the backend container resolves the name to the node's tailnet
-address by an extra hosts entry). ERPNext keeps no password of anyone:
+Login. ERPNext's own social login with TDH as the provider (OAuth 2 authorization code). The browser reaches TDH's
+login at https://<erp host>/tdh-sso/* through the desk's relay (the site's /erp/tdh-sso/*); ERPNext's backend reaches
+it either there too, by Tailscale Serve with the tailnet's certificate (a server on a tailnet whose ERPNext site is the
+node's name), or at the TDH site's own /erp/tdh-sso/*, trusting the site's root (server/erp/install-erp-sso.py,
+company-erp-site-v1). ERPNext keeps no password of anyone:
   start      the desk's entry (POST /company/ext/erp/ticket with the person's login token gives a one-time ticket,
              two minutes) opens /tdh-sso/start?t=<ticket> in the browser: the person is known, a signed cookie on
              /tdh-sso keeps them known for ten minutes, and the browser goes on to ERPNext's TDH login (its
@@ -19,10 +20,11 @@ address by an extra hosts entry). ERPNext keeps no password of anyone:
   userinfo   who that is: sub (the TDH login), email <login>@<email_domain> (the ERPNext user), name.
 Only active people of the roster get through; ERPNext's users of people who left are disabled by the sync.
 
-Sync (every ten minutes): every active person has an enabled ERPNext user <login>@<email_domain>, with the roles of
-their TDH role and department at creation (runtime/erp-roles.json, else ROLES below; roles ERPNext does not have are
-left out); later rounds keep the name and the enabled flag in step and never take roles away. A person disabled or
-removed in TDH is disabled in ERPNext. Users outside <email_domain> (Administrator, the sync user's own) are not
+Sync (every ten minutes, and soon after the roster is saved): every active person has an enabled ERPNext user
+<login>@<email_domain>, with the roles of their TDH role and department (runtime/erp-roles.json, else ROLES below; roles
+ERPNext does not have are left out); later rounds keep the name and the enabled flag in step and add roles, never
+taking any away, unless erp-roles.json says "exact": then a person's desk roles are what TDH says and no more
+(company-erp-follow-v1). A person disabled or removed in TDH is disabled in ERPNext. Users outside <email_domain> (Administrator, the sync user's own) are not
 touched. The sync uses an API key of its own (runtime/erp-sso.json, admins only); nothing here is ever logged but
 counts.
 """
@@ -188,11 +190,20 @@ def authorize_link(page: str, base: str) -> str:
 
 def home_of(row: dict, dept_name: str, mapping: dict | None = None) -> str:
     """Where a person lands in ERPNext: an admin on its home, someone given a workspace of their own (erp-roles.json
-    "people") there, a department on its workspace, anyone else on the home."""
+    "people") there, a department on its workspace (erp-roles.json "homes", "*" for any other department, else
+    HOME_BY_DEPT), anyone else on the home."""
     own = ((mapping or {}).get("people") or {}).get(str(row.get("login") or "")) or {}
-    if row.get("role") != "admin" and isinstance(own, dict) and str(own.get("home") or "").startswith("/desk/"):
+    if row.get("role") == "admin":
+        return HOME
+    if isinstance(own, dict) and str(own.get("home") or "").startswith("/desk/"):
         return str(own["home"])
-    return HOME if row.get("role") == "admin" else HOME_BY_DEPT.get(dept_name, HOME)
+    # company-erp-follow-v1: a site's own departments' workspaces (ERPNext's home has the accounts' charts).
+    homes = (mapping or {}).get("homes")
+    if isinstance(homes, dict):
+        h = str(homes.get(dept_name) or homes.get("*") or "")
+        if h.startswith("/desk/"):
+            return h
+    return HOME_BY_DEPT.get(dept_name, HOME)
 
 
 def erp_login_link(cfg: dict, timeout: float = 15, home: str = HOME) -> str:
@@ -246,6 +257,11 @@ def roles_for(row: dict, dept: str, mapping: dict, known: set) -> list[str]:
         want = list(own["roles"])
     else:
         want = list((mapping.get("depts") or {}).get(dept) or mapping.get("default") or [])
+        # company-erp-follow-v1 (BIGDAY, 2026-12-03: 「ERP的登陆直接跟着账号权限走！」): TDH's 主管 (role "director") has
+        # the department's roles and the ones erp-roles.json "director" gives that department ("*": any department).
+        extra = mapping.get("director")
+        if row.get("role") == "director" and isinstance(extra, dict):
+            want += list(extra.get(dept) or extra.get("*") or [])
     return [r for r in dict.fromkeys(want) if r in known and r not in NEVER_KEPT]
 
 
@@ -293,21 +309,30 @@ def sync(cfg: dict, people: dict, depts: dict, mapping: dict, api=None) -> dict:
             else:
                 out["failed"] += 1
     out["admin_roles"] = out["dept_roles"] = 0
+    # company-erp-follow-v1: "exact" — a person's desk roles (the ones the admins get: every role ERPNext has for its
+    # desk) are what TDH's role and department say, so a change of department, or an admin made an employee, takes
+    # the old ones away; roles outside the desk (ERPNext's own, a website's) are left as they are.
+    exact = mapping.get("exact") is True
+    if exact:
+        out["roles_taken"] = 0
     for email, row in active.items():
         if email not in have:
             continue
         # company-erp-dept-v1: a department's roles reach the people made before they were changed (added each round,
         # never taken away), as an admin's every role does.
         want = set(every) if row.get("role") == "admin" else set(roles_for(row, depts.get(row.get("dept"), ""), mapping, known))
-        if not want:
+        if not want and not exact:
             continue
         st, d = api("GET", "/api/resource/User/" + urllib.parse.quote(email))
         if st != 200:
             continue
         mine = {r.get("role") for r in ((d.get("data") or {}).get("roles") or [])}
-        if want - mine:
-            st, _ = api("PUT", "/api/resource/User/" + urllib.parse.quote(email), {"roles": [{"role": r} for r in sorted(mine | want)]})
+        new = ({r for r in mine if r not in every} | want) if exact else (mine | want)
+        if new != mine:
+            st, _ = api("PUT", "/api/resource/User/" + urllib.parse.quote(email), {"roles": [{"role": r} for r in sorted(new)]})
             out[("admin_roles" if row.get("role") == "admin" else "dept_roles") if st == 200 else "failed"] += 1
+            if st == 200 and exact and mine - new:
+                out["roles_taken"] += 1
     for email, u in have.items():
         if email not in active and int(u.get("enabled") or 0):
             st, _ = api("PUT", "/api/resource/User/" + urllib.parse.quote(email), {"enabled": 0})
