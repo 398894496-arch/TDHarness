@@ -350,6 +350,15 @@ erpSrv.on("error", () => {});
 // 「连接浏览器」 card asks here how this computer's browser stands (/company/opencli/local).
 let local = null;
 try { local = require(path.join(__dirname, "opencli-local.js")); } catch { local = null; }
+// company-opencli-once-v1: whose browser connection this is — this site and the person signed in here (login.name
+// next to the token; the share user as the desk reads it otherwise). Kept on this computer once connected.
+function relayAccount() {
+  const dir = path.dirname(TOKEN_FILE);
+  const read = (n) => { try { return fs.readFileSync(path.join(dir, n), "utf8").trim(); } catch { return ""; } };
+  let who = read("login.name");
+  if (!who) { const smb = read("smb.user"); who = smb.indexOf("smb-") === 0 ? smb.slice(4) : smb; }
+  return who ? String(SITE.hostname).toLowerCase() + "/" + who : "";
+}
 function hubCall(method, p, obj, timeoutMs) {
   return new Promise((resolve) => {
     const raw = obj ? Buffer.from(JSON.stringify(obj)) : null;
@@ -368,7 +377,7 @@ function hubCall(method, p, obj, timeoutMs) {
 async function localJob(job) {
   // company-opencli-collect-v1: no shareRoot any more — a Mac's ~/company may hold ANOTHER company's share (BIGDAY
   // 2026-12-02: the operator's Mac had the Yantai share mounted there). Downloads come back with the answer instead.
-  if (job.op === "status") return { id: job.id, code: 0, status: await local.status() };
+  if (job.op === "status") return { id: job.id, code: 0, status: await local.status({ account: relayAccount() }) };
   // company-chrome-only-v1: a page the agent shows the person opens in their Chrome here.
   if (job.op === "open") { const o = local.openUrl(job.argv[0]); process.stdout.write("OPEN_URL " + (o.ok ? (o.chrome ? "chrome" : "system") : o.why) + "\n"); return { id: job.id, code: o.ok ? 0 : 2, status: o }; }
   const ok = local.remoteAllowed(job.argv);
@@ -414,6 +423,8 @@ async function localJob(job) {
 async function localLoop() {
   if (!local) { process.stdout.write("OPENCLI_LOCAL=off (no opencli-local.js)\n"); return; }
   process.stdout.write("OPENCLI_LOCAL=on\n");
+  // company-opencli-once-v1: the bridge up from the start, so Chrome's extension is back on it before anyone asks.
+  try { if (local.warm) local.warm(); } catch {}
   for (;;) {
     const r = await hubCall("GET", "/_hub/local/next", null, 60000);
     if (r.status === 200 && r.json && typeof r.json.id === "string") {
@@ -433,10 +444,14 @@ function opencliRoute(req, res) {
   req.on("data", (x) => { n += x.length; if (n <= 4096) c.push(x); });
   req.on("end", async () => {
     let op = "";
-    try { op = String(JSON.parse(Buffer.concat(c).toString("utf8")).op || ""); } catch {}
+    let page = "";
+    try { const b = JSON.parse(Buffer.concat(c).toString("utf8")); op = String(b.op || ""); page = String(b.account || ""); } catch {}
     if (!local) { answerJson(res, { ok: false, state: "no-opencli" }); return; }
+    const account = relayAccount() || page;
     try {
-      if (op === "status") { answerJson(res, Object.assign({ where: "relay" }, await local.status())); return; }
+      if (op === "status") { answerJson(res, Object.assign({ where: "relay" }, await local.status({ account }))); return; }
+      // company-opencli-once-v1: 「重试」 on the one-line notice.
+      if (op === "reconnect" && local.reconnect) { answerJson(res, Object.assign({ where: "relay" }, await local.reconnect({ account }))); return; }
       if (op === "reveal") { answerJson(res, local.reveal()); return; }
       if (op === "install-chrome") { answerJson(res, local.installChrome({ force: true })); return; }
       answerJson(res, { ok: false, why: "op" });
