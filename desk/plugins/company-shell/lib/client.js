@@ -10262,26 +10262,34 @@ window.__ModuleLoader__.load({
 		// showing the old ones it kept for a day.
 		function libImg(id, size) { return "/company/library/img?id=" + encodeURIComponent(id) + "&s=" + (size === "f" || size === "o" ? size : "t&v=34"); }
 		const LIB_CSS = [
-			".tl-root { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: " + T.base + "; color: " + T.label + "; font-family: " + FONT + "; font-size: 13px; }",
-			".tl-bar { flex: none; padding: 10px 16px 6px; border-bottom: 0.5px solid " + T.border1 + "; display: flex; flex-direction: column; gap: 7px; }",
+			// company-library-skin-v1 (the user, 2026-12-03: 「背景色要求跟皮肤颜色统一！」「我说的是！素材的背景皮肤」): the page lets
+			// the TDH wash show through (sky top left, apricot bottom right) like the 助手 page; the filters sit on a glass card
+			// and the pictures on glass, as the 今天 cards; light and dark follow body[data-ds-dark-theme]'s --look-* values.
+			".tl-root { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: transparent; color: var(--look-ink); font-family: " + FONT + "; font-size: 13px; }",
+			".tl-bar { flex: none; margin: 10px 14px 2px; padding: 12px 16px 10px; display: flex; flex-direction: column; gap: 8px; border-radius: 22px; background: var(--look-glass); border: 1px solid var(--look-glass-line);",
+			"  box-shadow: var(--look-shadow); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); }",
 			".tl-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }",
-			".tl-k { width: 38px; flex: none; color: " + T.label2 + "; font-size: 12px; }",
-			".tl-chip { border: 0.5px solid " + T.border2 + "; background: transparent; color: " + T.label + "; border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; font-family: inherit; }",
-			".tl-chip.on { background: " + tint(T.brand, 14) + "; border-color: " + T.brand + "; color: " + T.brand + "; }",
-			".tl-chip i { font-style: normal; color: " + T.label2 + "; margin-left: 3px; font-size: 11px; }",
-			".tl-sw { width: 20px; height: 20px; border-radius: 50%; border: 0.5px solid " + T.border2 + "; cursor: pointer; padding: 0; }",
-			".tl-sw.on { outline: 2px solid " + T.brand + "; outline-offset: 2px; }",
+			".tl-k { width: 38px; flex: none; color: var(--look-ink2); font-size: 12px; }",
+			".tl-chip { border: 1px solid var(--look-glass-line); background: var(--look-soft); color: var(--look-ink); border-radius: 999px; padding: 3px 11px; font-size: 12px; cursor: pointer; font-family: inherit; transition: background .2s, transform .3s " + LOOK_SPRING + "; }",
+			".tl-chip:hover { background: var(--look-card); }",
+			".tl-chip.on { background: var(--look-ink); border-color: transparent; color: var(--look-page); }",
+			".tl-chip i { font-style: normal; color: var(--look-ink3); margin-left: 3px; font-size: 11px; } .tl-chip.on i { color: inherit; opacity: .7; }",
+			".tl-sw { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--look-glass-line); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.12); cursor: pointer; padding: 0; }",
+			".tl-sw.on { outline: 2px solid var(--look-ink); outline-offset: 2px; }",
+			"body[data-ds-dark-theme] .tl-sw { box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }",
 			// company-library-grid-v1: rows that line up (the user, 2026-12-03: 「为什么对不齐」). The old masonry (CSS columns)
 			// inside a box one screen tall put one picture per column and ran off to the right; now a grid that scrolls
 			// down, every thumbnail cut to 3:4 (the whole picture is in the detail view), the label on one line.
-			".tl-grid { flex: 1; overflow: auto; padding: 12px 16px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); grid-auto-rows: max-content; gap: 12px; align-content: start; }",
+			".tl-grid { flex: 1; overflow: auto; padding: 12px 14px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); grid-auto-rows: max-content; gap: 12px; align-content: start; }",
 			".tl-grid > .tl-note { grid-column: 1 / -1; }",
-			".tl-card { border-radius: 10px; overflow: hidden; background: " + tint(T.label, 4) + "; cursor: zoom-in; position: relative; min-width: 0; }",
+			".tl-card { border-radius: 16px; overflow: hidden; background: var(--look-glass); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow); cursor: zoom-in; position: relative; min-width: 0;",
+			"  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); transition: transform .4s " + LOOK_SPRING + ", background .2s; }",
+			".tl-card:hover { transform: translateY(-2px); background: var(--look-card); }",
 			".tl-card img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; }",
-			".tl-cap { padding: 5px 8px 7px; font-size: 11.5px; color: " + T.label2 + "; display: flex; justify-content: space-between; align-items: center; gap: 6px; }",
+			".tl-cap { padding: 6px 10px 8px; font-size: 11.5px; color: var(--look-ink2); display: flex; justify-content: space-between; align-items: center; gap: 6px; }",
 			".tl-cap > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
 			".tl-dots { display: flex; gap: 2px; flex-shrink: 0; } .tl-dots span { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }",
-			".tl-view { position: fixed; inset: 0; background: rgba(12,12,14,.95); display: flex; z-index: 1700; font-family: " + FONT + "; font-size: 13px; color: " + T.label + "; }",
+			".tl-view { position: fixed; inset: 0; background: rgba(12,12,14,.95); display: flex; z-index: 1700; font-family: " + FONT + "; font-size: 13px; color: var(--look-ink); }",
 			// company-library-viewer-v1: the picture zooms (buttons, wheel, trackpad pinch, double click) and pans by dragging.
 			".tl-stage { flex: 1; position: relative; overflow: hidden; min-width: 0; cursor: grab; touch-action: none; user-select: none; }",
 			".tl-stage.drag { cursor: grabbing; }",
@@ -10293,10 +10301,13 @@ window.__ModuleLoader__.load({
 			".tl-pct { color: rgba(255,255,255,.8); min-width: 46px; text-align: center; font-size: 12px; }",
 			".tl-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 68px; border: 0; border-radius: 10px; background: rgba(28,28,32,.55); color: #fff; font-size: 26px; line-height: 1; cursor: pointer; z-index: 2; }",
 			".tl-nav:hover { background: rgba(28,28,32,.85); } .tl-nav.l { left: 14px; } .tl-nav.r { right: 14px; }",
-			".tl-side { width: 300px; flex: none; padding: 16px; background: " + T.base + "; overflow: auto; display: flex; flex-direction: column; gap: 10px; }",
-			".tl-btn { border: 0.5px solid " + T.border2 + "; background: transparent; color: " + T.label + "; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; cursor: pointer; font-family: inherit; }",
-			".tl-btn.main { background: " + T.brand + "; color: #fff; border-color: " + T.brand + "; }",
-			".tl-note { font-size: 12px; color: " + T.label2 + "; line-height: 1.6; }"
+			".tl-side { width: 300px; flex: none; padding: 16px; background: var(--look-card); color: var(--look-ink); overflow: auto; display: flex; flex-direction: column; gap: 10px; }",
+			".tl-btn { border: 1px solid var(--look-glass-line); background: var(--look-glass); color: var(--look-ink); border-radius: 12px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; font-family: inherit;",
+			"  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); transition: transform .3s " + LOOK_SPRING + ", background .2s; }",
+			".tl-btn:hover { background: var(--look-card); } .tl-side .tl-btn { background: var(--look-soft); }",
+			".tl-btn.main { background: var(--look-ink); color: var(--look-page); border-color: transparent; font-weight: 600; }",
+			".tl-btn.main:hover { background: var(--look-ink); transform: translateY(-1px); }",
+			".tl-note { font-size: 12px; color: var(--look-ink2); line-height: 1.6; }"
 		].join("\n");
 		function LibGlyph(props) {
 			const size = (props && props.size) || 16;
