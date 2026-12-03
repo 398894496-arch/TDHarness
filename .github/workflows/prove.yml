@@ -251,6 +251,8 @@ jobs:
       - name: 素材库 filters by scene / area / materials / measured colours, intake only from the company share, only an admin restores (company-library-v1)
         if: runner.os == 'Linux'
         run: python3 scripts/prove-library.py
+      - name: 素材库 big picture zooms, pans, steps, downloads, forwards and goes to the assistant; no 超分 / 局部修改 bar on its pictures (company-library-viewer-v1)
+        run: node scripts/prove-library-viewer.js
       - name: 素材库 takes a past PDF's photographs, not its logos, swatches or reflections, turned as the page shows them (company-library-pdf-clean-v1)
         if: runner.os == 'Linux'
         run: |
