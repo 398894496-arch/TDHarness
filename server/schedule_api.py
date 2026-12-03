@@ -60,7 +60,9 @@ POST /company/ext/schedule/<route> with the person's desk token:
   today    {}                                   my due steps (overdue and today first)
   create   {date, fields, status?, signed?, stage?, at?, team?}      team: admins only; anyone else is put on it as lead
   update   {id, date?, status?, fields?}
-  advance  {id, to?, from?, at?, back?}         to: a step (default the next); from: only if still at that step
+  advance  {id, to?, from?, at?, back?, jump?}  to: a step (default the next); from: only if still at that step;
+                                                jump (改到某一步): to either way; forward, the steps passed are done with
+                                                their days not known (done[step] = null); back, as back: true
   assign   {id, team: [{login, role}]}          admins only
   archive  {id, archived?, reason?}             admins; before signing, the people on it too (the customer said no)
   check    {id, check, on?}                     tick (or untick) one of a step's checks
@@ -331,10 +333,14 @@ def _anchor(cfg: dict, b: dict, frm: str, i: int = 0) -> date | None:
     if frm == "date":
         return _as_day(b.get("date"))
     if frm == "start":                                  # the day the booking came to step i
-        if i > 0:
-            return _as_day((b.get("done") or {}).get(cfg["stages"][i - 1]["id"]))
-        return _as_day(b.get("created_at"))
-    return _as_day((b.get("done") or {}).get(frm))
+        if i <= 0:
+            return _as_day(b.get("created_at"))
+        frm = cfg["stages"][i - 1]["id"]
+    d = _as_day((b.get("done") or {}).get(frm))
+    if d is None and b.get("since") and i == _idx(cfg, b.get("stage")):
+        # The step it was put at directly (advance with jump), past steps whose days are not known: from that day.
+        d = _as_day(b["since"])
+    return d
 
 
 def add_days(d: date, n: int, workdays: bool = False) -> date:
@@ -796,6 +802,7 @@ def r_update(ctx, p):
 def r_advance(ctx, p):
     cfg, row, people = ctx["cfg"], ctx["row"], ctx["people"]
     at = _day(p.get("at"), "完成日期") if p.get("at") else _today(ctx).isoformat()
+    jump = bool(p.get("jump"))           # 改到某一步: either way; the steps passed are done, their days not known
     with _MU:
         data = load(ctx["runtime"])
         b = _find(cfg, data, row, p.get("id") or p.get("q"), str(p.get("date") or ""))
@@ -818,16 +825,22 @@ def r_advance(ctx, p):
         if target == cur:
             return {"ok": True, "unchanged": True, "booking": view(cfg, b, row, people, _today(ctx), ctx["company"])}
         if target < cur:
-            if not p.get("back"):
+            if not (p.get("back") or jump):
                 raise Refused("「%s」在「%s」之前；要退回去请带 back: true。" % (cfg["stages"][target]["name"], cfg["stages"][cur]["name"]))
             for i in range(target, len(cfg["stages"])):
                 (b.get("done") or {}).pop(cfg["stages"][i]["id"], None)
             b["stage"] = cfg["stages"][target]["id"]
-            what = "退回到「%s」（原来在「%s」）" % (cfg["stages"][target]["name"], cfg["stages"][cur]["name"])
+            what = ("直接改回「%s」（原来在「%s」）" if jump else "退回到「%s」（原来在「%s」）") % (cfg["stages"][target]["name"], cfg["stages"][cur]["name"])
+        elif jump:
+            unknown = [cfg["stages"][i]["name"] for i in range(max(cur, 0), target) if (b.get("done") or {}).get(cfg["stages"][i]["id"]) is None]
+            _move(cfg, b, target, None)
+            what = "直接改到「%s」（原来在「%s」）%s" % (cfg["stages"][target]["name"], cfg["stages"][cur]["name"] if cur >= 0 else "-",
+                                                 "；「%s」记为做完，日期不知道" % "」「".join(unknown) if unknown else "")
         else:
             _move(cfg, b, target, at)
             passed = [cfg["stages"][i]["name"] for i in range(cur, target)]
             what = "「%s」做完，到「%s」" % ("」「".join(passed), cfg["stages"][target]["name"])
+        b["since"] = _today(ctx).isoformat()
         _touch(b, row["login"])
         save(ctx["runtime"], data)
         audit(ctx["runtime"], row["login"], b["id"], "advance", what)

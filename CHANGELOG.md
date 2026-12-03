@@ -4,6 +4,14 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.03.1
+
+**档期：场次详情里能直接改到某一步，不用一步一步推**
+- 用户（BIGDAY）：导入的场次大多停在「设计意向」，其实很多已经走到后面，「今天」满屏加急；对「加一个『直接改到某一步』的下拉」的回答是「加上」。
+- 改到某一步（`company-schedule-v1`）：场次详情里「X 做完 → 下一步」旁边有「改到某一步」下拉，列出全部步骤（含「完成」），这一场的人和管理员能用。往后改，中间没做的步骤记为做完、日期不知道（`done[步骤] = null`），这一步的时限从改的那天算；往前改和「退回」一样，那一步和后面的完成记录清掉。服务器是 `advance` 带 `jump: true`，改动记录写明从哪一步改到哪一步。
+- 助手技能 `company-schedule` 也认「这场其实已经到 X 了」，用 `advance` 带 `jump: true`，先跟用户确认。
+- 证明：`scripts/prove-schedule.py` 加了往后跳、往前跳、不在这场的人被拒、改动记录、加急和待办消失、询单跳过签单变已签；`scripts/prove-schedule-desk.mjs` 在详情页用下拉把 5 天后的一场改到「布置」，加急没了。
+
 ## 2026.12.03
 
 **档期：一场一张卡，「今天」变成档期跟进；同事只看得到分给自己的场次（服务器层面）**

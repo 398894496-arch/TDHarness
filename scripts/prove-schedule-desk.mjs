@@ -110,6 +110,7 @@ try {
 		const w = dom.window;
 		const seen = [];
 		w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+		w.confirm = () => true;
 		w.fetch = async (u, opt) => {
 			const body = opt && opt.body ? JSON.parse(opt.body) : {};
 			seen.push({ u: String(u), body, headers: (opt && opt.headers) || {} });
@@ -225,6 +226,24 @@ try {
 	const m = JSON.parse(fs.readFileSync(path.join(rt, "schedule-folders.json"), "utf8"));
 	assert.deepEqual(Object.values(m.folders).find((v) => v.includes("bob") && v.includes("cat")), ["bob", "cat"], "the folder list follows");
 	console.log("ok   the admin moved amy off: her page dropped it, bob's has it, the folder list follows");
+
+	// 改到某一步: bob puts W2 (5 days away, still at 时间推进, 加急) straight at 布置 from the sheet's dropdown.
+	boss.click("‹ 返回");
+	bob.click(W2, ".cs-sc-row");
+	await bob.until(() => bob.text().includes("改动记录") && bob.text().includes("「时间推进」做完 → 设计意向"), "bob's sheet");
+	const jumpSel = bob.all("select.cs-sc-jump")[0];
+	assert.ok(jumpSel, "the sheet has 改到某一步");
+	const opts = Array.from(jumpSel.options).map((o) => o.textContent);
+	assert.ok(opts[0] === "改到某一步…" && opts.includes("布置") && opts.includes("完成") && opts.includes("时间推进（现在）"), "every step, the one it is at marked: " + opts.join(","));
+	Object.getOwnPropertyDescriptor(bob.w.HTMLSelectElement.prototype, "value").set.call(jumpSel, "setup");
+	jumpSel.dispatchEvent(new bob.w.Event("change", { bubbles: true }));
+	await bob.until(() => bob.text().includes("「布置」做完 → 完成") && bob.text().includes("直接改到「布置」"), "W2 at 布置, the history says so");
+	bob.click("‹ 返回");
+	await bob.until(() => !bob.text().includes("改动记录"), "the sheet closes");
+	const row2 = bob.all(".cs-sc-row").filter((e) => e.textContent.includes(W2));
+	assert.ok(row2.length && row2.every((e) => !e.querySelector(".cs-sc-pill.is-rush")), "W2 no longer 加急");
+	assert.ok(!bob.all(".cs-sc-row").some((e) => e.textContent.includes(W2) && e.textContent.includes("出图&报价")), "its passed steps are not due any more");
+	console.log("ok   改到某一步: bob put W2 at 布置 in one go; 加急 and its passed steps are gone");
 
 	// A site without 档期 keeps its 今天.
 	const plain = page("amy", true);
