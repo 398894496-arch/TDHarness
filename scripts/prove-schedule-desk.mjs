@@ -98,7 +98,7 @@ try {
 	const api1 = async (who, route, body) => JSON.parse((await post("/company/ext/schedule/" + route, body, tok[who])).body);
 	const mk = async (d, f, extra) => (await api1("boss", "create", Object.assign({ date: d, fields: f }, extra))).booking.id;
 	const W1 = "测试甲&测试乙", W2 = "测试丙&测试丁", W3 = "测试戊&测试己";
-	const w1 = await mk(day(40), { bride: "测试甲", groom: "测试乙", venue: "花园" }, { signed: true, at: day(-10) });
+	const w1 = await mk(day(40), { bride: "测试甲", groom: "测试乙", venue: "花园" }, { stage: "intent", at: day(-10) });
 	const w2 = await mk(day(5), { bride: "测试丙", groom: "测试丁", venue: "草坪" }, { signed: true, at: day(-30) });
 	await mk(day(0), { bride: "测试戊", groom: "测试己", venue: "露台" }, { stage: "follow" });
 	await api1("boss", "assign", { id: w1, team: [{ login: "amy", role: "lead" }, { login: "cat", role: "design" }] });
@@ -169,7 +169,8 @@ try {
 	assert.ok(bob.text().includes(W2) && !bob.text().includes(W1), "bob sees his booking only");
 	assert.ok(!amy.text().includes("待分配") && !amy.text().includes("导入"), "no 待分配, no 导入 for an employee");
 	assert.ok(amy.all(".cs-sc-ask").length === 1 && amy.all(".cs-sc-row").some((e) => e.textContent.includes("设计意向") && e.textContent.includes("让助手做")), "让助手做 on 设计意向");
-	console.log("ok   amy and bob each see their own booking only; 让助手做");
+	assert.ok(bob.all(".cs-sc-pill.is-rush").length >= 1 && bob.all(".cs-sc-due").some((e) => e.textContent === "加急"), "a wedding 5 days away with 出图 not done: 加急");
+	console.log("ok   amy and bob each see their own booking only; 让助手做; 加急");
 	amy.type(".cs-sc-q", "测试甲");
 	await amy.until(() => amy.text().includes("找到的") && amy.text().includes(W1), "找客户");
 	amy.type(".cs-sc-q", "测试丙");
@@ -188,6 +189,27 @@ try {
 	const t0 = Date.now();
 	await cat.until(() => cat.text().includes("确认方向1") && !cat.text().includes("设计意向1"), "cat has amy's move");
 	console.log("ok   amy moved 设计意向 → 确认方向; cat's page had it after " + (Date.now() - t0) + " ms");
+	amy.click("已收中期款", "label");
+	await amy.until(() => /已收中期款（\d+\/\d+ 阿美）/.test(amy.text()), "amy ticks 已收中期款");
+	console.log("ok   已收中期款 ticked on the booking, with when and who");
+
+	// The admin changes a time limit on the page (时限).
+	boss.click("时限");
+	await boss.until(() => boss.text().includes("时限设置") && boss.text().includes("从婚礼当天算：前 3 天还没做完算超期"), "the settings sheet");
+	const row = boss.all(".cs-sc-set").find((e) => e.textContent.startsWith("婚前会议"));
+	const nums = Array.from(row.querySelectorAll("input[type=number]"));
+	Object.getOwnPropertyDescriptor(boss.w.HTMLInputElement.prototype, "value").set.call(nums[1], "-5");
+	nums[1].dispatchEvent(new boss.w.Event("input", { bubbles: true }));
+	await boss.until(() => row.textContent.includes("保存"), "an edited row offers 保存");
+	Array.from(row.querySelectorAll("button")).find((e) => e.textContent === "保存").click();
+	await boss.until(() => { const r = boss.all(".cs-sc-set").find((e) => e.textContent.startsWith("婚前会议")); return r && r.textContent.includes("改过") && r.textContent.includes("前 5 天还没做完算超期"); }, "saved: 婚前会议 5 days before");
+	const settings = JSON.parse(fs.readFileSync(path.join(rt, "schedule-settings.json"), "utf8"));
+	assert.equal(settings.due.meeting.days, -5, "the server keeps the admin's number");
+	boss.click("恢复默认");
+	await boss.until(() => { const r = boss.all(".cs-sc-set").find((e) => e.textContent.startsWith("婚前会议")); return r && !r.textContent.includes("改过"); }, "back to the default");
+	boss.click("‹ 返回");
+	await boss.until(() => !boss.text().includes("时限设置"), "the settings sheet closes");
+	console.log("ok   the admin changed 婚前会议 on the page, the server kept it, and put it back");
 
 	// The admin moves amy off and bob on, in the sheet.
 	boss.click(W1, ".cs-sc-row");

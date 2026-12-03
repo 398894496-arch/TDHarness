@@ -28,17 +28,29 @@ proof's: scripts/fixtures/schedule/):
    "fields": [{"key": "a", "label": "甲方"}, {"key": "tel", "label": "电话", "contact": true}, ...],
    "stages": [{"id": "ask", "name": "咨询"},
               {"id": "sign", "name": "签单", "signs": true},            done: the booking is signed
+              {"id": "plan", "name": "排期", "due": {"from": "sign", "remind": 3, "days": 7}},
+                                                                        shows up 3 days after sign was done, late after 7
               {"id": "draft", "name": "出稿", "folder": "出稿",           a subfolder in the booking's folder
-               "due": {"from": "sign", "days": 7}},                     7 days after sign was done
-              {"id": "make", "name": "制作", "due": {"from": "date", "days": -30, "start": true, "label": "开始制作"}},
-                                                                        start: the step must be reached by then
+               "due": {"from": "plan", "remind": 7, "days": 30, "workdays": true, "before_next": true}},
+                                                                        working days (Mon-Fri) after plan was done, and
+                                                                        never later than the next step that has a due
+              {"id": "quote", "name": "报价", "due": {"from": "date", "days": -60, "rush": true},
+               "checks": [{"id": "paid", "name": "已收款"}]},              rush: once late it is 加急, not "N days late";
+                                                                        checks: things to tick on the booking
+              {"id": "make", "name": "制作", "due": {"from": "date", "remind": -45, "days": -10}},
               {"id": "done", "name": "完成"}],                          the last step: the booking is over
+     due "from": "date" (the booking's day), "start" (the day the booking came to this step: the step before it was
+     done, or made), or a step's id (the day it was done). No "remind": it shows up ahead_days before "days". "every":
+     once past "days", not late but shown again every so many days ("every_label"), until the step is done. The steps
+     up to the signing one are due only while the booking is at them; the later ones once it is signed.
    "assist": {"draft": "请按 xx 技能为这一场出稿：……"},               a step's 「让助手做」 (the words the session starts with)
    "roles": [{"id": "lead", "name": "主负责"}, ...],
    "near_days": 7, "warn_before": "make",                           near and not yet at this step: yellow
    "ahead_days": 7,                                                 今天要做的 lists what is due this far ahead
    "folder_root": "_schedule", "remind_hour": 9,                     each person's due steps in the chat, from 9:00
    "import": {"columns": {"日期": "date", "甲方": "a", "状态": "status"}, "tentative": ["暂定"]}}
+  runtime/schedule-settings.json (written by settings, admins): {"due": {step id: {from, days, remind, workdays, every}
+  or null (no due)}} over the steps' own; the numbers an admin changes on the page.
 
 POST /company/ext/schedule/<route> with the person's desk token:
   config   {}                                   steps, fields, roles, the words; who I am; the people (admins)
@@ -50,9 +62,12 @@ POST /company/ext/schedule/<route> with the person's desk token:
   update   {id, date?, status?, fields?}
   advance  {id, to?, from?, at?, back?}         to: a step (default the next); from: only if still at that step
   assign   {id, team: [{login, role}]}          admins only
-  archive  {id, archived?}                      admins only
+  archive  {id, archived?, reason?}             admins; before signing, the people on it too (the customer said no)
+  check    {id, check, on?}                     tick (or untick) one of a step's checks
+  settings {due?}                               admins: the steps' dues as they are; with due, change them
   audit    {days?}                              admins only: every change of the last days
-  import   {csv, dry?, year?, status?}          admins only: a table exported as CSV (a header row the config maps)
+  import   {csv, dry?, year?, status?}          admins only: a table exported as CSV (a header row the config maps;
+                                                a column named as a role lists the people in it, by login or name)
   daily    {day?}                               the morning report's lines (the server's own service token, loopback)
 Booking ids are b-<8 hex>; where an id is asked for, a name (q) does too when it is the only match.
 """
@@ -74,6 +89,8 @@ INDUSTRY = Path(__file__).resolve().parent / "industry"
 STORE_NAME = "schedule-data.json"
 AUDIT_NAME = "schedule-audit.jsonl"
 FOLDERS_NAME = "schedule-folders.json"
+SETTINGS_NAME = "schedule-settings.json"
+DUE_KEYS = ("from", "days", "remind", "workdays", "every")
 ID_RE = re.compile(r"^b-[0-9a-f]{8}$")
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 STEP_RE = re.compile(r"^[a-z][a-z0-9_-]{0,23}$")
@@ -112,6 +129,24 @@ def load_config(runtime: Path) -> dict:
             stages.append(dict(s, id=str(s["id"]), name=str(s["name"]).strip()))
     if len(stages) < 2 or len({s["id"] for s in stages}) != len(stages):
         return {}
+    over = _read_json(Path(runtime) / SETTINGS_NAME, {}).get("due")
+    for s in stages:                                    # the numbers an admin set on the page (settings)
+        if not isinstance(over, dict) or s["id"] not in over:
+            continue
+        base = s.get("due") if isinstance(s.get("due"), dict) else None
+        s["due_default"] = base
+        o = over[s["id"]]
+        if not isinstance(o, dict):
+            s["due"] = None
+            continue
+        d = dict(base or {})
+        for k in DUE_KEYS:
+            if k in o:
+                if o[k] is None:
+                    d.pop(k, None)
+                else:
+                    d[k] = o[k]
+        s["due"] = d
     fields = [dict(f, key=str(f["key"]), label=str(f.get("label") or f["key"])) for f in raw.get("fields") or []
               if isinstance(f, dict) and re.match(r"^[a-z][a-z0-9_]{0,23}$", str(f.get("key") or ""))]
     roles = [dict(r, id=str(r["id"]), name=str(r.get("name") or r["id"])) for r in raw.get("roles") or []
@@ -278,43 +313,98 @@ def _day(value, what: str = "日期") -> str:
 
 
 def title_of(cfg: dict, b: dict) -> str:
+    """The names (the title fields joined); none yet (an imported row without them): the place, said so."""
     f = b.get("fields") or {}
     parts = [str(f.get(k) or "").strip() for k in cfg["title"]]
-    return cfg["join"].join(p for p in parts if p) or "（未命名）"
+    where = str(f.get(str(cfg.get("where") or "")) or "").strip()
+    return cfg["join"].join(p for p in parts if p) or (where + "（没写名字）" if where else "（未命名）")
 
 
-def _anchor(cfg: dict, b: dict, frm: str) -> date | None:
-    if frm == "date":
-        v = b.get("date")
-    else:
-        v = (b.get("done") or {}).get(frm)
+def _as_day(v) -> date | None:
     try:
-        return date.fromisoformat(str(v)) if v else None
+        return date.fromisoformat(str(v)[:10]) if v else None
     except ValueError:
         return None
 
 
+def _anchor(cfg: dict, b: dict, frm: str, i: int = 0) -> date | None:
+    if frm == "date":
+        return _as_day(b.get("date"))
+    if frm == "start":                                  # the day the booking came to step i
+        if i > 0:
+            return _as_day((b.get("done") or {}).get(cfg["stages"][i - 1]["id"]))
+        return _as_day(b.get("created_at"))
+    return _as_day((b.get("done") or {}).get(frm))
+
+
+def add_days(d: date, n: int, workdays: bool = False) -> date:
+    """d + n days; workdays: Monday to Friday only (public holidays are not known here)."""
+    if not workdays or not n:
+        return d + timedelta(days=n)
+    step, left = (1 if n > 0 else -1), abs(n)
+    while left:
+        d += timedelta(days=step)
+        if d.weekday() < 5:
+            left -= 1
+    return d
+
+
+def _due_of(s: dict) -> dict | None:
+    return s["due"] if isinstance(s.get("due"), dict) else None
+
+
 def steps_of(cfg: dict, b: dict, today: date) -> list:
-    """Each step: done (with its day when known), now (the step being worked on), todo; and its due day. Steps are due
-    only once the booking is signed (past the signing step): an enquiry has nothing late."""
+    """Each step: done (with its day when known), now (the step being worked on), todo; and for a step with a due:
+    remind (the day it shows up), due (late after it), open (to do, and workable now), late, rush (late at a rush step,
+    or at one that has to be done before it: 加急), again (past due at an "every" step: shown again on this day)."""
+    stages = cfg["stages"]
     cur = _idx(cfg, b.get("stage"))
     si = _signs_at(cfg)
+    last = len(stages) - 1
     signed = si < 0 or cur > si
+    ahead = timedelta(days=cfg["ahead_days"])
     out = []
-    for i, s in enumerate(cfg["stages"]):
+    for i, s in enumerate(stages):
         state = "done" if i < cur else ("now" if i == cur else "todo")
         row = {"id": s["id"], "name": s["name"], "state": state, "done_at": (b.get("done") or {}).get(s["id"]) if i < cur else None}
-        due = s.get("due") if isinstance(s.get("due"), dict) else None
+        due = _due_of(s)
         if due:
-            a = _anchor(cfg, b, str(due.get("from") or "date"))
+            frm = str(due.get("from") or "date")
+            a = _anchor(cfg, b, frm, i)
             if a is not None:
-                d = a + timedelta(days=int(due.get("days") or 0))
-                row["due"] = d.isoformat()
-                row["due_label"] = str(due.get("label") or s["name"])
-                met = i <= cur if due.get("start") else i < cur
-                row["open"] = signed and not met and cur < len(cfg["stages"]) - 1 and not b.get("archived")
-                row["late"] = row["open"] and d < today
+                wd = bool(due.get("workdays"))
+                d = add_days(a, int(due.get("days") or 0), wd)
+                r = add_days(a, int(due["remind"]), wd) if due.get("remind") is not None else d - ahead
+                row["due"], row["remind"] = d, min(r, d)
+            row["due_label"] = str(due.get("label") or s["name"])
         out.append(row)
+    for i, row in enumerate(out):                       # to be done before the next step that has a due
+        due = _due_of(stages[i])
+        if not due or not due.get("before_next"):
+            continue
+        nxt = next((x for x in out[i + 1:] if x.get("due")), None)
+        if nxt and (row.get("due") is None or nxt["due"] < row["due"]):
+            row["remind"] = min(row["remind"], nxt["due"]) if row.get("remind") else nxt["remind"]
+            row["due"] = nxt["due"]
+            row["capped_by"] = nxt["id"]
+    for i, row in enumerate(out):
+        due = _due_of(stages[i])
+        if not due or row.get("due") is None:
+            row.pop("due", None)
+            continue
+        met = i <= cur if due.get("start") else i < cur
+        workable = (i == cur) if (si >= 0 and i <= si) else signed
+        row["open"] = not met and workable and cur < last and not b.get("archived")
+        d = row["due"]
+        row["late"] = row["open"] and d < today
+        cap = _due_of(stages[_idx(cfg, row["capped_by"])]) if row.get("capped_by") else None
+        row["rush"] = row["late"] and bool(due.get("rush") or (cap and cap.get("rush")))
+        every = int(due.get("every") or 0)
+        if row["open"] and every > 0 and d < today:
+            d = d + timedelta(days=-(-(today - d).days // every) * every)
+            row.update(due=d, remind=d, late=False, rush=False, again=True,
+                       due_label=str(due.get("every_label") or row["due_label"]))
+        row["due"], row["remind"] = row["due"].isoformat(), row["remind"].isoformat()
     return out
 
 
@@ -322,8 +412,20 @@ def _names(people: dict, login: str) -> str:
     return str((people.get(login) or {}).get("name") or login)
 
 
+def _checks(cfg: dict) -> list:
+    """The things to tick, from the steps' "checks": [{id, name, step}]."""
+    out = []
+    for s in cfg["stages"]:
+        for c in s.get("checks") or []:
+            if isinstance(c, dict) and STEP_RE.match(str(c.get("id") or "")) and str(c.get("name") or "").strip():
+                out.append({"id": str(c["id"]), "name": str(c["name"]).strip(), "step": s["id"]})
+    return out
+
+
 def view(cfg: dict, b: dict, row: dict, people: dict, today: date, company: str = "") -> dict:
     cur = _idx(cfg, b.get("stage"))
+    steps = steps_of(cfg, b, today)
+    ticked = b.get("checks") or {}
     last = len(cfg["stages"]) - 1
     contact = sees(row, b)
     fields = {}
@@ -349,7 +451,9 @@ def view(cfg: dict, b: dict, row: dict, people: dict, today: date, company: str 
         "status": b.get("status") or "tentative", "stage": b.get("stage"), "stage_name": cfg["stages"][cur]["name"] if cur >= 0 else "",
         "stage_index": cur, "complete": cur == last, "archived": bool(b.get("archived")),
         "where": str((b.get("fields") or {}).get(str(cfg.get("where") or "")) or ""),
-        "fields": fields, "steps": steps_of(cfg, b, today),
+        "fields": fields, "steps": steps, "rush": any(s.get("rush") for s in steps),
+        "checks": [dict(c, on=bool(ticked.get(c["id"])), at=(ticked.get(c["id"]) or {}).get("at", ""),
+                        by=_names(people, (ticked.get(c["id"]) or {}).get("by", "")) if ticked.get(c["id"]) else "") for c in _checks(cfg)],
         "team": [{"login": m["login"], "name": _names(people, m["login"]), "role": m.get("role") or "",
                   "role_name": roles.get(m.get("role") or "", m.get("role") or "")} for m in b.get("team") or []],
         "near": near, "warn": near and warn_at >= 0 and cur < warn_at,
@@ -361,21 +465,22 @@ def view(cfg: dict, b: dict, row: dict, people: dict, today: date, company: str 
 
 
 def due_items(cfg: dict, bookings: list, people: dict, today: date, ahead: int | None = None, who: str | None = None) -> list:
-    """Open steps due by today + ahead (overdue first, then by day): what 今天要做的 lists."""
-    ahead = cfg["ahead_days"] if ahead is None else ahead
-    limit = today + timedelta(days=ahead)
+    """Open steps to do (by day, so the late ones first): what 今天要做的 lists, those whose reminder day has come; with
+    ahead (the chat reminders, the morning report: 0), those due by today + ahead."""
+    limit = (today + timedelta(days=ahead)).isoformat() if ahead is not None else None
     out = []
     for b in bookings:
         if b.get("archived") or (who and not any(m.get("login") == who for m in b.get("team") or [])):
             continue
         team = sorted(b.get("team") or [], key=lambda m: 0 if m.get("role") == cfg["roles"][0]["id"] else 1)
         for s in steps_of(cfg, b, today):
-            if not s.get("open") or s["due"] > limit.isoformat():
+            if not s.get("open") or (s["due"] > limit if limit else s["remind"] > today.isoformat()):
                 continue
             d = date.fromisoformat(s["due"])
             out.append({"booking": b["id"], "title": title_of(cfg, b), "date": b.get("date"), "step": s["id"],
                         "step_name": s["name"], "label": s["due_label"], "due": s["due"], "late_days": max(0, (today - d).days),
-                        "today": d == today, "late": d < today, "who": [_names(people, m["login"]) for m in team],
+                        "today": d == today, "late": s["late"], "rush": s["rush"], "again": bool(s.get("again")),
+                        "who": [_names(people, m["login"]) for m in team],
                         "assist": s["id"] in cfg["assist"], "at_step": b.get("stage") == s["id"]})
     out.sort(key=lambda x: (x["due"], x["date"] or "", x["title"]))
     return out
@@ -552,7 +657,8 @@ def r_config(ctx, p):
     cfg, row = ctx["cfg"], ctx["row"]
     out = {"ok": True, "noun": cfg["noun"], "fields": [{"key": f["key"], "label": f["label"], "contact": bool(f.get("contact"))} for f in cfg["fields"]],
            "stages": [{"id": s["id"], "name": s["name"], "signs": bool(s.get("signs")), "folder": s.get("folder") or "",
-                       "due": s.get("due") if isinstance(s.get("due"), dict) else None, "assist": s["id"] in cfg["assist"]}
+                       "due": _due_of(s), "assist": s["id"] in cfg["assist"],
+                       "checks": [c for c in _checks(cfg) if c["step"] == s["id"]]}
                       for s in cfg["stages"]],
            "roles": cfg["roles"], "where": cfg.get("where") or "", "title": cfg["title"], "near_days": cfg["near_days"],
            "warn_before": str(cfg.get("warn_before") or ""),
@@ -610,7 +716,7 @@ def r_today(ctx, p):
     with _MU:
         data = load(ctx["runtime"])
     items = due_items(cfg, [b for b in data["bookings"] if sees(row, b)], ctx["people"], today,
-                      ahead=int(p.get("ahead") if p.get("ahead") is not None else cfg["ahead_days"]),
+                      ahead=int(p["ahead"]) if p.get("ahead") is not None else None,
                       who=None if (_admin(row) and not p.get("mine")) else row.get("login"))
     return {"ok": True, "day": today.isoformat(), "items": _with_assist(cfg, items, data["bookings"], ctx["company"])}
 
@@ -753,19 +859,111 @@ def r_assign(ctx, p):
 
 def r_archive(ctx, p):
     cfg, row, people = ctx["cfg"], ctx["row"], ctx["people"]
-    if not _admin(row):
-        raise Refused("只有管理员能归档。", 403)
     on = p.get("archived") is not False
+    reason = "".join(ch for ch in str(p.get("reason") or "") if ch.isprintable()).strip()[:60]
     with _MU:
         data = load(ctx["runtime"])
         b = _find(cfg, data, row, p.get("id") or p.get("q"))
+        si = _signs_at(cfg)
+        if not _admin(row) and not (on and si >= 0 and _idx(cfg, b.get("stage")) <= si):
+            raise Refused("只有管理员能归档；没签单之前，这一场的人可以标客人不要了。", 403)
         if bool(b.get("archived")) == on:
             return {"ok": True, "unchanged": True}
         b["archived"] = on
+        if on and reason:
+            b["archived_why"] = reason
         _touch(b, row["login"])
         save(ctx["runtime"], data)
-        audit(ctx["runtime"], row["login"], b["id"], "archive", "归档" if on else "取消归档")
+        audit(ctx["runtime"], row["login"], b["id"], "archive", ("归档" + ("：" + reason if reason else "")) if on else "取消归档")
     return {"ok": True, "booking": view(cfg, b, row, people, _today(ctx), ctx["company"])}
+
+
+def r_check(ctx, p):
+    cfg, row, people = ctx["cfg"], ctx["row"], ctx["people"]
+    key = str(p.get("check") or "").strip()
+    c = next((x for x in _checks(cfg) if key in (x["id"], x["name"])), None)
+    if c is None:
+        raise Refused("没有「%s」这一项（有：%s）。" % (key[:20], "、".join(x["name"] for x in _checks(cfg)) or "无"))
+    on = p.get("on") is not False
+    with _MU:
+        data = load(ctx["runtime"])
+        b = _find(cfg, data, row, p.get("id") or p.get("q"), str(p.get("date") or ""))
+        ticked = b.setdefault("checks", {})
+        if bool(ticked.get(c["id"])) == on:
+            return {"ok": True, "unchanged": True, "booking": view(cfg, b, row, people, _today(ctx), ctx["company"])}
+        if on:
+            ticked[c["id"]] = {"at": _today(ctx).isoformat(), "by": row["login"]}
+        else:
+            ticked.pop(c["id"], None)
+        _touch(b, row["login"])
+        save(ctx["runtime"], data)
+        audit(ctx["runtime"], row["login"], b["id"], "check", ("记下「%s」" if on else "取消「%s」") % c["name"])
+    return {"ok": True, "booking": view(cfg, b, row, people, _today(ctx), ctx["company"])}
+
+
+def _clean_due(cfg: dict, i: int, v: dict) -> dict:
+    frm = str(v.get("from") or "date")
+    anchors = ["date", "start"] + [s["id"] for s in cfg["stages"][:i]]
+    if frm not in anchors:
+        raise Refused("「%s」只能从%s起算。" % (cfg["stages"][i]["name"], "、".join(a for a in anchors)))
+
+    def num(k, lo, hi):
+        x = v.get(k)
+        if x is None or x == "":
+            return None
+        try:
+            n = int(x)
+        except (TypeError, ValueError):
+            raise Refused("「%s」的天数要写整数：%s" % (cfg["stages"][i]["name"], str(x)[:10])) from None
+        if not lo <= n <= hi:
+            raise Refused("「%s」的天数要在 %d 到 %d 之间。" % (cfg["stages"][i]["name"], lo, hi))
+        return n
+    days = num("days", -400, 400)
+    if days is None:
+        raise Refused("「%s」要写几天算超期。" % cfg["stages"][i]["name"])
+    remind = num("remind", -400, 400)
+    if remind is not None and remind > days:
+        raise Refused("「%s」要先提醒再超期（提醒 %d，超期 %d）。" % (cfg["stages"][i]["name"], remind, days))
+    return {"from": frm, "days": days, "remind": remind, "workdays": bool(v.get("workdays")), "every": num("every", 0, 180) or None}
+
+
+def r_settings(ctx, p):
+    """The steps' dues (admins): as they are, what the config says, and the anchors; with due, change them."""
+    cfg, row = ctx["cfg"], ctx["row"]
+    if not _admin(row):
+        raise Refused("只有管理员能改时限。", 403)
+    if p.get("due") is not None:
+        if not isinstance(p["due"], dict):
+            raise Refused("due 要写成 {步骤: {from, days, remind, workdays, every} 或 null 或 \"default\"}。")
+        with _MU:
+            cur = _read_json(Path(ctx["runtime"]) / SETTINGS_NAME, {})
+            over = cur.get("due") if isinstance(cur.get("due"), dict) else {}
+            names = []
+            for key, v in p["due"].items():
+                st = _step_by(cfg, key)
+                if st is None:
+                    raise Refused("没有「%s」这一步。" % str(key)[:20])
+                if v == "default":
+                    over.pop(st["id"], None)
+                elif v is None:
+                    over[st["id"]] = None
+                elif isinstance(v, dict):
+                    over[st["id"]] = _clean_due(cfg, _idx(cfg, st["id"]), v)
+                else:
+                    raise Refused("「%s」的时限写得不对。" % st["name"])
+                names.append(st["name"])
+            cur["due"] = over
+            _write_json(Path(ctx["runtime"]) / SETTINGS_NAME, cur)
+            audit(ctx["runtime"], row["login"], "-", "settings", "改了时限：" + "、".join(names), [
+                {"field": st["name"], "from": "", "to": json.dumps(over.get(st["id"], "默认"), ensure_ascii=False)}
+                for st in (_step_by(cfg, k) for k in p["due"])])
+        cfg = load_config(ctx["runtime"])
+    return {"ok": True, "stages": [{"id": s["id"], "name": s["name"], "due": _due_of(s),
+                                    "default": s["due_default"] if "due_default" in s else _due_of(s), "changed": "due_default" in s}
+                                   for s in cfg["stages"]],
+            "anchors": [{"id": "date", "name": cfg["noun"] + "当天"}, {"id": "start", "name": "到这一步那天"}]
+                       + [{"id": s["id"], "name": "「%s」做完那天" % s["name"]} for s in cfg["stages"]],
+            "ahead_days": cfg["ahead_days"]}
 
 
 def r_audit(ctx, p):
@@ -829,6 +1027,31 @@ def r_import(ctx, p):
     cols.setdefault("日期", "date")
     cols.setdefault("状态", "status")
     cols.setdefault("阶段", "stage")
+    cols.setdefault("签单日期", "signed_at")
+    for r in cfg["roles"]:                              # a column named as a role: the people in it
+        cols.setdefault(r["name"], "role:" + r["id"])
+    order = [r["id"] for r in cfg["roles"]]
+    field_keys = {f["key"] for f in cfg["fields"]}
+    by_login = {str(k).lower(): k for k in people}
+    by_name = {str(v.get("name") or "").strip().lower(): k for k, v in people.items() if str(v.get("name") or "").strip()}
+    unknown = set()
+
+    def team_of(vals):
+        team = []
+        for k, v in vals.items():
+            if not k.startswith("role:") or k[5:] not in order:
+                continue
+            for nm in re.split(r"[、,，/&+;；\s]+", re.sub(r"[（(][^）)]*[）)]", " ", v)):   # "X(note)": X
+                nm = nm.strip()
+                if not nm:
+                    continue
+                login = by_login.get(nm.lower()) or by_name.get(nm.lower())
+                if not login or (people[login].get("status") or "active") != "active":
+                    unknown.add(nm[:20])
+                    continue
+                if not any(m["login"] == login and m["role"] == k[5:] for m in team):
+                    team.append({"login": login, "role": k[5:]})
+        return sorted(team, key=lambda m: order.index(m["role"]))[:TEAM_MAX]
     tentative = [str(x) for x in (imp.get("tentative") or ["暂定"])]
     year = int(p.get("year") or imp.get("year") or _today(ctx).year)
     default_status = _status(p.get("status") or imp.get("status") or "signed")
@@ -844,7 +1067,7 @@ def r_import(ctx, p):
     si = _signs_at(cfg)
     last = len(cfg["stages"]) - 1
     today = _today(ctx)
-    new, same, bad, no_year = [], 0, [], 0
+    new, same, bad, no_year, no_name = [], 0, [], 0, 0
     with _MU:
         data = load(ctx["runtime"])
         have = {(b.get("date"), title_of(cfg, b)) for b in data["bookings"]}
@@ -859,13 +1082,15 @@ def r_import(ctx, p):
                 if raw_day or any(vals.get(k) for k in cfg["title"]):
                     bad.append({"row": n, "why": "日期看不懂：%s" % raw_day[:20]})
                 continue
-            fields = {k: v[:FIELD_MAX] for k, v in vals.items() if k not in ("date", "status", "stage")}
+            fields = {k: v[:FIELD_MAX] for k, v in vals.items() if k in field_keys}
             b = {"id": "b-" + secrets.token_hex(4), "date": day, "fields": fields, "status": default_status,
-                 "stage": cfg["stages"][0]["id"], "done": {}, "team": [], "created_at": datetime.now().isoformat(timespec="seconds"),
-                 "created_by": row["login"], "imported": True}
+                 "stage": cfg["stages"][0]["id"], "done": {}, "team": team_of(vals),
+                 "created_at": datetime.now().isoformat(timespec="seconds"), "created_by": row["login"], "imported": True}
             if not any(fields.get(k) for k in cfg["title"]):
-                bad.append({"row": n, "why": "没有名字"})
-                continue
+                if not fields.get(str(cfg.get("where") or "")):
+                    bad.append({"row": n, "why": "没有名字"})
+                    continue
+                no_name += 1                                    # a row with the place but no names: kept, by its place
             if vals.get("status"):
                 b["status"] = "tentative" if any(w in vals["status"] for w in tentative) else "signed"
             st = _step_by(cfg, vals["stage"]) if vals.get("stage") else None
@@ -888,6 +1113,9 @@ def r_import(ctx, p):
                 _move(cfg, b, target, "")
                 b["done"] = {k: None for k in b["done"]}         # done, day unknown
                 b["status"] = status                             # as the table says
+                signed_at = parse_day(vals.get("signed_at", ""), cur_year) if vals.get("signed_at") else None
+                if signed_at and 0 <= si < target:
+                    b["done"][cfg["stages"][si]["id"]] = signed_at
             _touch(b, row["login"])
             have.add((day, title_of(cfg, b)))
             new.append(b)
@@ -895,15 +1123,29 @@ def r_import(ctx, p):
                 no_year += 1
         if not p.get("dry") and new:
             data["bookings"].extend(new)
+            made = False
+            for b in new:
+                if b["team"]:
+                    made = ensure_folder(cfg, data, b, ctx["company_path"]) or made
             save(ctx["runtime"], data)
+            ctx["folders_changed"] = write_folders(ctx["runtime"], cfg, data) or made
             audit(ctx["runtime"], row["login"], "-", "import", "导入 %d 场（表里已有的 %d 场没动）" % (len(new), same))
+            for b in new:
+                if b["team"]:
+                    audit(ctx["runtime"], row["login"], b["id"], "assign", "导入时按表分给 " + _team_text(people, cfg, b["team"]))
     return {"ok": True, "dry": bool(p.get("dry")), "new": len(new), "existing": same, "bad": bad[:50], "no_year": no_year, "year": year,
+            "assigned": sum(1 for b in new if b["team"]), "people_unknown": sorted(unknown)[:50], "no_name": no_name,
             "tentative": sum(1 for b in new if b["status"] == "tentative"),
             "preview": [{"date": b["date"], "title": title_of(cfg, b), "status": STATUS[b["status"]],
-                         "stage": cfg["stages"][_idx(cfg, b["stage"])]["name"]} for b in new[:200]]}
+                         "stage": cfg["stages"][_idx(cfg, b["stage"])]["name"], "team": _team_text(people, cfg, b["team"]) if b["team"] else ""}
+                        for b in new[:200]]}
 
 
 # ---------- the morning report and reminders ----------
+
+def _when(x: dict) -> str:
+    return "加急" if x.get("rush") else ("已过 %d 天" % x["late_days"]) if x["late"] else "今天"
+
 
 def daily_lines(cfg: dict, runtime: Path, people: dict, today: date | None = None) -> list:
     """For the morning report (daily-report.json packs): what is due today or late, and what comes this week."""
@@ -913,7 +1155,7 @@ def daily_lines(cfg: dict, runtime: Path, people: dict, today: date | None = Non
     items = due_items(cfg, data["bookings"], people, today, ahead=0)
     lines = []
     for x in items:
-        lines.append("%s %s「%s」%s（%s）" % ("已过 %d 天" % x["late_days"] if x["late"] else "今天", x["title"], x["label"],
+        lines.append("%s %s「%s」%s（%s）" % (_when(x), x["title"], x["label"],
                                           "" if x["who"] else " · 待分配", "、".join(x["who"]) or "还没分人"))
     soon = [b for b in data["bookings"] if not b.get("archived") and b.get("date")
             and 0 <= (date.fromisoformat(b["date"]) - today).days <= cfg["near_days"] and _idx(cfg, b.get("stage")) < len(cfg["stages"]) - 1]
@@ -937,7 +1179,7 @@ def reminders(cfg: dict, runtime: Path, people: dict, today: date | None = None)
         if items:
             out[login] = "⏰ 今天要跟的%s：\n" % cfg["noun"] + "\n".join(
                 "· %s %s「%s」%s" % (x["date"][5:] if x["date"] else "", x["title"], x["label"],
-                                    "（已过 %d 天）" % x["late_days"] if x["late"] else "（今天）") for x in items) + \
+                                    "（%s）" % _when(x)) for x in items) + \
                 "\n打开 TDH 右栏「今天」可以推进。"
     return out
 
@@ -945,6 +1187,7 @@ def reminders(cfg: dict, runtime: Path, people: dict, today: date | None = None)
 ROUTES = {
     "config": r_config, "list": r_list, "get": r_get, "find": r_find, "today": r_today, "create": r_create,
     "update": r_update, "advance": r_advance, "assign": r_assign, "archive": r_archive, "audit": r_audit, "import": r_import,
+    "check": r_check, "settings": r_settings,
 }
 WRITES = {"create", "update", "advance", "assign", "archive", "import"}
 

@@ -4308,6 +4308,10 @@ window.__ModuleLoader__.load({
 			".cs-sc-sub { font-size: 12px; color: var(--look-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }",
 			".cs-sc-pill { flex: none; font-size: 11.5px; padding: 3px 8px; border-radius: 999px; background: var(--look-soft); color: var(--look-ink2); white-space: nowrap; }",
 			".cs-sc-pill.is-tent { color: #c26a00; background: rgba(255,149,0,.14); } .cs-sc-pill.is-signed { color: #1f8a3b; background: rgba(52,199,89,.14); }",
+			".cs-sc-pill.is-rush { color: #fff; background: #e5484d; margin-right: 4px; }",
+			".cs-sc-set { border-top: 1px solid var(--look-glass-line); padding: 8px 0; font-size: 13px; } .cs-sc-set b { display: block; font-size: 13.5px; margin-bottom: 4px; }",
+			".cs-sc-set .cs-sc-in { width: 64px; height: 28px; display: inline-block; margin: 0 4px; } .cs-sc-set select.cs-sc-in { width: auto; }",
+			".cs-sc-set small { display: block; color: var(--look-ink2); margin-top: 3px; }",
 			".cs-sc-due { flex: none; font-size: 12px; color: var(--look-ink2); } .cs-sc-due.is-late { color: #e5484d; font-weight: 600; } .cs-sc-due.is-today { color: var(--look-accent); font-weight: 600; }",
 			".cs-sc-ask { flex: none; height: 26px; padding: 0 9px; border-radius: 9px; border: 0; background: var(--look-accent); color: #fff; font: 500 12px " + FONT + "; cursor: pointer; }",
 			".cs-sc-cells { display: flex; gap: 3px; margin-top: 6px; } .cs-sc-cell { flex: 1; height: 6px; border-radius: 3px; background: var(--look-soft); }",
@@ -4423,6 +4427,7 @@ window.__ModuleLoader__.load({
 			return { top: String(b.days_left), sub: "天后" };
 		}
 		function schedDueText(x) {
+			if (x.rush) return "加急";
 			if (x.late) return "已过 " + x.late_days + " 天";
 			if (x.today) return "今天";
 			return schedMD(x.due) + " 截止";
@@ -4470,6 +4475,7 @@ window.__ModuleLoader__.load({
 					React.createElement("div", { className: "cs-sc-t" }, b.title),
 					React.createElement("div", { className: "cs-sc-sub" }, [schedMD(b.date), b.where, b.team.length ? b.team.map(function (m) { return m.name; }).join("、") : "未分配"].filter(Boolean).join(" · ")),
 					props.cells ? React.createElement(SchedCells, { b: b }) : null),
+				b.rush && !b.archived ? React.createElement("span", { className: "cs-sc-pill is-rush" }, "加急") : null,
 				React.createElement("span", { className: "cs-sc-pill" + (b.status === "tentative" ? " is-tent" : "") }, b.archived ? "已归档" : b.stage_name));
 		}
 		function SchedCal(props) {
@@ -4564,15 +4570,81 @@ window.__ModuleLoader__.load({
 				st.dry ? React.createElement("div", { style: { marginTop: 10 } },
 					React.createElement("p", { className: "cs-sc-note" }, "会新建 " + st.dry.new + " 场（其中暂定 " + st.dry.tentative + " 场）；已有的 " + st.dry.existing + " 场不动" +
 						(st.dry.bad.length ? "；" + st.dry.bad.length + " 行看不懂：" + st.dry.bad.slice(0, 5).map(function (x) { return "第 " + x.row + " 行 " + x.why; }).join("，") : "") + "。" +
-						(st.dry.no_year ? "其中 " + st.dry.no_year + " 场的日期没写年份，按 " + st.dry.year + " 年算；不对的话先在表里补上年份再导。" : "")),
+						(st.dry.no_year ? "其中 " + st.dry.no_year + " 场的日期没写年份，按 " + st.dry.year + " 年算；不对的话先在表里补上年份再导。" : "") +
+						(st.dry.no_name ? st.dry.no_name + " 场表里没写名字，先用场地当名字，导入后在资料里补上。" : "")),
 					React.createElement("ul", { className: "cs-sc-hist" }, st.dry.preview.slice(0, 12).map(function (p, i) {
-						return React.createElement("li", { key: i }, p.date + " " + p.title + " · " + p.status + " · " + p.stage);
+						return React.createElement("li", { key: i }, p.date + " " + p.title + " · " + p.status + " · " + p.stage + (p.team ? " · " + p.team : ""));
 					})),
+					st.dry.assigned || (st.dry.people_unknown || []).length ? React.createElement("p", { className: "cs-sc-note" },
+						"按表里的分工列分好人的有 " + (st.dry.assigned || 0) + " 场" + ((st.dry.people_unknown || []).length
+							? "；花名册里找不到、没分进去的名字：" + st.dry.people_unknown.join("、") + "（导入后可以在每一场里再分）" : "") + "。") : null,
 					React.createElement("div", { className: "cs-sc-acts" },
 						React.createElement("button", { type: "button", className: "cs-sc-btn is-main", disabled: st.busy || !st.dry.new, onClick: function () {
 							put({ busy: true });
 							schedDo("import", { csv: st.csv }, function (j) { return "导入了 " + j.new + " 场，都在「待分配」"; }).then(function (j) { put({ busy: false }); if (j.ok) props.close(); });
 						} }, "导入 " + st.dry.new + " 场"))) : null);
+		}
+		function schedDueWords(due, anchors) {
+			if (!due) return "没有时限";
+			const a = (anchors.filter(function (x) { return x.id === due.from; })[0] || {}).name || due.from;
+			const unit = due.workdays ? " 个工作日" : " 天";
+			const at = function (n) { return n === 0 || n == null ? "当天" : (n < 0 ? "前 " + (-n) : "后 " + n) + unit; };
+			return "从" + a + "算：" + (due.remind != null ? at(due.remind) + "开始提醒，" : "") + at(due.days) + "还没做完算超期" +
+				(due.every ? "；之后每 " + due.every + " 天提醒一次" : "");
+		}
+		function SchedSettings(props) {
+			const stHook = React.useState(null);
+			const editHook = React.useState({});
+			const busyHook = React.useState(false);
+			React.useEffect(function () {
+				schedCall("settings", {}).then(function (j) { if (j.ok) stHook[1](j); else { csToast(j.error || "打不开时限设置"); props.close(); } });
+			}, []);
+			const st = stHook[0];
+			const edit = editHook[0];
+			const head = [React.createElement("button", { key: "b", type: "button", className: "cs-sc-back", onClick: props.close }, "‹ 返回"),
+				React.createElement("div", { key: "h", className: "cs-sc-h" }, "时限设置"),
+				React.createElement("p", { key: "n", className: "cs-sc-note" }, "每一步什么时候开始提醒、什么时候还没做完算超期。负数是之前，正数是之后。改了马上对所有场次生效，会记在改动记录里。")];
+			if (!st) return React.createElement("div", { className: "cs-sc-sheet" }, head, React.createElement("p", { className: "cs-today-empty" }, "正在读…"));
+			const put = function (id, o) { const e = Object.assign({}, edit); e[id] = Object.assign({}, e[id] || {}, o); editHook[1](e); };
+			const save = function (body, okText) {
+				busyHook[1](true);
+				schedCall("settings", { due: body }).then(function (j) {
+					busyHook[1](false);
+					if (!j.ok) { csToast(j.error || "没改成"); return; }
+					stHook[1](j); editHook[1]({}); csToast(okText);
+					sched.cfgAt = 0; schedLoad(true);
+				});
+			};
+			return React.createElement("div", { className: "cs-sc-sheet" }, head,
+				st.stages.map(function (s, i) {
+					const cur = edit[s.id] ? Object.assign({}, s.due || { from: "date", days: 0 }, edit[s.id]) : s.due;
+					const anchors = st.anchors.filter(function (a) { return a.id === "date" || a.id === "start" || st.stages.slice(0, i).some(function (x) { return x.id === a.id; }); });
+					const num = function (k, ph) {
+						return React.createElement("input", { className: "cs-sc-in", type: "number", placeholder: ph, value: cur && cur[k] != null ? cur[k] : "",
+							onChange: function (e) { const o = {}; o[k] = e.target.value === "" ? null : Number(e.target.value); put(s.id, o); } });
+					};
+					return React.createElement("div", { key: s.id, className: "cs-sc-set" },
+						React.createElement("b", null, s.name, s.changed ? React.createElement("span", { className: "cs-sc-pill", style: { marginLeft: 6 } }, "改过") : null),
+						cur ? React.createElement("div", null,
+							React.createElement("select", { className: "cs-sc-in", value: cur.from || "date", onChange: function (e) { put(s.id, { from: e.target.value }); } },
+								anchors.map(function (a) { return React.createElement("option", { key: a.id, value: a.id }, a.name); })),
+							" 提醒", num("remind", "提前" + (st.ahead_days || 7) + "天"), " 超期", num("days", ""),
+							React.createElement("label", null, React.createElement("input", { type: "checkbox", checked: !!cur.workdays, onChange: function (e) { put(s.id, { workdays: e.target.checked }); } }), " 工作日"),
+							cur.every != null || i === 0 ? [" 之后每", num("every", "不提醒"), "天"] : null) : null,
+						React.createElement("small", null, schedDueWords(cur, st.anchors) + (s.changed ? "（默认：" + schedDueWords(s.default, st.anchors) + "）" : "")),
+						React.createElement("div", { className: "cs-sc-acts" },
+							edit[s.id] ? React.createElement("button", { type: "button", className: "cs-sc-btn is-main", disabled: busyHook[0], onClick: function () {
+								const body = {}; body[s.id] = cur; save(body, "「" + s.name + "」的时限改好了");
+							} }, "保存") : null,
+							!cur ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { put(s.id, { from: "date", days: 0 }); } }, "加时限") : null,
+							s.due && !edit[s.id] ? React.createElement("button", { type: "button", className: "cs-sc-btn", disabled: busyHook[0], onClick: function () {
+								const body = {}; body[s.id] = null; save(body, "「" + s.name + "」不再有时限");
+							} }, "不要时限") : null,
+							s.changed ? React.createElement("button", { type: "button", className: "cs-sc-btn", disabled: busyHook[0], onClick: function () {
+								const body = {}; body[s.id] = "default"; save(body, "「" + s.name + "」恢复默认");
+							} }, "恢复默认") : null,
+							edit[s.id] ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { const e = Object.assign({}, edit); delete e[s.id]; editHook[1](e); } }, "取消") : null));
+				}));
 		}
 		function SchedSheet(props) {
 			const cfg = props.cfg;
@@ -4621,7 +4693,7 @@ window.__ModuleLoader__.load({
 					React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { schedOpenFolder(b); } }, "打开文件夹")),
 				React.createElement("ul", { className: "cs-sc-steps" }, b.steps.map(function (s) {
 					const right = s.state === "done" ? (s.done_at ? schedMD(s.done_at) + " 完成" : "已完成")
-						: s.due ? (s.late ? "已过 · " : "") + schedMD(s.due) + " " + (s.due_label && s.due_label !== s.name ? s.due_label : "截止") : "";
+						: s.due ? (s.rush ? "加急 · " : s.late ? "已过 · " : "") + schedMD(s.due) + " " + (s.due_label && s.due_label !== s.name ? s.due_label : "截止") : "";
 					return React.createElement("li", { key: s.id, className: "is-" + s.state },
 						React.createElement("span", { className: "cs-sc-mark" }, s.state === "done" ? "✓" : ""),
 						React.createElement("span", null, s.name),
@@ -4629,6 +4701,12 @@ window.__ModuleLoader__.load({
 						b.can_edit && s.state === "done" && s.id === (stages[cur - 1] || {}).id ? React.createElement("button", { type: "button", className: "cs-sc-back", style: { fontSize: 12 },
 							onClick: function () { if (window.confirm("退回到「" + s.name + "」？")) run("advance", { to: s.id, back: true }, "已退回"); } }, "退回") : null);
 				})),
+				(b.checks || []).length ? React.createElement("div", { style: { marginTop: 8 } }, b.checks.map(function (c) {
+					return React.createElement("label", { key: c.id, className: "cs-sc-team" },
+						React.createElement("input", { type: "checkbox", checked: !!c.on, disabled: !b.can_edit || busyHook[0], onChange: function (e) {
+							run("check", { check: c.id, on: e.target.checked }, e.target.checked ? "记下了：" + c.name : "取消了：" + c.name);
+						} }), " " + c.name + (c.on ? "（" + schedMD(c.at) + " " + c.by + "）" : ""));
+				})) : null,
 				React.createElement("h3", { style: { fontSize: 14.5, margin: "16px 0 6px" } }, "资料",
 					b.can_edit && !edit ? React.createElement("button", { type: "button", className: "cs-sc-back", style: { marginLeft: 10, fontSize: 12.5 },
 						onClick: function () { editHook[1](Object.assign({ date: b.date }, b.fields)); } }, "编辑") : null),
@@ -4674,8 +4752,10 @@ window.__ModuleLoader__.load({
 					: React.createElement("div", null, b.team.length ? b.team.map(function (m) {
 						return React.createElement("div", { key: m.login + m.role, className: "cs-sc-team" }, m.name, React.createElement("span", { className: "cs-sc-pill" }, m.role_name));
 					}) : React.createElement("p", { className: "cs-today-empty" }, "还没分配")),
-				b.can_assign ? React.createElement("div", { className: "cs-sc-acts" },
-					React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { run("archive", { archived: !b.archived }, b.archived ? "已取消归档" : "已归档"); } }, b.archived ? "取消归档" : "归档")) : null,
+				React.createElement("div", { className: "cs-sc-acts" },
+					b.can_edit && !b.archived && cur <= stages.map(function (x) { return !!x.signs; }).indexOf(true) ? React.createElement("button", { type: "button", className: "cs-sc-btn",
+						onClick: function () { if (window.confirm("客人说不要了？这一场会归档，不再提醒跟进。")) run("archive", { archived: true, reason: "客人不要了" }, "已归档：客人不要了"); } }, "客人不要了") : null,
+					b.can_assign ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { run("archive", { archived: !b.archived }, b.archived ? "已取消归档" : "已归档"); } }, b.archived ? "取消归档" : "归档") : null),
 				React.createElement("h3", { style: { fontSize: 14.5, margin: "16px 0 6px" } }, "改动记录"),
 				React.createElement("ul", { className: "cs-sc-hist" }, (b.history || []).slice(0, 30).map(function (x, i) {
 					return React.createElement("li", { key: i }, String(x.at || "").slice(5, 16).replace("T", " ") + " ", React.createElement("b", null, x.who), " " + x.what +
@@ -4750,13 +4830,15 @@ window.__ModuleLoader__.load({
 				React.createElement("div", { className: "cs-sc-top" },
 					React.createElement("input", { className: "cs-sc-q", type: "search", placeholder: "找客户（名字、场地…）", value: qHook[0], onChange: function (e) { qHook[1](e.target.value); } }),
 					React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { sheetHook[1]("new"); } }, "＋ 新建"),
-					data.admin ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { sheetHook[1]("import"); } }, "导入") : null),
+					data.admin ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { sheetHook[1]("import"); } }, "导入") : null,
+					data.admin ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { sheetHook[1]("settings"); } }, "时限") : null),
 				s.err ? React.createElement("p", { className: "cs-sc-err" }, s.err) : null,
 				React.createElement.apply(null, [React.Fragment, null].concat(body)),
 				React.createElement("p", { className: "cs-today-foot" }, "点一场看详情、推进、开文件夹；改动别人马上能看到"),
 				openHook[0] ? React.createElement(SchedSheet, { key: openHook[0], id: openHook[0], cfg: cfg, close: function () { openHook[1](""); } }) : null,
 				sheetHook[0] === "new" ? React.createElement(SchedForm, { cfg: cfg, close: function (id) { sheetHook[1](""); if (id) openHook[1](id); } }) : null,
-				sheetHook[0] === "import" ? React.createElement(SchedImport, { close: function () { sheetHook[1](""); } }) : null);
+				sheetHook[0] === "import" ? React.createElement(SchedImport, { close: function () { sheetHook[1](""); } }) : null,
+				sheetHook[0] === "settings" ? React.createElement(SchedSettings, { close: function () { sheetHook[1](""); } }) : null);
 		}
 		// 今天, the chat column's first page: what is due today or late, and what waits for my verdict.
 		function TodayPane() {

@@ -1,37 +1,185 @@
 {
   "noun": "婚礼",
-  "title": ["bride", "groom"],
+  "title": [
+    "bride",
+    "groom"
+  ],
   "join": "&",
   "where": "venue",
   "fields": [
-    {"key": "bride", "label": "新娘"},
-    {"key": "groom", "label": "新郎"},
-    {"key": "phone", "label": "联系电话", "contact": true},
-    {"key": "guests", "label": "人数"},
-    {"key": "venue", "label": "场地"},
-    {"key": "style", "label": "风格"},
-    {"key": "payment", "label": "收款状况"},
-    {"key": "direction", "label": "设计方向"}
+    {
+      "key": "bride",
+      "label": "新娘"
+    },
+    {
+      "key": "groom",
+      "label": "新郎"
+    },
+    {
+      "key": "phone",
+      "label": "联系电话",
+      "contact": true
+    },
+    {
+      "key": "guests",
+      "label": "人数"
+    },
+    {
+      "key": "venue",
+      "label": "场地"
+    },
+    {
+      "key": "style",
+      "label": "风格"
+    },
+    {
+      "key": "payment",
+      "label": "收款状况"
+    },
+    {
+      "key": "direction",
+      "label": "设计方向"
+    },
+    {
+      "key": "note",
+      "label": "进度备注"
+    },
+    {
+      "key": "light",
+      "label": "灯光"
+    },
+    {
+      "key": "flower",
+      "label": "花艺"
+    }
   ],
   "stages": [
-    {"id": "consult", "name": "咨询"},
-    {"id": "follow", "name": "跟进"},
-    {"id": "sign", "name": "签单", "signs": true},
-    {"id": "intent", "name": "设计意向", "folder": "设计意向", "due": {"from": "sign", "days": 7}},
-    {"id": "direction", "name": "确认方向", "due": {"from": "sign", "days": 14}},
-    {"id": "draft", "name": "画图出稿", "folder": "出稿", "due": {"from": "date", "days": -60}},
-    {"id": "final", "name": "定稿", "folder": "定稿", "due": {"from": "date", "days": -45}},
-    {"id": "make", "name": "定制", "due": {"from": "date", "days": -30, "start": true, "label": "开始定制"}},
-    {"id": "setup", "name": "婚礼当天布置", "due": {"from": "date", "days": 0}},
-    {"id": "done", "name": "完成"}
+    {
+      "id": "follow",
+      "name": "有客跟进",
+      "due": {
+        "from": "start",
+        "remind": 0,
+        "days": 30,
+        "label": "持续跟进",
+        "every": 14,
+        "every_label": "偶尔跟进"
+      }
+    },
+    {
+      "id": "sign",
+      "name": "签单",
+      "signs": true
+    },
+    {
+      "id": "plan",
+      "name": "时间推进",
+      "due": {
+        "from": "sign",
+        "remind": 3,
+        "days": 7
+      }
+    },
+    {
+      "id": "intent",
+      "name": "设计意向",
+      "folder": "设计意向",
+      "due": {
+        "from": "plan",
+        "remind": 7,
+        "days": 30,
+        "workdays": true,
+        "before_next": true
+      }
+    },
+    {
+      "id": "direction",
+      "name": "确认方向"
+    },
+    {
+      "id": "draft",
+      "name": "出图&报价",
+      "folder": "出图",
+      "due": {
+        "from": "date",
+        "days": -60,
+        "rush": true
+      }
+    },
+    {
+      "id": "final",
+      "name": "定稿&报价确认",
+      "folder": "定稿",
+      "due": {
+        "from": "date",
+        "days": -45
+      },
+      "checks": [
+        {
+          "id": "mid_paid",
+          "name": "已收中期款"
+        }
+      ]
+    },
+    {
+      "id": "make",
+      "name": "定制",
+      "due": {
+        "from": "date",
+        "remind": -45,
+        "days": -10
+      }
+    },
+    {
+      "id": "meeting",
+      "name": "婚前会议",
+      "due": {
+        "from": "date",
+        "days": -3
+      }
+    },
+    {
+      "id": "setup",
+      "name": "布置",
+      "due": {
+        "from": "date",
+        "remind": -1,
+        "days": 0
+      }
+    },
+    {
+      "id": "done",
+      "name": "完成"
+    }
   ],
   "assist": {
     "intent": "请用 wedding-design-intent 技能，为「{title}」做设计意向（婚期 {date}，场地 {venue}，风格 {style}，设计方向 {direction}）。这一场的资料用 company_ext 读：pack schedule，route /get，body {\"id\": \"{id}\"}。做好的文件存进这一场文件夹里的「设计意向」：{folder}/设计意向。存好以后用 company_ext 的 /advance，body {\"id\": \"{id}\", \"from\": \"intent\"}，把这一场推进到「确认方向」，再告诉我。"
   },
   "roles": [
-    {"id": "lead", "name": "主负责"},
-    {"id": "design", "name": "设计"},
-    {"id": "exec", "name": "执行"}
+    {
+      "id": "lead",
+      "name": "主负责"
+    },
+    {
+      "id": "planner",
+      "name": "策划"
+    },
+    {
+      "id": "consult",
+      "name": "顾问"
+    },
+    {
+      "id": "design",
+      "name": "设计"
+    },
+    {
+      "id": "secretary",
+      "name": "秘书"
+    },
+    {
+      "id": "exec",
+      "name": "执行"
+    }
   ],
   "near_days": 7,
   "warn_before": "make",
@@ -40,10 +188,41 @@
   "remind_hour": 9,
   "import": {
     "columns": {
-      "日期": "date", "婚期": "date", "新娘": "bride", "新郎": "groom", "人数": "guests", "桌数": "guests",
-      "场地": "venue", "酒店": "venue", "风格": "style", "收款状况": "payment", "收款": "payment",
-      "设计方向": "direction", "电话": "phone", "联系电话": "phone", "联系方式": "phone", "状态": "status", "阶段": "stage"
+      "日期": "date",
+      "婚期": "date",
+      "新娘": "bride",
+      "新郎": "groom",
+      "人数": "guests",
+      "桌数": "guests",
+      "场地": "venue",
+      "酒店": "venue",
+      "风格": "style",
+      "收款状况": "payment",
+      "收款": "payment",
+      "设计方向": "direction",
+      "电话": "phone",
+      "联系电话": "phone",
+      "联系方式": "phone",
+      "状态": "status",
+      "阶段": "stage",
+      "DATE": "date",
+      "NAME-新娘": "bride",
+      "NAME-新郎": "groom",
+      "NUM": "guests",
+      "PLACE": "venue",
+      "STYLE": "style",
+      "設計方向": "direction",
+      "狀態": "note",
+      "进度备注": "note",
+      "燈光": "light",
+      "灯光": "light",
+      "花艺": "flower",
+      "執行": "role:exec"
     },
-    "tentative": ["暂定", "未签", "待定"]
+    "tentative": [
+      "暂定",
+      "未签",
+      "待定"
+    ]
   }
 }
