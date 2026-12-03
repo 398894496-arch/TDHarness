@@ -82,6 +82,42 @@ def hamming(a: str, b: str) -> int:
     return bin(int(a, 16) ^ int(b, 16)).count("1")
 
 
+# company-library-dedupe-v1: the same picture is one picture: resized, recompressed, a thin border or a slight crop, or
+# turned left to right (reposts on 小红书 do all of these). At most DUP_BITS of 64 apart; distinct pictures in BIGDAY's
+# library (361, 2026-12-03) were at least 15 apart.
+DUP_BITS = 8
+
+
+def same_picture(ph: str, ph_mirror: str, other: str) -> bool:
+    if not other:
+        return False
+    return hamming(ph, other) <= DUP_BITS or bool(ph_mirror and hamming(ph_mirror, other) <= DUP_BITS)
+
+
+def dedupe(con, company: Path) -> int:
+    """Turn away every picture kept twice: of the same picture the company's own (往期案例) stays, then the higher score,
+    then the earlier one; the others say which one they repeat. An admin can bring one back."""
+    rows = con.execute("SELECT id, phash, source, score, added_at FROM items WHERE status IN ('ok','pending') AND phash IS NOT NULL "
+                       "ORDER BY (source='往期案例') DESC, score DESC, added_at ASC").fetchall()
+    kept, n = [], 0
+    for r in rows:
+        src = lib.image_file(company, r["id"], "o") or lib.image_file(company, r["id"], "f")
+        try:
+            mirror = phash(ImageOps.mirror(load(str(src)))) if src else ""
+        except Exception:  # noqa: BLE001
+            mirror = ""
+        hit = next((k for k in kept if same_picture(r["phash"], mirror, k["phash"])), None)
+        if hit is None:
+            kept.append(r)
+            continue
+        con.execute("UPDATE items SET status='rejected', reason=?, updated_at=? WHERE id=?",
+                    ("重复：和 %s 是同一张图" % hit["id"], int(time.time()), r["id"]))
+        log("DEDUPE", r["id"], "same as", hit["id"])
+        n += 1
+    con.commit()
+    return n
+
+
 # ---- 3: watermarks ------------------------------------------------------------------------------------------------
 def watermark_mask(rgb: np.ndarray, boxes: list | None = None) -> tuple[np.ndarray, list]:
     """A mask (255 = paint over) of the watermarks in the picture, and what was read there. Text counts when it is
@@ -348,8 +384,9 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
     sw, sh = im.size
     notes: dict = {"from": os.path.basename(path)}
     ph = phash(im)
+    ph_mirror = phash(ImageOps.mirror(im))
     for (other,) in con.execute("SELECT phash FROM items WHERE phash IS NOT NULL"):
-        if other and hamming(ph, other) <= 6:
+        if same_picture(ph, ph_mirror, other):
             return {"file": path, "result": "duplicate"}
     # The company's own past work is its standard of taste: smaller pictures are kept (upscaled), and nothing of it is
     # turned away by score (the user, 2026-12-03: their cases are what the library is measured against).
@@ -621,7 +658,13 @@ if __name__ == "__main__":
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--sr-redo", action="store_true", help="also AI-upscale the pictures kept with a plain enlargement")
     ap.add_argument("--thumbs", action="store_true", help="only make every grid picture again (3:4, 480x640) and exit")
+    ap.add_argument("--dedupe", action="store_true", help="only turn away pictures kept twice (see dedupe) and exit")
     a = ap.parse_args()
+    if a.dedupe:
+        c = lib.connect(Path(a.runtime))
+        log("DEDUPE_DONE", dedupe(c, Path(a.company)))
+        c.close()
+        raise SystemExit(0)
     if a.thumbs:
         c = lib.connect(Path(a.runtime))
         log("THUMBS_DONE", redo_thumbs(c, Path(a.company)))
