@@ -176,6 +176,24 @@ def main():
     check(lib.image_file(co, "a" * 16, "o").suffix == ".png" and lib.IMG_TYPES[".png"] == "image/png", "看原图: the original, its own type")
     con.close()
 
+    # A job queued while the worker is busy upscaling (start_worker saw it running) is still taken before it leaves.
+    q = lib.queue_dir(rt)
+    q.mkdir(parents=True, exist_ok=True)
+    (q / "a-first.json").write_text(json.dumps({"id": "first", "files": ["x.jpg"]}), encoding="utf-8")
+    taken, real = [], (ing.take, ing.retry_pending, ing.sr_pending)
+    def fake_sr(*a, **k):
+        if not (q / "done" / "b-late.json").exists() and not (q / "b-late.json").exists():
+            (q / "b-late.json").write_text(json.dumps({"id": "late", "files": ["y.jpg"]}), encoding="utf-8")
+        return 0
+    ing.take = lambda con, rt_, co_, cfg_, tax_, f, job: taken.append(job["id"]) or {"result": "ok"}
+    ing.retry_pending = lambda *a, **k: 0
+    ing.sr_pending = fake_sr
+    try:
+        ing.run_once(rt, co)
+    finally:
+        ing.take, ing.retry_pending, ing.sr_pending = real
+    check(taken == ["first", "late"] and not list(q.glob("*.json")), "a job queued during the upscaling is taken too: %s" % taken)
+
     # Wiring.
     pa = (ROOT / "server" / "people-api.py").read_text(encoding="utf-8")
     check('path.startswith("/company/ext/upscale/")' in pa and "upscale_sr.handle(" in pa and "_upscale_img(" in pa, "people service routes")

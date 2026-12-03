@@ -528,6 +528,38 @@ def sr_redo(con, runtime: Path, company: Path, cfg: dict) -> int:
     return n
 
 
+def take_jobs(q: Path, done: Path, con, runtime: Path, company: Path, cfg: dict, tax: dict, lock: Path) -> int:
+    """Every queued job, one after another; a job is claimed by renaming it, so a second worker skips it."""
+    n = 0
+    while True:
+        jobs = sorted(q.glob("*.json"))
+        if not jobs:
+            return n
+        src = jobs[0]
+        jp = src.with_suffix(".working")
+        try:
+            src.rename(jp)
+        except OSError:
+            time.sleep(1)
+            continue
+        try:
+            job = json.loads(jp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            jp.rename(done / (src.name + ".bad"))
+            continue
+        results = []
+        for f in job.get("files", []):
+            lock.touch()
+            r = take(con, runtime, company, cfg, tax, f, job)
+            log(job.get("id"), r.get("result"), r.get("id", ""), r.get("score", ""), r.get("reason", ""), os.path.basename(f))
+            results.append(r)
+            n += 1
+        job["results"] = results
+        job["finished"] = int(time.time())
+        (done / src.name).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+        jp.unlink(missing_ok=True)
+
+
 def run_once(runtime: Path, company: Path, redo: bool = False) -> int:
     q = lib.queue_dir(runtime)
     done = q / "done"
@@ -540,37 +572,16 @@ def run_once(runtime: Path, company: Path, redo: bool = False) -> int:
     n = 0
     try:
         while True:
-            jobs = sorted(q.glob("*.json"))
-            if not jobs:
+            n += take_jobs(q, done, con, runtime, company, cfg, tax, lock)
+            n += retry_pending(con, runtime, company, cfg, tax, lock)
+            if redo:
+                log("SR redo", sr_redo(con, runtime, company, cfg), "pictures waiting")
+                redo = False
+            sr_pending(con, runtime, company, cfg, lock)
+            # Pictures queued while the AI upscaling ran found this worker still running (library_api.start_worker
+            # did not start another): take them too before leaving (BIGDAY, 2026-12-03: two were left waiting).
+            if not any(q.glob("*.json")):
                 break
-            # Claim the job by renaming it: a second worker (two people sent pictures at once) skips it.
-            src = jobs[0]
-            jp = src.with_suffix(".working")
-            try:
-                src.rename(jp)
-            except OSError:
-                time.sleep(1)
-                continue
-            try:
-                job = json.loads(jp.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                jp.rename(done / (src.name + ".bad"))
-                continue
-            results = []
-            for f in job.get("files", []):
-                lock.touch()
-                r = take(con, runtime, company, cfg, tax, f, job)
-                log(job.get("id"), r.get("result"), r.get("id", ""), r.get("score", ""), r.get("reason", ""), os.path.basename(f))
-                results.append(r)
-                n += 1
-            job["results"] = results
-            job["finished"] = int(time.time())
-            (done / src.name).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
-            jp.unlink(missing_ok=True)
-        n += retry_pending(con, runtime, company, cfg, tax, lock)
-        if redo:
-            log("SR redo", sr_redo(con, runtime, company, cfg), "pictures waiting")
-        sr_pending(con, runtime, company, cfg, lock)
     finally:
         con.close()
         lock.unlink(missing_ok=True)
