@@ -10229,6 +10229,7 @@ window.__ModuleLoader__.load({
 		// line in the assistant: it searches in this person's own Chrome and sends what it keeps through the same cleaning.
 		const LIB_PANEL = "company-library";
 		let libAskFn = null;
+		let libGiveFn = null; // company-library-viewer-v1: 交给助手 (a new chat with the picture in its input box)
 		function libCall(route, body) {
 			return fetch("/company/library/call", {
 				method: "POST",
@@ -10266,8 +10267,18 @@ window.__ModuleLoader__.load({
 			".tl-cap { padding: 5px 8px 7px; font-size: 11.5px; color: " + T.label2 + "; display: flex; justify-content: space-between; align-items: center; gap: 6px; }",
 			".tl-cap > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
 			".tl-dots { display: flex; gap: 2px; flex-shrink: 0; } .tl-dots span { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }",
-			".tl-view { position: absolute; inset: 0; background: rgba(12,12,14,.92); display: flex; z-index: 20; }",
-			".tl-view img { max-width: 100%; max-height: 100%; object-fit: contain; }",
+			".tl-view { position: fixed; inset: 0; background: rgba(12,12,14,.95); display: flex; z-index: 1700; font-family: " + FONT + "; font-size: 13px; color: " + T.label + "; }",
+			// company-library-viewer-v1: the picture zooms (buttons, wheel, trackpad pinch, double click) and pans by dragging.
+			".tl-stage { flex: 1; position: relative; overflow: hidden; min-width: 0; cursor: grab; touch-action: none; user-select: none; }",
+			".tl-stage.drag { cursor: grabbing; }",
+			".tl-stage > img { position: absolute; left: 50%; top: 50%; max-width: none; max-height: none; user-select: none; -webkit-user-drag: none; pointer-events: none; }",
+			".tl-tools { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; background: rgba(28,28,32,.88); border-radius: 10px; padding: 4px 6px; z-index: 2; box-shadow: 0 4px 18px rgba(0,0,0,.35); white-space: nowrap; }",
+			".tl-tool { background: transparent; border: 0; color: #fff; font-family: inherit; font-size: 12.5px; padding: 6px 9px; border-radius: 7px; cursor: pointer; }",
+			".tl-tool:hover { background: rgba(255,255,255,.14); } .tl-tool:disabled { opacity: .35; cursor: default; background: transparent; }",
+			".tl-sep { width: 1px; height: 18px; background: rgba(255,255,255,.22); margin: 0 4px; }",
+			".tl-pct { color: rgba(255,255,255,.8); min-width: 46px; text-align: center; font-size: 12px; }",
+			".tl-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 68px; border: 0; border-radius: 10px; background: rgba(28,28,32,.55); color: #fff; font-size: 26px; line-height: 1; cursor: pointer; z-index: 2; }",
+			".tl-nav:hover { background: rgba(28,28,32,.85); } .tl-nav.l { left: 14px; } .tl-nav.r { right: 14px; }",
 			".tl-side { width: 300px; flex: none; padding: 16px; background: " + T.base + "; overflow: auto; display: flex; flex-direction: column; gap: 10px; }",
 			".tl-btn { border: 0.5px solid " + T.border2 + "; background: transparent; color: " + T.label + "; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; cursor: pointer; font-family: inherit; }",
 			".tl-btn.main { background: " + T.brand + "; color: #fff; border-color: " + T.brand + "; }",
@@ -10283,6 +10294,102 @@ window.__ModuleLoader__.load({
 				React.createElement("circle", { cx: 5.6, cy: 6.2, r: 1.3 }),
 				React.createElement("path", { d: "M2.4 12.2 6.6 8.4l2.6 2.4 1.8-1.6 2.6 2.4" })
 			);
+		}
+		// company-library-viewer-v1 (the user, 2026-12-03: 「点击应该放大 和 缩小 转发等功能包括发给AI」): the big picture of the
+		// 素材库. Fit to the window first; 放大 / 缩小 / 适应窗口 / 1:1, the wheel or a trackpad pinch zooms where the pointer
+		// is, a double click switches fit and 1:1, dragging moves it. ← → the one before / after, Esc closes, + - 0 zoom.
+		function LibViewer(props) {
+			const h = React.createElement;
+			const stage = React.useRef(null);
+			const [nat, setNat] = React.useState(null);
+			const [z, setZ] = React.useState({ s: 0, x: 0, y: 0 }); // s 0: fit to the window
+			const [dragging, setDragging] = React.useState(false);
+			const [box, setBox] = React.useState(null);
+			const drag = React.useRef(null);
+			const live = React.useRef({});
+			React.useEffect(function () { setNat(null); setZ({ s: 0, x: 0, y: 0 }); }, [props.src]);
+			function fit() {
+				const el = stage.current;
+				if (!el || !nat) return 1;
+				return Math.max(0.02, Math.min((el.clientWidth - 40) / nat[0], (el.clientHeight - 90) / nat[1]));
+			}
+			const scale = z.s || fit();
+			function zoomTo(next, cx, cy) {
+				const el = stage.current;
+				if (!el || !nat) return;
+				const cur = z.s || fit();
+				const s2 = Math.max(0.05, Math.min(8, next));
+				const px = (cx == null ? el.clientWidth / 2 : cx) - el.clientWidth / 2;
+				const py = (cy == null ? el.clientHeight / 2 : cy) - el.clientHeight / 2;
+				setZ({ s: s2, x: px - (px - z.x) * s2 / cur, y: py - (py - z.y) * s2 / cur });
+			}
+			live.current = { zoomTo: zoomTo, scale: scale, props: props, fitNow: function () { setZ({ s: 0, x: 0, y: 0 }); } };
+			React.useEffect(function () {
+				const el = stage.current;
+				if (!el) return undefined;
+				const onWheel = function (e) {
+					e.preventDefault();
+					const L = live.current;
+					const r = el.getBoundingClientRect();
+					const k = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0022));
+					L.zoomTo(L.scale * k, e.clientX - r.left, e.clientY - r.top);
+				};
+				el.addEventListener("wheel", onWheel, { passive: false });
+				const onKey = function (e) {
+					const L = live.current;
+					if (L.props.busy && L.props.busy()) return; // the forward sheet is open: its Esc is its own
+					const t = e.target && e.target.tagName;
+					if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT") return;
+					if (e.key === "Escape") { e.preventDefault(); L.props.onClose(); }
+					else if (e.key === "ArrowLeft") { e.preventDefault(); L.props.onPrev(); }
+					else if (e.key === "ArrowRight") { e.preventDefault(); L.props.onNext(); }
+					else if (e.key === "+" || e.key === "=") L.zoomTo(L.scale * 1.25);
+					else if (e.key === "-") L.zoomTo(L.scale / 1.25);
+					else if (e.key === "0") L.fitNow();
+				};
+				window.addEventListener("keydown", onKey);
+				const onResize = function () { setBox([el.clientWidth, el.clientHeight]); };
+				window.addEventListener("resize", onResize);
+				onResize();
+				return function () { el.removeEventListener("wheel", onWheel); window.removeEventListener("keydown", onKey); window.removeEventListener("resize", onResize); };
+			}, []);
+			function down(e) {
+				if (e.button !== 0) return;
+				drag.current = { x0: e.clientX, y0: e.clientY, x: z.x, y: z.y, s: scale };
+				setDragging(true);
+				try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+			}
+			function move(e) {
+				const d = drag.current;
+				if (!d) return;
+				setZ({ s: d.s, x: d.x + e.clientX - d.x0, y: d.y + e.clientY - d.y0 });
+			}
+			function up() { drag.current = null; setDragging(false); }
+			function dbl(e) {
+				const r = stage.current.getBoundingClientRect();
+				if (z.s && Math.abs(z.s - 1) < 0.01) setZ({ s: 0, x: 0, y: 0 });
+				else zoomTo(1, e.clientX - r.left, e.clientY - r.top);
+			}
+			const tool = function (label, title, onClick, disabled) {
+				return h("button", { type: "button", className: "tl-tool", title: title, disabled: !!disabled, onClick: function (e) { e.stopPropagation(); onClick(); } }, label);
+			};
+			const keep = function (e) { e.stopPropagation(); };
+			const imgStyle = nat ? { width: nat[0] * scale + "px", height: nat[1] * scale + "px", transform: "translate(calc(-50% + " + z.x + "px), calc(-50% + " + z.y + "px))" } : { visibility: "hidden" };
+			return h("div", { className: "tl-stage" + (dragging ? " drag" : ""), ref: stage, "data-box": box ? box.join("x") : "", onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up, onDoubleClick: dbl },
+				h("img", { src: props.src, alt: props.alt || "", draggable: false, style: imgStyle, onLoad: function (e) { setNat([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight]); } }),
+				h("div", { className: "tl-tools", onPointerDown: keep, onDoubleClick: keep },
+					tool("‹ 上一张", "上一张（←）", props.onPrev, !props.hasPrev),
+					tool("下一张 ›", "下一张（→）", props.onNext, !props.hasNext),
+					h("span", { className: "tl-sep" }),
+					tool("−", "缩小（-）", function () { zoomTo(scale / 1.25); }),
+					h("span", { className: "tl-pct" }, Math.round(scale * 100) + "%"),
+					tool("+", "放大（+）", function () { zoomTo(scale * 1.25); }),
+					tool("适应窗口", "整张放进窗口（0）", function () { setZ({ s: 0, x: 0, y: 0 }); }),
+					tool("1:1", "原始大小", function () { zoomTo(1); }),
+					h("span", { className: "tl-sep" }),
+					tool("关闭", "关闭（Esc）", props.onClose)),
+				props.hasPrev ? h("button", { type: "button", className: "tl-nav l", title: "上一张（←）", onPointerDown: keep, onDoubleClick: keep, onClick: props.onPrev }, "‹") : null,
+				props.hasNext ? h("button", { type: "button", className: "tl-nav r", title: "下一张（→）", onPointerDown: keep, onDoubleClick: keep, onClick: props.onNext }, "›") : null);
 		}
 		function LibraryPage() {
 			const h = React.createElement;
@@ -10368,7 +10475,51 @@ window.__ModuleLoader__.load({
 				});
 			}
 			function open(it) {
-				libCall("item", { id: it.id }).then(function (j) { if (j && j.ok) setSel(j.item); });
+				const want = it.id;
+				openId.current = want;
+				setSel(function (old) { return old && old.id === want ? old : Object.assign({ notes: {}, materials: [], color_shares: [] }, it); });
+				libCall("item", { id: want }).then(function (j) { if (j && j.ok && openId.current === want) setSel(j.item); });
+			}
+			// company-library-viewer-v1: the one before / after in the grid as it is (the next 120 come when near the end).
+			const openId = React.useRef("");
+			const [fwd, setFwd] = React.useState(false);
+			const fwdOpen = React.useRef(false);
+			fwdOpen.current = fwd;
+			const items = list ? list.items : [];
+			const at = sel ? items.findIndex(function (it) { return it.id === sel.id; }) : -1;
+			function step(d) {
+				const j = at + d;
+				if (at < 0 || j < 0 || j >= items.length) return;
+				if (j >= items.length - 5) loadMore();
+				open(items[j]);
+			}
+			function selName() {
+				const base = [sel.zone, sel.label].filter(Boolean).join("-").replace(/[\\/:*?"<>|\s&]+/g, "") || "素材";
+				return base.slice(0, 40) + "-" + sel.id + (orig ? "-原图" : "") + ".jpg";
+			}
+			function selFile() {
+				const name = selName();
+				return fetch(libImg(sel.id, orig ? "o" : "f"), { credentials: "same-origin" }).then(function (r) {
+					if (!r.ok) throw new Error("HTTP " + r.status);
+					return r.blob();
+				}).then(function (b) { return new File([b], name, { type: b.type || "image/jpeg" }); });
+			}
+			function download() {
+				const a = document.createElement("a");
+				a.href = libImg(sel.id, orig ? "o" : "f");
+				a.download = selName();
+				a.style.display = "none";
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+			}
+			function give() {
+				if (!libGiveFn) return;
+				selFile().then(function (f) {
+					libCall("used", { ids: [sel.id] });
+					setSel(null);
+					return libGiveFn(f);
+				}, function () { csToast("这张图没读出来，稍后再试"); });
 			}
 			function askSearch() {
 				const where = [scene || "户外", zone].filter(Boolean).join(" ");
@@ -10417,12 +10568,18 @@ window.__ModuleLoader__.load({
 			let view = null;
 			if (sel) {
 				const zs = tax.zones[sel.scene] || [];
-				view = h("div", { className: "tl-view", onClick: function (e) { if (e.target === e.currentTarget) setSel(null); } },
-					h("div", { style: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 20, minWidth: 0 }, onClick: function () { setSel(null); } },
-						h("img", { src: libImg(sel.id, orig ? "o" : "f"), alt: sel.label || "" })),
+				view = ReactDOM.createPortal(h("div", { className: "tl-view", "data-tdh-no-media-bar": "1" },
+					h(LibViewer, { src: libImg(sel.id, orig ? "o" : "f"), alt: sel.label || "", hasPrev: at > 0, hasNext: at >= 0 && at < items.length - 1,
+						onPrev: function () { step(-1); }, onNext: function () { step(1); }, onClose: function () { setSel(null); },
+						busy: function () { return fwdOpen.current; } }),
 					h("div", { className: "tl-side" },
 						h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
 							h("b", null, sel.label || "（没有标签）"), h("button", { className: "tl-btn", onClick: function () { setSel(null); } }, "关闭")),
+						// company-library-viewer-v1: what to do with it — to the assistant, to a colleague or a chat, to this computer.
+						h("div", { className: "tl-row" },
+							h("button", { className: "tl-btn main", title: "开一个新对话，把这张图放进输入框", onClick: give }, "交给助手"),
+							h("button", { className: "tl-btn", title: "发给同事或群聊", onClick: function () { setFwd(true); } }, "转发"),
+							h("button", { className: "tl-btn", title: "下载这张图", onClick: download }, "下载")),
 						h("div", { className: "tl-note" }, "评分 " + sel.score + (sel.status !== "ok" ? " · " + (sel.reason || sel.status) : "") + " · " + sel.w + "×" + sel.h +
 							(sel.notes && sel.notes.watermark ? " · 已去水印" : "") + (sel.notes && sel.notes.upscaled ? " · " + sel.notes.upscaled : "")),
 						sel.notes && /^AI 放大/.test(String(sel.notes.upscaled || "")) ? h("div", { className: "tl-row" },
@@ -10448,9 +10605,13 @@ window.__ModuleLoader__.load({
 						h("div", { className: "tl-row" },
 							h("button", { className: "tl-btn", onClick: function () { act(sel.id, sel.liked ? "unlike" : "like"); } }, sel.liked ? "取消点赞" : "点赞 " + (sel.likes || 0)),
 							sel.status === "ok" ? h("button", { className: "tl-btn", onClick: function () { act(sel.id, "reject"); } }, "淘汰") : null,
-							sel.status !== "ok" && admin ? h("button", { className: "tl-btn", onClick: function () { act(sel.id, "restore"); } }, "放回库里") : null)));
+							sel.status !== "ok" && admin ? h("button", { className: "tl-btn", onClick: function () { act(sel.id, "restore"); } }, "放回库里") : null))), document.body);
 			}
-			return h("div", { className: "tl-root", style: { position: "relative" } }, bar, grid, view);
+			const sheet = fwd && sel ? h(ForwardSheet, { item: { title: selName(), name: selName() },
+				send: function (topics, note) { return selFile().then(function (f) { return forwardFile(f, topics, note); }); },
+				onClose: function () { setFwd(false); } }) : null;
+			// data-tdh-no-media-bar: no 超分 / 局部修改 on these pictures (the viewer is the way in).
+			return h("div", { className: "tl-root", "data-tdh-no-media-bar": "1", style: { position: "relative" } }, bar, grid, view, sheet);
 		}
 		const MAIL_PANEL = "company-mail";
 		const MAIL_UPLOAD_MAX = 11 * 1024 * 1024;
@@ -11527,6 +11688,14 @@ window.__ModuleLoader__.load({
 					if (tries < 8) setTimeout(put, 250);
 				};
 				setTimeout(put, 400);
+			};
+			// company-library-viewer-v1: 交给助手 from the big picture: to the assistant, a new chat, the picture in its box.
+			libGiveFn = function (file) {
+				try { ctx.layout.selectPanel(null); } catch (err) {}
+				return artNewChat().then(function () { return landDeskFiles([file]); }).then(function (n) {
+					if (n) csToast("已放进助手对话框，说说要怎么用这张图");
+					return n;
+				}, function () { csToast("这张图没放进去，稍后再试"); return 0; });
 			};
 			ctx.slots.inject("main", function () {
 				return ctx.slots.register({
