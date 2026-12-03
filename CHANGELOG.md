@@ -6,6 +6,15 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 
 ## 2026.12.02.9
 
+**工作台：ERP 标签换成照旧系统结构做的业务后台，另加「案例」标签；订单就是档期的场次**
+- 用户（BIGDAY 换掉旧系统）：「做到结构的1比1复刻 然后审美字体排版配色可以根据你的理解和审美做一档提升」「只能是白色中间这个区域」「1180太宽了 只能760」；2026-12-03「ERP界面 直接就改成yowed界面」。底座加的是通用的工作台（`company-workbench-v1`，`server/workbench_api.py`）：菜单、二级标签、列、预设筛选、状态、叫法都在站点配置 `runtime/workbench.json`（没有就不开；婚庆的配置在 `scripts/fixtures/workbench/wedding.json`）。
+- ERP 标签打开就是工作台首页（每次都是）。ERPNext 原页面只在齿轮菜单「打开 ERPNext（管理员）」，员工看不到。站点在 `runtime\brand\tabs.txt` 写 `workbench`（工作台占 ERP 那格）和 `cases`（案例）。
+- 模块：工作台首页（订单执行情况、今日、销售简报、仓库物品速查）、销售管理（机会、客资：预设筛选、高级筛选、分类看板、结果统计、新增、详情、沟通记录、流失要管理员确认、生成订单、生成机会；销售统计）、订单管理（店内订单、我的订单、订单统计、状态执行情况；新增订单、推进）、日历看板（每日工作带农历和纪念日、订单视图）、仓库管理（工作模式、列表模式、物品详情）、案例（类型、标签、颜色筛选）。财务管理、薪酬考勤、任务看板、内部文件、消息中心、企微客户营销、客户管理照旧系统的结构，没数据就是真实的空状态。
+- 数据：客资、机会、物品、案例在 ERPNext（线索、商机、物料、自建单据 TDH Case）；订单和日历是档期的场次（`runtime/schedule-data.json`，和「今天」同一份），在工作台推进一步「今天」马上看到。工作台用自己的 ERPNext 账号（`tdh-workbench@tdh-service.local`，密钥只在 `runtime/workbench-erp.json`）；谁看什么按 TDH 花名册：管理员看全部，员工只看自己跟进、接待、添加的机会和客资、分给自己的场次。改动记在 `runtime/workbench-audit.jsonl`（不记电话）。
+- 导入：`server/workbench_import.py setup|run|check|undo`，可以重复跑，只补空字段，不覆盖后来改过的；旧系统的人名对不上花名册的原样留着，可在 `runtime/workbench-aliases.json` 对照。映射说明在 `docs/workbench-erp-mapping.zh.md`。
+- 安装：`server/workbench/install-workbench.ps1`（站点 Caddy 路由 `workbench.caddy`、ERPNext 字段和账号、重启人员服务）。
+- 证明：`scripts/prove-workbench.py`（假 ERPNext + 真人员服务，100 多项）、`scripts/prove-workbench-desk.mjs`（真 React 按人渲染）。
+
 **ERPNext 的单点登录能装到任何一台服务器，不再只认第一家的地址**
 - 用户（BIGDAY 上线 ERPNext）：照第一家的做法装一套干净的 ERPNext，接上 TDH 登录，从 TDH 左栏的「ERPNext」点开就用 TDH 账号登录。
 - 原因：`server/erp/install-erp-sso.py` 和 `server/erp/erp.caddy` 写死了第一家服务器的 Tailscale 主机名；ERPNext 后端换票、问用户是谁，只能走那台机器的 Tailscale Serve。BIGDAY 的服务器没装 Tailscale。

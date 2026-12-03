@@ -22,6 +22,8 @@
 
 ## 二、谁能看、谁能改
 
+- **ERP 标签**（用户 2026-12-03：「ERP界面 直接就改成yowed界面」）：打开就是工作台首页，每次都是。ERPNext 原页面只在工作台齿轮菜单「打开 ERPNext（管理员）」里，员工看不到。
+
 都按 TDH 花名册算，每次请求现查：
 
 - **管理员**（花名册里 role 是 admin）：看全部。
@@ -89,6 +91,7 @@ ERPNext 规定商机必须挂一个往来方，所以每条机会都配一条自
 | 店铺、来源备注、添加人 | `tdh_store`、`tdh_source_note`、`tdh_added_by` |
 | （新加）计划到店时间 | `tdh_visit_at`。用于「今天要到店」「近 7 天要到店」两个预设筛选 |
 | （新加）生成的订单 | `tdh_booking`（档期场次的 id） |
+| （新加，新增机会的表单）宴会厅、新郎称呼、新郎电话、新娘称呼、新娘电话、策划师、宴会桌数、场景、新郎行业、新娘行业、其他联系方式、来宾说明 | `tdh_hall`、`tdh_groom`、`tdh_groom_phone`、`tdh_bride`、`tdh_bride_phone`、`tdh_planner`、`tdh_tables`、`tdh_scene`、`tdh_groom_job`、`tdh_bride_job`、`tdh_other_contact`、`tdh_guests_note`；电话类只给看得到这条的人 |
 | 沟通记录 | ERPNext 的**评论**（Comment），内容开头带写的人的账号 |
 
 ### 订单 → 档期场次（不在 ERPNext）
@@ -161,5 +164,5 @@ python server/workbench_import.py undo  --runtime ... --only lead,opp,item,order
    - 重启 4181。
    
    最后打印 `WORKBENCH_INSTALL_OK=1` 就是装好了。在发版脚本 `C:\tdh-setup\upgrade-branch.ps1` 里加一行挂钩，照素材库的 `hook-library.ps1`，以后每次发版都会自动跑。
-3. `runtime\brand\tabs.txt` 改成 `workbench,library,cases`，然后发客户端。
+3. `runtime\brand\tabs.txt` 改成 `workbench,library,cases`（ERP 那格是工作台、素材库、案例），然后发客户端。
 4. 跑导入（见第四节），再跑 `secure-folders.ps1 -Apply`：Numbers 表里分了人的场次会建文件夹。
