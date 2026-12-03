@@ -14,6 +14,8 @@
 #   director: changes company memory; reads the folders of their own department only
 #   admin: changes everything on the share
 #   dshshare: cannot open the folder of anyone who has an own account, nor runtime / brain
+#   a booking's folder (company-schedule-v1, runtime\schedule-folders.json): the people on it and admins,
+#     nobody else, not dshshare
 # Prints a line per failure and SECURE_FOLDERS_PROVE_OK=1 when there is none.
 # Keep this file ASCII: Windows PowerShell 5.1 reads BOM-less UTF-8 as the ANSI code page.
 param([string]$Root = 'D:\dsh')
@@ -100,6 +102,22 @@ if (Test-Path -LiteralPath $pplRoot) {
     $peopleDirs += @{ dir = $pd.FullName; readers = $rd }
   }
 }
+# company-schedule-v1: each booking's folder opens to the people on it (runtime\schedule-folders.json) and admins.
+$schedDirs = @()
+$schedFile = Join-Path $Root 'runtime\schedule-folders.json'
+if (Test-Path -LiteralPath $schedFile) {
+  $sj = Get-Content -LiteralPath $schedFile -Raw -Encoding UTF8 | ConvertFrom-Json
+  $sr = '_schedule'
+  if ($sj.root) { $sr = [string]$sj.root }
+  $sd = Join-Path $Company $sr
+  if ($sr -match '^_[A-Za-z0-9._-]+$' -and (Test-Path -LiteralPath $sd)) {
+    $on = @{}
+    if ($sj.folders) { foreach ($pr in @($sj.folders.PSObject.Properties)) { $on[[string]$pr.Name] = @(@($pr.Value) | ForEach-Object { [string]$_ }) } }
+    foreach ($cd in @(Get-ChildItem -LiteralPath $sd -Directory -Force -ErrorAction SilentlyContinue)) {
+      $schedDirs += @{ dir = $cd.FullName; readers = $(if ($on.ContainsKey($cd.Name)) { $on[$cd.Name] } else { @() }) }
+    }
+  }
+}
 $withOwn = @($people | Where-Object { Sid-Of ('smb-' + $_.login) })
 foreach ($p in $withOwn) {
   $sid = Sid-Of ('smb-' + $p.login)
@@ -143,6 +161,12 @@ foreach ($p in $withOwn) {
     Expect $who $sid $pd.dir 'read' $in
     Expect $who $sid $pd.dir 'write' $in
   }
+  foreach ($cd in $schedDirs) {
+    $in = $admin -or ($cd.readers -contains [string]$p.login)
+    Expect $who $sid $cd.dir 'read' $in
+    Expect $who $sid $cd.dir 'write' $in
+    foreach ($f in @(Get-ChildItem -LiteralPath $cd.dir -Force -ErrorAction SilentlyContinue | Select-Object -First 3)) { Expect $who $sid $f.FullName 'read' $in }
+  }
 }
 # Each local administrator by name on runtime and brain: their unelevated programs (the
 # desk on this PC) do not carry the Administrators group, so Authz above cannot see this.
@@ -179,6 +203,7 @@ if ($ds) {
   $stillOn = @($people | Where-Object { -not (Sid-Of ('smb-' + $_.login)) }).Count -gt 0
   Expect 'dshshare' $ds (Join-Path $Company '_handbook') 'read' $stillOn
   Expect 'dshshare' $ds $Company 'read' $stillOn
+  foreach ($cd in $schedDirs) { Expect 'dshshare' $ds $cd.dir 'read' $false }
   Expect 'dshshare' $ds (Join-Path $Root 'runtime') 'read' $false
   Expect 'dshshare' $ds (Join-Path $Root 'brain') 'read' $false
   Expect 'dshshare' $ds $Company 'write' $false

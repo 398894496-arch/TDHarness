@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""Proof for company-schedule-v1 (server/schedule_api.py through server/people-api.py): 档期, one card per booking.
+
+Runs the people service on a throwaway root with the wedding site's config (scripts/fixtures/schedule/wedding.json) and
+made-up people and bookings (no customer's data). Proved, as the user's acceptance asks:
+  1  an admin makes two bookings and puts colleague A on one, colleague B on the other;
+  2  A and B each see their own booking only: not listed, not read, not found by name, not moved, not changed;
+     the admin sees both and, apart, the ones nobody is on (待分配); someone not on a booking never gets its phone;
+  3  A moves a step: the next call of the other person on it (and the admin's) has it, with a new rev; a desk
+     asking with the rev it has gets {same} until something changes; two moves from the same step: the second is told;
+  4  each booking has its own folder with the steps' subfolders; who opens it is runtime/schedule-folders.json (what
+     secure-folders.ps1 writes into NTFS: the Windows CI proves the rights themselves), and a task card cannot reach a
+     booking folder its person is not on;
+  5  the admin moves people: the one taken off stops seeing the booking with their very next call, the folder list
+     follows, and secure-folders.ps1 is run.
+Also: every change is in the audit file (who, when, what; a phone's value never), the morning report's lines (the
+server's own token over loopback only), each person's own reminder, the user's steps and time limits (2026-12-03:
+有客跟进 a month then 偶尔跟进; 时间推进 3-7 days after signing; 设计意向 7-30 working days after it, never later than
+出图; 出图&报价 60 days before, 加急 once late; 定制 45-10 days before; 婚前会议; 布置 the day before or on the day;
+a range shows up at its first number and is late after its second), the numbers an admin changes on the page, 已收中期款
+ticked on the booking, 客人不要了 before signing, 让助手做 with the booking filled in, near and not yet at 定制
+(yellow), going back a step, an employee's own new booking, a table exported as CSV (a title row above the header,
+Chinese dates, 暂定, the people by the role columns, the signing day), and a site without the config has no 档期.
+Ends with SCHEDULE_PROVE_OK=1.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import date, timedelta
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+API = ROOT / "server" / "people-api.py"
+CFG = HERE / "fixtures" / "schedule" / "wedding.json"
+sys.path.insert(0, str(ROOT / "server"))
+import schedule_api  # noqa: E402
+import tickets  # noqa: E402
+
+FAILS: list = []
+TODAY = date.today()
+
+
+def check(ok, what: str) -> None:
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok:
+        FAILS.append(what)
+
+
+def day(n: int) -> str:
+    return (TODAY + timedelta(days=n)).isoformat()
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class Site:
+    def __init__(self, root: Path, port: int):
+        self.root, self.port = root, port
+
+    def post(self, path: str, body: dict, token: str = "", xff: str = "") -> tuple:
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), data=json.dumps(body).encode("utf-8"), method="POST")
+        req.add_header("Content-Type", "application/json")
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        if xff:
+            req.add_header("X-Forwarded-For", xff)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8") or "{}")
+
+    def login(self, who: str) -> str:
+        code, j = self.post("/company/login", {"username": who, "password": "pw-" + who + "-123"})
+        assert code == 200 and j.get("ok"), (who, code, j)
+        return j["gw_token"]
+
+    def s(self, token: str, route: str, body: dict | None = None) -> tuple:
+        return self.post("/company/ext/schedule/" + route, body or {}, token)
+
+
+def start(root: Path, port: int, ledger: Path):
+    env = dict(os.environ, TDH_ROOT=str(root), TDH_PEOPLE_PORT=str(port), DSH_LEASE_DIR=str(root / "runtime" / "lease"),
+               TDH_SMB_LEDGER=str(ledger), TDH_NOTIFY_EVERY="0", TDH_CHAT_PROVISION="0", TDH_KB_ORGANIZE="0",
+               TDH_DAILY_REPORT="0", TDH_CHAT_ASSIST="0", TDH_CHAT_ARCHIVE="0", TDH_CHAT_VOICE="0", TDH_CHAT_CALL="0",
+               TDH_PUSH="0", TDH_ERP_SYNC="0", TDH_SCHEDULE_NOTIFY="0")
+    proc = subprocess.Popen([sys.executable, str(API)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            return proc
+        except OSError:
+            time.sleep(0.1)
+    proc.kill()
+    raise SystemExit("SCHEDULE_PROVE_FAIL people-api did not start")
+
+
+def main() -> None:
+    root = Path(tempfile.mkdtemp(prefix="tdh-schedule-"))
+    runtime, company = root / "runtime", root / "company"
+    (runtime / "caddy").mkdir(parents=True)
+    company.mkdir()
+    people = [("boss", "admin", "老板"), ("amy", "employee", "阿美"), ("bob", "employee", "阿博"),
+              ("cat", "employee", "小猫"), ("dan", "director", "老丹")]
+    (runtime / "roster.json").write_text(json.dumps({"owner": "test", "depts": [{"id": "company", "name": "公司"}], "people": [
+        {"login": l, "role": r, "dept": "company", "status": "active", "pid": "p-" + l, "name": n,
+         "personal": str(company / ("emp-" + l))} for l, r, n in people]}, ensure_ascii=False), encoding="utf-8")
+    (runtime / "caddy" / "PASSWORDS.txt").write_text("".join("%s:pw-%s-123\n" % (l, l) for l, _, _ in people), encoding="utf-8")
+    (runtime / "gw-service.token").write_text("dsh_service_for_the_proof_0001\n", encoding="utf-8")
+    ledger = root / "smb-ledger.jsonl"
+    port = free_port()
+
+    # No config: no 档期 on this site.
+    proc = start(root, port, ledger)
+    site = Site(root, port)
+    try:
+        boss = site.login("boss")
+        code, j = site.s(boss, "list")
+        check(code == 404 and "schedule.json" in j.get("error", ""), "a site without runtime/schedule.json has no 档期 (%s)" % code)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    shutil.copy(CFG, runtime / "schedule.json")
+    port = free_port()
+    proc = start(root, port, ledger)
+    site = Site(root, port)
+    try:
+        prove(site, root, runtime, company, ledger)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    if FAILS:
+        print("SCHEDULE_PROVE_FAIL %d: %s" % (len(FAILS), "; ".join(FAILS[:5])))
+        sys.exit(1)
+    shutil.rmtree(root, ignore_errors=True)
+    print("SCHEDULE_PROVE_OK=1")
+
+
+def prove(site: Site, root: Path, runtime: Path, company: Path, ledger: Path) -> None:
+    boss, amy, bob, cat, dan = (site.login(x) for x in ("boss", "amy", "bob", "cat", "dan"))
+    code, c = site.s(boss, "config")
+    check(code == 200 and c["noun"] == "婚礼" and [x["name"] for x in c["stages"]] == ["有客跟进", "签单", "时间推进", "设计意向", "确认方向", "出图&报价", "定稿&报价确认", "定制", "婚前会议", "布置", "完成"]
+          and c["me"]["admin"] and len(c["people"]) == 5, "config: the site's word, the user's steps (and 完成), the people for an admin")
+    check([x["checks"] for x in c["stages"] if x["checks"]] == [[{"id": "mid_paid", "name": "已收中期款", "step": "final"}]],
+          "config: 定稿&报价确认 has 已收中期款 to tick")
+    code, c2 = site.s(amy, "config")
+    check(code == 200 and "people" not in c2 and not c2["me"]["admin"], "config: no roster for an employee")
+    code, j = site.s("dsh_not_a_token", "list")
+    check(code == 401, "no token, no bookings (%s)" % code)
+
+    # 1. The admin makes two bookings and puts A (amy) on one, B (bob) on the other.
+    code, j = site.s(boss, "create", {"date": day(40), "signed": True, "fields": {"bride": "测试甲", "groom": "测试乙", "phone": "13800000001",
+                                                                             "venue": "海边酒店", "style": "森系", "guests": "120"}})
+    check(code == 200 and j["booking"]["stage"] == "plan" and j["booking"]["status"] == "signed", "a signed booking starts at 时间推进")
+    w1 = j["booking"]["id"]
+    code, j = site.s(boss, "create", {"date": day(5), "signed": True, "at": day(-20), "fields": {"bride": "测试丙", "groom": "测试丁",
+                                                                                              "phone": "13800000002", "venue": "草坪"}})
+    w2 = j["booking"]["id"]
+    check(code == 200 and j["booking"]["near"] and j["booking"]["warn"], "five days away and not at 定制: near and yellow")
+    code, j = site.s(boss, "list")
+    check(set(j["unassigned"]) == {w1, w2}, "both new bookings wait in 待分配 for the admin")
+    code, j = site.s(amy, "list")
+    check(code == 200 and j["bookings"] == [], "before anyone is put on them, an employee sees no booking")
+    code, a1 = site.s(boss, "assign", {"id": w1, "team": [{"login": "amy", "role": "lead"}, {"login": "cat", "role": "设计"}]})
+    code2, a2 = site.s(boss, "assign", {"id": w2, "team": ["bob"]})
+    check(code == 200 and code2 == 200 and [m["login"] for m in a1["booking"]["team"]] == ["amy", "cat"], "the admin puts amy and cat on one, bob on the other")
+    code, j = site.s(boss, "assign", {"id": w1, "team": [{"login": "cat", "role": "design"}, {"login": "amy", "role": "lead"}]})
+    check(code == 200 and j.get("unchanged") and [m["login"] for m in j["booking"]["team"]] == ["amy", "cat"], "the lead first, whatever the order given")
+    check(a1["booking"]["team"][1]["role"] == "design", "a role by its name (设计)")
+    code, j = site.s(amy, "assign", {"id": w1, "team": ["amy", "dan"]})
+    check(code == 403, "only an admin moves people (%s)" % code)
+    code, j = site.s(boss, "assign", {"id": w1, "team": ["nobody"]})
+    check(code == 400, "someone not on the roster is refused")
+
+    # 2. Each sees their own.
+    code, la = site.s(amy, "list")
+    code, lb = site.s(bob, "list")
+    code, ld = site.s(dan, "list")
+    code, lx = site.s(boss, "list")
+    check([b["id"] for b in la["bookings"]] == [w1], "amy sees only her booking")
+    check([b["id"] for b in lb["bookings"]] == [w2], "bob sees only his booking")
+    check(ld["bookings"] == [], "a director on no booking sees none")
+    check({b["id"] for b in lx["bookings"]} == {w1, w2} and lx["unassigned"] == [], "the admin sees both; nothing left in 待分配")
+    check(la["bookings"][0]["fields"].get("phone") == "13800000001", "the people on a booking see its phone")
+    for route, body in (("get", {"id": w2}), ("advance", {"id": w2}), ("update", {"id": w2, "fields": {"style": "x"}}),
+                        ("get", {"q": "测试丙"}), ("advance", {"q": "测试丙", "to": "final"})):
+        code, j = site.s(amy, route, body)
+        check(code == 404 and "测试丙" not in json.dumps(j, ensure_ascii=False).replace("「测试丙」", ""), "amy cannot %s bob's booking (%s)" % (route, code))
+    code, j = site.s(amy, "find", {"q": "测试"})
+    check([b["id"] for b in j["bookings"]] == [w1], "find by name only finds amy's own")
+    code, j = site.s(amy, "today", {})
+    check(all(x["booking"] == w1 for x in j["items"]), "amy's 今天要做的 has only her booking")
+
+    # 3. amy moves a step; cat (on the same booking) and the admin see it with their next call.
+    code, cl = site.s(cat, "list")
+    rev0 = cl["rev"]
+    code, j = site.s(cat, "list", {"rev": rev0, "day": cl["day"]})
+    check(j.get("same") is True, "asking with the rev it has: nothing new")
+    code, j = site.s(amy, "advance", {"id": w1, "from": "plan"})
+    check(code == 200 and j["booking"]["stage"] == "intent" and "设计意向" in j["what"], "时间推进 done: the booking is at 设计意向")
+    code, j = site.s(cat, "list", {"rev": rev0, "day": cl["day"]})
+    check(not j.get("same") and j["rev"] > rev0 and j["bookings"][0]["stage"] == "intent", "cat's next call has the new step")
+    check(j["bookings"][0]["updated_by"] == "阿美", "and who moved it")
+    code, j = site.s(boss, "get", {"id": w1})
+    st = {s["id"]: s for s in j["booking"]["steps"]}
+    check(st["plan"]["state"] == "done" and st["plan"]["done_at"] == TODAY.isoformat() and st["intent"]["state"] == "now",
+          "the admin sees 时间推进 done today, 设计意向 now")
+    check(st["intent"]["due"] == day(40 - 60) and st["intent"]["rush"], "设计意向 of a wedding 40 days away: by 出图's day (gone: 加急)")
+    far = schedule_api.steps_of(schedule_api.load_config(runtime), {"date": day(300), "stage": "intent", "done": {"sign": day(-3), "plan": TODAY.isoformat()}}, TODAY)
+    fi = {s["id"]: s for s in far}["intent"]
+    check(fi["remind"] == schedule_api.add_days(TODAY, 7, True).isoformat() and fi["due"] == schedule_api.add_days(TODAY, 30, True).isoformat()
+          and not fi["late"], "设计意向 of a far wedding: 7 to 30 working days after 时间推进")
+    check(any(h["do"] == "advance" and h["who"] == "阿美" for h in j["booking"]["history"]), "the booking's history says amy did it")
+    code, j = site.s(cat, "advance", {"id": w1, "from": "plan"})
+    check(code == 409 and j["booking"]["stage"] == "intent", "a second move from 时间推进 is told it already moved (%s)" % code)
+    code, j = site.s(amy, "advance", {"id": w1, "from": "intent"})
+    check(code == 200 and j["booking"]["stage"] == "direction" and "确认方向" in j["what"], "设计意向 done: the booking stops at 确认方向")
+    code, j = site.s(amy, "advance", {"q": "测试甲", "to": "定稿&报价确认"})
+    check(code == 200 and j["booking"]["stage"] == "final", "by name: 推进到定稿&报价确认")
+    code, j = site.s(amy, "advance", {"id": w1, "to": "intent"})
+    check(code == 400, "going back needs back: true")
+    code, j = site.s(amy, "advance", {"id": w1, "to": "draft", "back": True})
+    st = {s["id"]: s for s in j["booking"]["steps"]}
+    check(code == 200 and j["booking"]["stage"] == "draft" and st["draft"]["done_at"] is None and st["direction"]["state"] == "done",
+          "back to 出图&报价: later steps undone, earlier kept")
+
+    # Steps due (w2: the wedding in 5 days, signed 20 days ago, still at 时间推进).
+    code, j = site.s(bob, "get", {"id": w2})
+    st = {s["id"]: s for s in j["booking"]["steps"]}
+    check(st["plan"]["remind"] == day(-17) and st["plan"]["due"] == day(-13) and st["plan"]["late"] and not st["plan"]["rush"],
+          "时间推进: shows up 3 days after signing, late after 7")
+    check(st["draft"]["due"] == day(5 - 60) and st["draft"]["late"] and st["draft"]["rush"], "出图&报价 60 days before; once late: 加急")
+    check(st["intent"]["due"] == day(5 - 60) and st["intent"]["rush"], "设计意向 (时间推进 not done yet): by 出图's day, so 加急 too")
+    check(st["final"]["due"] == day(5 - 45) and st["final"]["late"] and not st["final"]["rush"], "定稿&报价确认 by 45 days before")
+    check(st["make"]["remind"] == day(5 - 45) and st["make"]["due"] == day(5 - 10), "定制: from 45 days before, late after 10 days before")
+    check(st["meeting"]["due"] == day(5 - 3) and not st["meeting"]["late"], "婚前会议 3 days before (the default the user can change)")
+    check(st["setup"]["remind"] == day(4) and st["setup"]["due"] == day(5), "布置: the day before or on the day")
+    check(j["booking"]["rush"], "the booking says 加急")
+    code, j = site.s(bob, "list")
+    due = j["due"]
+    check([x["due"] for x in due] == sorted(x["due"] for x in due) and due and due[0]["late"], "今天要做的: by day, the late ones first")
+    check(not any(x["step"] == "setup" for x in due), "布置 is not listed before the day before")
+    check(any(x["step"] == "meeting" and not x["late"] for x in due), "婚前会议 listed ahead of its day")
+    it = next((x for x in due if x["step"] == "plan"), {})
+    check(it.get("late") and it.get("late_days") == 13 and it.get("who") == ["阿博"], "时间推进 13 days late, with who does it")
+    it = next((x for x in due if x["step"] == "intent"), {})
+    check(it.get("rush") and it.get("assist") and w2 in it.get("assist_text", "") and "测试丙&测试丁" in it["assist_text"]
+          and "_schedule/" in it["assist_text"] and "{" + "title}" not in it["assist_text"], "让助手做: the site's words with the booking filled in")
+    check(not any(x.get("assist") for x in due if x["step"] != "intent"), "让助手做 only where the site gives words")
+    code, j = site.s(bob, "advance", {"id": w2, "to": "make"})
+    code, j = site.s(bob, "list")
+    b2 = j["bookings"][0]
+    check(b2["near"] and not b2["warn"], "at 定制: still near, no longer yellow")
+    check(not any(x["step"] in ("plan", "intent", "direction", "draft", "final") for x in j["due"]), "steps passed are not due any more")
+
+    # 4. Folders.
+    m = json.loads((runtime / "schedule-folders.json").read_text(encoding="utf-8"))
+    names = {b["id"]: b["folder_name"] for b in lx["bookings"]}
+    check(m["root"] == "_schedule" and m["folders"].get(names[w1]) == ["amy", "cat"] and m["folders"].get(names[w2]) == ["bob"],
+          "who opens each folder: the people on it")
+    f1 = company / "_schedule" / names[w1]
+    check(all((f1 / sub).is_dir() for sub in ("设计意向", "出图", "定稿")), "the folder has the steps' subfolders")
+    check(names[w1].startswith(day(40)) and "测试甲&测试乙" in names[w1], "the folder is named by the day and the names")
+    check(la["bookings"][0]["folder"].endswith("/_schedule/" + names[w1]), "the desk gets the folder's path")
+    acts = [json.loads(x).get("action") for x in ledger.read_text(encoding="utf-8").splitlines()]
+    check("secure-folders" in acts, "a change of people runs secure-folders.ps1")
+    board = tickets.Board(runtime / "tickets.json", company)
+    rel1, rel2 = "_schedule/%s/设计意向/a.pdf" % names[w1], "_schedule/%s/出图/b.pdf" % names[w2]
+    who = lambda l: {"login": l, "role": "employee", "dept": "company"}  # noqa: E731
+    check(board.may_read(who("amy"), {}, rel1) and not board.may_read(who("amy"), {}, rel2), "a task card: amy reaches her booking's folder, not bob's")
+    check(board.may_read({"login": "boss", "role": "admin"}, {}, rel2), "an admin reaches every booking's folder")
+
+    # 5. The admin moves people: amy off, bob on.
+    n_before = acts.count("secure-folders")
+    code, j = site.s(boss, "assign", {"id": w1, "team": [{"login": "bob", "role": "lead"}, {"login": "cat", "role": "design"}]})
+    check(code == 200 and j.get("folder_ready") is True, "moved: the answer comes after the folder rights")
+    code, j = site.s(amy, "list")
+    check(j["bookings"] == [] and j["due"] == [], "amy's very next call: the booking is gone")
+    code, j = site.s(amy, "get", {"id": w1})
+    check(code == 404, "and she cannot read it by id")
+    code, j = site.s(bob, "list")
+    check({b["id"] for b in j["bookings"]} == {w1, w2}, "bob sees it at once")
+    m = json.loads((runtime / "schedule-folders.json").read_text(encoding="utf-8"))
+    check(m["folders"][names[w1]] == ["bob", "cat"], "the folder list follows")
+    check(not board.may_read(who("amy"), {}, rel1), "amy's task cards lose the folder too")
+    acts = [json.loads(x).get("action") for x in ledger.read_text(encoding="utf-8").splitlines()]
+    check(acts.count("secure-folders") > n_before, "secure-folders.ps1 ran again")
+
+    # Changes are written down: who, when, what; never a phone's value.
+    code, j = site.s(bob, "update", {"id": w1, "fields": {"phone": "13800000009", "style": "复古"}, "status": "暂定"})
+    check(code == 200 and j["booking"]["status"] == "tentative", "bob changes fields and the status")
+    lines = [json.loads(x) for x in (runtime / "schedule-audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    upd = [x for x in lines if x["do"] == "update"][-1]
+    check(upd["who"] == "bob" and upd["booking"] == w1 and upd["at"][:10] == TODAY.isoformat(), "the audit line: who, when, which")
+    check({c["field"] for c in upd["changes"]} == {"联系电话", "风格", "状态"} and "13800000009" not in json.dumps(upd)
+          and any(c["field"] == "风格" and c["to"] == "复古" for c in upd["changes"]), "what changed; a phone's value is not written")
+    check(any(x["do"] == "assign" and "不再有 阿美" in x["what"] for x in lines), "the audit says who was taken off")
+    log = (root / "logs" / "schedule.log").read_text(encoding="utf-8")
+    check("13800000" not in log and "测试" not in log, "the request log has no names or phones")
+    code, j = site.s(boss, "audit", {"days": 1})
+    check(code == 200 and len(j["lines"]) >= 6, "the admin reads every change")
+    code, j = site.s(bob, "audit", {})
+    check(code == 403, "an employee does not")
+
+    # An employee's own new booking: they are on it; an admin's without people waits in 待分配.
+    code, j = site.s(amy, "create", {"date": day(90), "fields": {"bride": "测试戊", "groom": "测试己"}})
+    w4 = j["booking"]["id"]
+    check(code == 200 and [m["login"] for m in j["booking"]["team"]] == ["amy"] and j["booking"]["stage"] == "follow"
+          and j["booking"]["status"] == "tentative", "amy's new enquiry: she is on it, 有客跟进, 暂定")
+    code, j = site.s(amy, "create", {"date": day(90), "fields": {"bride": "测试戊", "groom": "测试己"}})
+    check(code == 409, "the same booking twice is refused")
+    code, j = site.s(boss, "create", {"date": day(120), "stage": "follow", "fields": {"bride": "测试庚"}})
+    w5 = j["booking"]["id"]
+    code, j = site.s(boss, "get", {"id": w5})
+    st = {s["id"]: s for s in j["booking"]["steps"]}
+    check([k for k, s in st.items() if s.get("open")] == ["follow"] and st["follow"]["remind"] == TODAY.isoformat()
+          and st["follow"]["due"] == day(30) and st["follow"]["due_label"] == "持续跟进", "an enquiry: 持续跟进 for a month, nothing later due")
+    cfg0 = schedule_api.load_config(runtime)
+    for age, shown in ((44, True), (45, False), (58, True)):
+        b = {"date": day(200), "stage": "follow", "done": {}, "created_at": day(-age) + "T10:00:00"}
+        sf = schedule_api.steps_of(cfg0, b, TODAY)[0]
+        check(sf["open"] and not sf["late"] and sf.get("again") and sf["due_label"] == "偶尔跟进" and (sf["remind"] == TODAY.isoformat()) == shown,
+              "past the month: 偶尔跟进 every 14 days, never late (made %d days ago: %s today)" % (age, "shown" if shown else "not"))
+    code, j = site.s(amy, "archive", {"id": w4, "reason": "客人不要了"})
+    check(code == 200 and j["booking"]["archived"], "before signing, the person on it marks 客人不要了")
+    code, j = site.s(cat, "archive", {"id": w1})
+    check(code == 403, "a signed booking: only an admin archives it (%s)" % code)
+    code, j = site.s(amy, "archive", {"id": w4, "archived": False})
+    check(code == 403, "and only an admin brings one back")
+    code, j = site.s(boss, "list")
+    check(j["unassigned"] == [w5], "待分配: the admin's new enquiry, not amy's")
+    code, j = site.s(boss, "archive", {"id": w5})
+    code, j = site.s(boss, "list")
+    check(j["unassigned"] == [], "archived: out of 待分配")
+
+    # The morning report and each person's reminder.
+    code, j = site.post("/company/ext/schedule/daily", {}, "dsh_service_for_the_proof_0001")
+    check(code == 200 and j["title"].startswith("今天到期的婚礼") and any("测试丙&测试丁" in x for x in j["lines"]), "早报: the steps due, with who")
+    code, j = site.post("/company/ext/schedule/daily", {}, "dsh_service_for_the_proof_0001", xff="10.0.0.9")
+    check(code == 403, "早报's door: not through the site's entry")
+    code, j = site.post("/company/ext/schedule/daily", {}, bob)
+    check(code == 403, "早报's door: not with a person's token")
+    cfg = schedule_api.load_config(runtime)
+    ppl = {l: {"login": l, "name": n, "status": "active"} for l, _, n in
+           [("boss", 0, "老板"), ("amy", 0, "阿美"), ("bob", 0, "阿博"), ("cat", 0, "小猫"), ("dan", 0, "老丹")]}
+    rem = schedule_api.reminders(cfg, runtime, ppl)
+    check(set(rem) <= {"bob", "cat"} and "bob" in rem and "测试甲&测试乙" in rem["bob"] and "已过" in rem["bob"], "reminders: each person their own steps due")
+    check("加急" in rem["bob"], "reminders say 加急")
+
+    # 已收中期款: ticked on the booking by the people on it.
+    code, j = site.s(bob, "check", {"id": w1, "check": "已收中期款"})
+    ck = {c["id"]: c for c in j["booking"]["checks"]}
+    check(code == 200 and ck["mid_paid"]["on"] and ck["mid_paid"]["by"] == "阿博" and ck["mid_paid"]["at"] == TODAY.isoformat(), "bob ticks 已收中期款")
+    code, j = site.s(cat, "get", {"id": w1})
+    check(any(c["id"] == "mid_paid" and c["on"] for c in j["booking"]["checks"]) and any(h["do"] == "check" and h["who"] == "阿博" for h in j["booking"]["history"]),
+          "cat sees it, and who ticked it")
+    code, j = site.s(amy, "check", {"id": w1, "check": "mid_paid"})
+    check(code == 404, "someone not on the booking cannot")
+    code, j = site.s(bob, "check", {"id": w1, "check": "乱写"})
+    check(code == 400, "an unknown check is refused")
+    code, j = site.s(bob, "check", {"id": w1, "check": "mid_paid", "on": False})
+    check(code == 200 and not any(c["on"] for c in j["booking"]["checks"]), "and untick it")
+
+    # The numbers an admin changes (settings).
+    code, j = site.s(amy, "settings", {})
+    check(code == 403, "only an admin reads or changes the time limits")
+    code, j = site.s(boss, "settings", {})
+    sd = {x["id"]: x for x in j["stages"]}
+    check(code == 200 and sd["make"]["due"]["remind"] == -45 and not sd["make"]["changed"] and any(a["id"] == "start" for a in j["anchors"]),
+          "settings: each step's due and where it can count from")
+    code, j = site.s(boss, "settings", {"due": {"婚前会议": {"from": "date", "days": -5, "remind": -12}}})
+    check(code == 200 and {x["id"]: x for x in j["stages"]}["meeting"]["changed"], "the admin moves 婚前会议 to 5 days before")
+    code, j = site.s(bob, "get", {"id": w2})
+    sm = {s["id"]: s for s in j["booking"]["steps"]}["meeting"]
+    check(sm["due"] == day(0) and sm["remind"] == day(-7), "every booking follows at once")
+    for bad_due, why in (({"from": "date", "days": -10, "remind": -3}, "reminder after late"), ({"from": "setup", "days": 1}, "a later step to count from"),
+                         ({"from": "date", "days": "x"}, "not a number"), ({"from": "date"}, "no days")):
+        code, j = site.s(boss, "settings", {"due": {"meeting": bad_due}})
+        check(code == 400, "settings refuse %s (%s)" % (why, code))
+    code, j = site.s(boss, "settings", {"due": {"meeting": "default"}})
+    check(code == 200 and not {x["id"]: x for x in j["stages"]}["meeting"]["changed"], "back to the default")
+    lines = [json.loads(x) for x in (runtime / "schedule-audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    check(sum(1 for x in lines if x["do"] == "settings" and x["who"] == "boss") == 2, "the audit has who changed the time limits")
+    check(schedule_api.add_days(date(2026, 12, 4), 1, True) == date(2026, 12, 7) and schedule_api.add_days(date(2026, 12, 7), -1, True) == date(2026, 12, 4),
+          "working days skip the weekend")
+    check("amy" not in rem, "no reminder about a booking one is no longer on")
+
+    # Import: a table exported as CSV (made-up rows).
+    csv_text = ("档期表,,,,\n日期,新娘,新郎,场地,状态\n"
+                "%d/3/8,测试一,测试二,花园,\n" % (TODAY.year + 1) +
+                "3月9日,测试三,测试四,酒店,暂定\n"
+                "%s,测试五,测试六,教堂,\n" % day(-30) +
+                "下周,测试七,测试八,,\n,,,,\n")
+    code, j = site.s(amy, "import", {"csv": csv_text})
+    check(code == 403, "only an admin imports")
+    code, j = site.s(boss, "import", {"csv": csv_text, "dry": True, "year": TODAY.year + 1})
+    check(code == 200 and j["dry"] and j["new"] == 3 and j["tentative"] == 1 and len(j["bad"]) == 1, "a dry run: 3 new, 1 暂定, 1 bad date (%s)" % json.dumps({k: j.get(k) for k in ("new", "tentative", "bad", "error")}, ensure_ascii=False))
+    check(j["no_year"] == 1 and j["year"] == TODAY.year + 1, "a dry run says how many dates had no year, and which year they were given")
+    code, j = site.s(boss, "list")
+    n0 = len(j["bookings"])
+    code, j = site.s(boss, "import", {"csv": csv_text, "year": TODAY.year + 1})
+    pv = {p["title"]: p for p in j["preview"]}
+    check(code == 200 and j["new"] == 3 and pv["测试五&测试六"]["stage"] == "完成" and pv["测试一&测试二"]["stage"] == "时间推进"
+          and pv["测试三&测试四"]["status"] == "暂定" and pv["测试三&测试四"]["stage"] == "签单", "imported: past ones 完成, signed ones at 时间推进, 暂定 kept")
+    code, j = site.s(boss, "list")
+    check(len(j["bookings"]) == n0 + 3 and len(j["unassigned"]) == 2, "the coming imported bookings wait in 待分配")
+    code, j = site.s(boss, "import", {"csv": csv_text, "year": TODAY.year + 1})
+    check(j["new"] == 0 and j["existing"] == 3, "importing again adds nothing")
+    staged = ("日期,新娘,新郎,阶段\n%d/5/1,测试九,测试十,持续跟进\n%d/5/2,测试十一,测试十二,随便写\n%d/5/3,测试十三,测试十四,定稿&报价确认\n"
+              % (TODAY.year + 1, TODAY.year + 1, TODAY.year + 1))
+    code, j = site.s(boss, "import", {"csv": staged, "dry": True})
+    pv = {p["title"]: p for p in j.get("preview", [])}
+    check(code == 200 and j["new"] == 2 and pv["测试九&测试十"]["stage"] == "有客跟进" and pv["测试十三&测试十四"]["stage"] == "定稿&报价确认"
+          and [b["why"] for b in j["bad"]] == ["阶段看不懂：随便写"], "a 阶段 column: a step's name or its due name; one it can't read is listed, not guessed")
+    # The people by the role columns (a login or a name on the roster), the signing day.
+    teamed = ("DATE,NAME-新娘,NAME-新郎,PLACE,狀態,策划,设计,執行,签单日期\n"
+              "%s,测试子,测试丑,花园,出意向,阿美(主),CAT,某某人/bob,%s\n" % (day(100), day(-6)) +
+              "%s,,,湖边草坪,等意向,,,,\n%s,,,,,,,,\n" % (day(101), day(102)))
+    code, j = site.s(boss, "import", {"csv": teamed, "dry": True})
+    check(j.get("no_name") == 1 and any(x["title"] == "湖边草坪（没写名字）" for x in j["preview"]) and [b["why"] for b in j["bad"]] == ["没有名字"],
+          "a row with the place but no names is kept by its place (and said so); one with neither is not")
+    j["preview"] = [x for x in j["preview"] if x["title"] != "湖边草坪（没写名字）"]
+    check(code == 200 and j["new"] == 2 and j["assigned"] == 1 and j["people_unknown"] == ["某某人"]
+          and j["preview"][0]["team"] == "阿美（策划）、小猫（设计）、阿博（执行）", "the role columns: on the roster by name or login (any case, a note in brackets dropped); one it does not have is listed")
+    code, j = site.s(boss, "import", {"csv": teamed})
+    check(code == 200 and j.get("folder_ready") is True, "imported with people: the folder rights are made before the answer")
+    code, j = site.s(amy, "find", {"q": "测试子"})
+    b6 = (j.get("bookings") or [{}])[0]
+    st = {s["id"]: s for s in b6.get("steps", [])}
+    check(b6.get("fields", {}).get("note") == "出意向" and st.get("sign", {}).get("done_at") == day(-6) and st.get("plan", {}).get("due") == day(1),
+          "amy sees it at once; 狀態 kept as 进度备注; 时间推进 counted from the signing day")
+    m = json.loads((runtime / "schedule-folders.json").read_text(encoding="utf-8"))
+    check(m["folders"].get(b6.get("folder_name")) == ["amy", "bob", "cat"], "the folder list has the imported booking's people")
+    check(schedule_api.parse_day("2026年12月20日") == "2026-12-20" and schedule_api.parse_day("12/20/26") == "2026-12-20"
+          and schedule_api.parse_day("12.20", 2027) == "2027-12-20" and schedule_api.parse_day("2026-2-30") is None, "dates as tables write them")
+
+
+if __name__ == "__main__":
+    main()

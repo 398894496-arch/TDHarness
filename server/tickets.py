@@ -269,6 +269,14 @@ class Board:
                 return False
         if top == "_handbook" and len(parts) > 2 and parts[1] != "_company":
             return parts[1] == who.get("dept")
+        # company-schedule-v1: a booking's folder opens to the people on it only (runtime/schedule-folders.json, the
+        # list secure-folders.ps1 writes into NTFS; the runtime folder is beside the tickets file).
+        try:
+            m = json.loads((self.path.parent / "schedule-folders.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            m = None
+        if isinstance(m, dict) and top == str(m.get("root") or "_schedule"):
+            return len(parts) < 2 or who.get("login") in ((m.get("folders") or {}).get(parts[1]) or [])
         if top == "_control" and len(parts) > 2 and parts[1] == "tickets":
             try:
                 return self.can_see(who, self.find(self.load()["tickets"], parts[2]))
