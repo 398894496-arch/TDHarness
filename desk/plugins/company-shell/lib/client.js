@@ -4451,6 +4451,7 @@ window.__ModuleLoader__.load({
 			"  font: 500 12.5px " + FONT + "; cursor: pointer; } .cs-sc-btn:hover { border-color: var(--look-accent); color: var(--look-accent); }",
 			".cs-sc-btn.is-main { background: var(--look-accent); color: #fff; border-color: transparent; } .cs-sc-btn.is-main:hover { color: #fff; filter: brightness(1.08); }",
 			".cs-sc-btn:disabled { opacity: .5; cursor: default; }",
+			"select.cs-sc-btn.cs-sc-jump { padding: 0 8px; max-width: 150px; }",
 			".cs-sc-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 6px; border: 0; border-top: 1px solid var(--look-soft); background: transparent;",
 			"  color: var(--look-ink); font: 14px " + FONT + "; text-align: left; cursor: pointer; border-radius: 10px; }",
 			".cs-sc-row:first-of-type { border-top: 0; } .cs-sc-row:hover { background: var(--look-soft); }",
@@ -4842,6 +4843,19 @@ window.__ModuleLoader__.load({
 				React.createElement("div", { className: "cs-sc-acts" },
 					next && b.can_edit ? React.createElement("button", { type: "button", className: "cs-sc-btn is-main", disabled: busyHook[0],
 						onClick: function () { run("advance", { from: b.stage }, function (j) { return j.what; }); } }, "「" + b.stage_name + "」做完 → " + next.name) : null,
+					// 改到某一步 (the user, 2026-12-03, 「加上」): an imported booking that is really further on is put right in one go.
+					// Forward, the steps passed count as done with their days not known; back, as 退回.
+					b.can_edit ? React.createElement("select", { className: "cs-sc-btn cs-sc-jump", value: "", disabled: busyHook[0], "aria-label": "改到某一步",
+						onChange: function (e) {
+							const to = e.target.value;
+							const i = stages.findIndex(function (x) { return x.id === to; });
+							if (i < 0 || i === cur) return;
+							const ask = i > cur ? "直接改到「" + stages[i].name + "」？前面没做的步骤记为做完（日期不知道）。"
+								: "改回「" + stages[i].name + "」？它和后面步骤的完成记录会清掉。";
+							if (window.confirm(ask)) run("advance", { to: to, jump: true }, function (j) { return j.what; });
+						} },
+						React.createElement("option", { value: "" }, "改到某一步…"),
+						stages.map(function (s, i) { return React.createElement("option", { key: s.id, value: s.id, disabled: i === cur }, s.name + (i === cur ? "（现在）" : "")); })) : null,
 					b.assist_text ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { schedAsk(b.assist_text); } }, "让助手做「" + b.stage_name + "」") : null,
 					React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { schedOpenFolder(b); } }, "打开文件夹")),
 				React.createElement("ul", { className: "cs-sc-steps" }, b.steps.map(function (s) {
