@@ -40,6 +40,7 @@ import erp_sso  # noqa: E402
 import erp_data  # noqa: E402
 import mail_api  # noqa: E402
 import library_api  # noqa: E402
+import upscale_sr  # noqa: E402
 import kb_organize  # noqa: E402
 import old_attachments  # noqa: E402
 import drawing_watch  # noqa: E402
@@ -2057,17 +2058,40 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/company/ext/library/img/"):
             self._library_img(path[len("/company/ext/library/img/"):].strip("/"))
             return
+        if path.startswith("/company/ext/upscale/img/"):
+            self._upscale_img(path[len("/company/ext/upscale/img/"):].strip("/"))
+            return
         self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
 
     def _library_img(self, item_id: str) -> None:
-        """company-library-v1: one 素材库 picture (s=t small, f the cleaned full one) for a signed-in person."""
+        """company-library-v1: one 素材库 picture (s=t small, f the cleaned full one, o as it came in) for a signed-in person."""
         login = login_from_token(self._token())
         row = person(login) if login else None
         if not row or row.get("status", "active") != "active":
             self._send(*json_bytes({"ok": False, "error": "bad-token"}, 401))
             return
         size = (parse_qs(urlparse(self.path).query).get("s") or ["t"])[0]
-        f = library_api.image_file(ROOT / "company", item_id.replace(".jpg", ""), "f" if size == "f" else "t")
+        f = library_api.image_file(ROOT / "company", item_id.replace(".jpg", ""), size if size in ("f", "o") else "t")
+        if not f:
+            self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
+            return
+        data = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", library_api.IMG_TYPES.get(f.suffix.lower(), "image/jpeg"))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _upscale_img(self, job: str) -> None:
+        """company-upscale-v1: a picture the 超分 button upscaled, for the person who asked (or an admin)."""
+        login = login_from_token(self._token())
+        row = person(login) if login else None
+        if not row or row.get("status", "active") != "active":
+            self._send(*json_bytes({"ok": False, "error": "bad-token"}, 401))
+            return
+        admin = str(row.get("role") or "") in ("admin", "director")
+        f = upscale_sr.image_file(TOKEN_STORE.parent, job.replace(".jpg", ""), login, admin)
         if not f:
             self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
             return
@@ -2226,6 +2250,21 @@ class Handler(BaseHTTPRequestHandler):
             route = path[len("/company/ext/library/"):].strip("/")
             status, body = library_api.handle(route, payload, row, TOKEN_STORE.parent, ROOT / "company")
             library_log(login, route, payload, status, body)
+            self._send(*json_bytes(body, status))
+            return
+        if path.startswith("/company/ext/upscale/"):
+            # company-upscale-v1: the 超分 button on any picture in a desk (server/upscale_sr.py, the site's graphics card).
+            login = login_from_token(self._token())
+            row = person(login) if login else None
+            if not row or row.get("status", "active") != "active":
+                self._send(*json_bytes({"ok": False, "error": "bad-token"}, 401))
+                return
+            row = dict(row)
+            row["login"] = login
+            route = path[len("/company/ext/upscale/"):].strip("/")
+            status, body = upscale_sr.handle(route, payload, row, TOKEN_STORE.parent)
+            if route == "run":
+                library_log(login, "upscale", {}, status, body)
             self._send(*json_bytes(body, status))
             return
         if path.startswith("/company/ext/chat/"):
