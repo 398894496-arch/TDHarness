@@ -1716,6 +1716,14 @@ function packModule(name) {
 function serverDeskOpencli() {
 	return !!String(process.env.TDH_DESK_HUB || "").trim() && existsSync(path.join(deskInstallDir(), "opencli-remote.js"));
 }
+// company-opencli-once-v1: whose browser connection it is (this site and the person signed in), as the relay names it.
+function deskOpencliAccount() {
+	const who = loginNameFile();
+	if (!who) return "";
+	let host = "";
+	try { host = new URL(siteBase()).hostname.toLowerCase(); } catch { host = ""; }
+	return host + "/" + who;
+}
 // The person's own computer, through the hub and their relay: that computer's browser connection (opencli-local.js
 // status()), or { state: "no-relay" } when their TDH is not open there.
 async function remoteOpencliStatus() {
@@ -1875,6 +1883,12 @@ export async function runOpencliAction(args) {
 		if (st.state === "connected") return { ...base, ok: true, status: "doctor-ok", hint: "下载（<site> download … --output <公司盘上的文件夹>）直接写服务器上的路径：图片在他电脑上下载后交回这里写进去。" };
 		if (st.state === "no-relay") return { ...base, ok: false, status: "no-relay", hint: st.hint || "你电脑上的 TDH 没开，用不了你的浏览器。" };
 		if (st.state === "no-opencli") return { ...base, ok: false, status: "no-opencli", hint: "你电脑上的 TDH 还没带 OpenCLI：先把 TDH 更新到最新版（重开时会提示更新）。" };
+		// company-opencli-once-v1: Chrome not open is not 「not installed」, and a computer connected before needs no install.
+		if (st.state === "chrome-closed") return { ...base, ok: false, status: "chrome-closed", known: !!st.known,
+			hint: "他电脑上的 Chrome 没开着（扩展" + (st.known ? "以前装好、连上过" : "装没装还不知道") + "）。请他打开 Chrome，开着就会自动连上，不用重装；打开后再调用一次 action=doctor。" };
+		if (st.state === "extension-missing" && st.known) return { ...base, ok: false, status: "extension-off", known: true, extensionDir: st.extensionDir || "",
+			hint: "这台电脑以前连上过，不要带他重装。请他在 Chrome 打开 chrome://extensions，确认 OpenCLI 开关开着，点它右下角的刷新按钮；或者关掉 Chrome 再打开。然后再调用一次 action=doctor。都不行再问他扩展是不是被删了，删了才按 guide 重装。",
+			guide: opencliInstallGuide(st.extensionDir, st.platform) };
 		if (st.state === "extension-outdated") {
 			return { ...base, ok: false, status: "extension-outdated", extensionDir: st.extensionDir || "",
 				guide: ["用 Chrome 打开地址 chrome://extensions（Edge 是 edge://extensions）", "找到 OpenCLI，点它右下角的刷新按钮（圆形箭头）", "刷新后告诉我「好了」"],
@@ -1911,6 +1925,13 @@ export async function runOpencliAction(args) {
 			// The one step a person has to do: put the bridge into their own browser. company-opencli-local-v1: from a
 			// folder they can find (~/TDH浏览器扩展/opencli, opencli-local.js), not the one inside the app.
 			const lm = packModule("opencli-local.js");
+			// company-opencli-once-v1: Chrome not open, or a computer connected before: no install.
+			let known = false;
+			try { known = !!(lm && lm.wasConnected && lm.wasConnected(deskOpencliAccount())); } catch {}
+			if (lm && lm.chromeRunning && lm.chromeRunning() === false && lm.chromePath()) {
+				return { ok: false, status: "chrome-closed", bin, known, marker: "company-opencli-host-v1",
+					hint: "这台电脑的 Chrome 没开着。请用户打开 Chrome，开着就会自动连上，不用重装；打开后再调用一次 action=doctor。" };
+			}
 			let ext = "";
 			try { ext = lm ? lm.extensionHome().dir : ""; } catch { ext = ""; }
 			if (!ext) ext = opencliExtensionDir();
@@ -1922,7 +1943,9 @@ export async function runOpencliAction(args) {
 				marker: "company-opencli-host-v1",
 				extensionDir: ext,
 				guide: opencliInstallGuide(ext, process.platform),
-				hint: "带用户一步一步装：每次只说一步，等用户回复做完了再说下一步。装好后再调用一次 action=doctor 确认连上。还连不上就请用户在扩展列表里点 OpenCLI 的刷新按钮，或关掉浏览器再打开。不要让用户把密码告诉你，网站登录由用户自己在浏览器里完成。",
+				known,
+				hint: (known ? "这台电脑以前连上过，先别带他重装：请他在 chrome://extensions 确认 OpenCLI 开关开着、点它的刷新按钮，再 doctor 一次；还不行再问扩展是不是被删了。" : "") +
+					"带用户一步一步装：每次只说一步，等用户回复做完了再说下一步。装好后再调用一次 action=doctor 确认连上。还连不上就请用户在扩展列表里点 OpenCLI 的刷新按钮，或关掉浏览器再打开。不要让用户把密码告诉你，网站登录由用户自己在浏览器里完成。",
 			};
 		}
 		const good = dd ? !!(dd.connectivity && dd.connectivity.ok) || dd.extensionConnected === true : r.status === 0;
@@ -3485,7 +3508,7 @@ export function apply(ctx) {
 	registerOpencliTool(ctx);
 	// company-chrome-only-v1: a desk on this computer without Chrome fetches it at start (the user: 「新用户默认下载chrome」).
 	if (!serverDeskOpencli() && !process.env.TDH_SERVER_DESK) {
-		try { const lm = packModule("opencli-local.js"); if (lm) lm.ensureChromeAtStart(); } catch {}
+		try { const lm = packModule("opencli-local.js"); if (lm) { lm.ensureChromeAtStart(); if (lm.warm) lm.warm(); } } catch {}
 	}
 	// watch_video (Grok only) and the shop tools (shop_recipe, shop_write) are not registered
 	// (2026-11-18): every tool is sent with every request, and these were dead weight.
@@ -3590,11 +3613,15 @@ export function apply(ctx) {
 				let n = 0;
 				for await (const x of req) { n += x.length; if (n > 4096) return send(413, { ok: false }); parts.push(x); }
 				let op = "";
-				try { op = String(JSON.parse(Buffer.concat(parts).toString("utf8") || "{}").op || ""); } catch {}
+				let page = "";
+				try { const b = JSON.parse(Buffer.concat(parts).toString("utf8") || "{}"); op = String(b.op || ""); page = String(b.account || ""); } catch {}
 				const lm = packModule("opencli-local.js");
 				if (!lm) return send(200, { ok: false, state: "no-opencli", where: "desk" });
+				const account = deskOpencliAccount() || page;
 				try {
-					if (op === "status") return send(200, Object.assign({ where: "desk" }, await lm.status()));
+					if (op === "status") return send(200, Object.assign({ where: "desk" }, await lm.status({ account })));
+					// company-opencli-once-v1: 「重试」 on the one-line notice.
+					if (op === "reconnect" && lm.reconnect) return send(200, Object.assign({ where: "desk" }, await lm.reconnect({ account })));
 					if (op === "reveal") return send(200, lm.reveal());
 					if (op === "install-chrome") return send(200, lm.installChrome({ force: true }));
 				} catch (e) {

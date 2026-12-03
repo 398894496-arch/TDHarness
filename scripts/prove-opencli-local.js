@@ -43,7 +43,9 @@ fs.mkdirSync(ext);
 fs.writeFileSync(path.join(ext, "manifest.json"), JSON.stringify({ name: "OpenCLI", version: "1.0.27" }));
 fs.writeFileSync(path.join(ext, "background.js"), "// v27");
 const home = path.join(tmp, "home");
-Object.assign(process.env, { TDH_OPENCLI_MAIN: path.join(pkg, "dist", "src", "main.js"), TDH_OPENCLI_EXT: ext, TDH_OPENCLI_HOME: home });
+Object.assign(process.env, { TDH_OPENCLI_MAIN: path.join(pkg, "dist", "src", "main.js"), TDH_OPENCLI_EXT: ext, TDH_OPENCLI_HOME: home,
+  // company-opencli-once-v1: not this computer's own Chrome and bridge (scripts/prove-opencli-once.mjs proves those parts).
+  TDH_CHROME_RUNNING: "1", TDH_OPENCLI_DAEMON: "http://127.0.0.1:9", TDH_DEVICE_ID: "proof" });
 const L = require(path.join(ROOT, "desk", "pack", "common", "opencli-local.js"));
 
 (async () => {

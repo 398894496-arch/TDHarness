@@ -532,6 +532,10 @@ window.__ModuleLoader__.load({
 			".cs-browser-btn.is-main { background: var(--look-accent); border-color: transparent; color: #fff; }",
 			".cs-browser-btn:disabled { opacity: .55; cursor: default; }",
 			".cs-browser-ok { margin: 0 0 12px; text-align: center; font-size: 12px; color: var(--look-ink3); }",
+			// company-opencli-once-v1: a computer connected before: one quiet line, not the steps.
+			".cs-browser-line { margin: 0 0 10px; text-align: center; font-size: 12px; line-height: 1.5; color: var(--look-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",
+			".cs-browser-link { border: 0; background: none; padding: 0; margin: 0; color: var(--look-accent); font: inherit; cursor: pointer; }",
+			".cs-browser-link:disabled { color: var(--look-ink3); cursor: default; }",
 			".cs-today-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 2px; border: 0; border-top: 1px solid var(--look-soft); background: transparent;",
 			"  color: var(--look-ink); font: 400 14px/1.4 " + FONT + "; text-align: left; cursor: pointer; }",
 			".cs-today-row:first-of-type { border-top: 0; }",
@@ -4305,8 +4309,17 @@ window.__ModuleLoader__.load({
 		// the company server runs, this computer's relay (same address: /company/opencli/local) — shows the steps until
 		// it is connected, then a quiet line. Checked when 今天 opens, when the window comes back, and on 重新检查.
 		let browserSeen = { at: 0, st: null };
+		// company-opencli-once-v1 (the user, 2026-12-03: 「opencli一个账号一台电脑能不能不要反复提示」): the computer keeps
+		// whether this account was connected on it (opencli-local.js, ~/TDH浏览器扩展/.connected.json) and says so as
+		// `known`; once known, a lost connection is one quiet line 「浏览器暂时没连上 · 重试」, retried by itself a few
+		// times. The page keeps the same fact too, for when the computer cannot be asked at all.
+		const BROWSER_RETRY_MS = [10000, 30000, 60000, 120000, 300000];
+		let browserRetry = { n: 0, failed: false };
+		function browserKnownKey() { return "tdh.browser.known." + (deskLogin() || "-"); }
+		function browserKnownHere() { try { return window.localStorage.getItem(browserKnownKey()) === "1"; } catch (err) { return false; } }
+		function browserKnownKeep() { try { window.localStorage.setItem(browserKnownKey(), "1"); } catch (err) {} }
 		function browserAsk(op) {
-			return fetch("/company/opencli/local", { method: "POST", headers: { "Content-Type": "application/json", "X-TDH-Local": "1" }, body: JSON.stringify({ op: op }) })
+			return fetch("/company/opencli/local", { method: "POST", headers: { "Content-Type": "application/json", "X-TDH-Local": "1" }, body: JSON.stringify({ op: op, account: deskLogin() }) })
 				.then(function (r) { return r.ok ? r.json() : { ok: false, state: "error" }; }, function () { return { ok: false, state: "error" }; });
 		}
 		function copyText(text) {
@@ -4347,10 +4360,15 @@ window.__ModuleLoader__.load({
 		function BrowserCard() {
 			const stHook = React.useState(browserSeen.st);
 			const busyHook = React.useState(false);
+			const stepsHook = React.useState(false);
 			const st = stHook[0];
-			const check = React.useCallback(function () {
+			const check = React.useCallback(function (op) {
 				busyHook[1](true);
-				return browserAsk("status").then(function (j) { browserSeen = { at: Date.now(), st: j }; stHook[1](j); busyHook[1](false); return j; });
+				return browserAsk(op || "status").then(function (j) {
+					if (j && (j.known || j.state === "connected" || j.state === "extension-outdated")) browserKnownKeep();
+					if (j && j.state === "connected") browserRetry = { n: 0, failed: false };
+					browserSeen = { at: Date.now(), st: j }; stHook[1](j); busyHook[1](false); return j;
+				});
 			}, []);
 			React.useEffect(function () {
 				if (!browserSeen.st || Date.now() - browserSeen.at > 5 * 60 * 1000) check();
@@ -4363,9 +4381,43 @@ window.__ModuleLoader__.load({
 				const t = setTimeout(check, 20000);
 				return function () { clearTimeout(t); };
 			}, [st]);
+			const known = !!(st && (st.known || browserKnownHere()));
+			const quiet = !!(st && known && !stepsHook[0] && st.state !== "connected" && st.chrome !== false && st.state !== "relay-old" && st.state !== "no-opencli");
+			// company-opencli-once-v1: a known computer not connected: ask again by itself a few times, quietly.
+			React.useEffect(function () {
+				if (!quiet || st.state === "extension-outdated" || browserRetry.n >= BROWSER_RETRY_MS.length) return undefined;
+				const t = setTimeout(function () { browserRetry.n += 1; check(); }, BROWSER_RETRY_MS[browserRetry.n]);
+				return function () { clearTimeout(t); };
+			}, [st, quiet]);
 			if (PHONE) return null;
 			if (!st) return React.createElement("p", { className: "cs-browser-ok" }, busyHook[0] ? "正在检查浏览器连接…" : "");
 			if (st.state === "connected") return React.createElement("p", { className: "cs-browser-ok" }, "浏览器已连接：助手能用你的 Chrome 上网站查资料");
+			if (quiet) {
+				const outdated = st.state === "extension-outdated";
+				const why = outdated ? "TDH 更新带来了新版浏览器扩展：在 chrome://extensions 点 OpenCLI 的刷新按钮"
+					: st.state === "chrome-closed" ? "Chrome 没开着：点「重试」会在后台打开 Chrome，开着就会自动连上，不用重装"
+						: st.state === "error" ? "这次没查到这台电脑的浏览器状态，过一会儿会自己再试"
+							: "Chrome 开着，但 OpenCLI 扩展没连上（可能被关掉了）：点「重试」再连一次";
+				const link = function (label, onClick) {
+					return React.createElement("button", { type: "button", className: "cs-browser-link", disabled: busyHook[0], onClick: onClick }, label);
+				};
+				const retry = function () {
+					check("reconnect").then(function (j) {
+						if (j && j.state === "connected") { csToast("浏览器连上了"); return; }
+						if (j && j.state === "chrome-closed") { csToast("Chrome 没打开，打开 Chrome 后会自动连上"); return; }
+						browserRetry.failed = true;
+						csToast(j && j.chromeStarted ? "已打开 Chrome，扩展还没连上：到 chrome://extensions 看看 OpenCLI 开关是不是开着" : "还没连上：到 chrome://extensions 看看 OpenCLI 开关是不是开着，点一下它的刷新按钮");
+					});
+				};
+				return React.createElement("p", { className: "cs-browser-line", title: why },
+					outdated ? "浏览器扩展有新版" : "浏览器暂时没连上", " · ",
+					outdated ? link("怎么刷新", function () { stepsHook[1](true); }) : link(busyHook[0] ? "正在重连…" : "重试", retry),
+					!outdated && browserRetry.failed ? React.createElement(React.Fragment, null, " · ", link("安装步骤", function () { stepsHook[1](true); })) : null);
+			}
+			// Declared before the 「先装 Chrome」 branch uses it (it was below it: a computer without Chrome threw here).
+			const btn = function (label, onClick, main) {
+				return React.createElement("button", { type: "button", className: "cs-browser-btn" + (main ? " is-main" : ""), disabled: busyHook[0], onClick: onClick }, label);
+			};
 			// company-chrome-only-v1: no Chrome yet: that comes first (it is being installed already at start).
 			if (st.chrome === false) {
 				const inst = st.chromeInstall;
@@ -4384,11 +4436,8 @@ window.__ModuleLoader__.load({
 			}
 			const win = st.platform === "win32";
 			const dir = st.extensionDir || (win ? "%USERPROFILE%\\TDH浏览器扩展\\opencli" : "~/TDH浏览器扩展/opencli");
-			const btn = function (label, onClick, main) {
-				return React.createElement("button", { type: "button", className: "cs-browser-btn" + (main ? " is-main" : ""), disabled: busyHook[0], onClick: onClick }, label);
-			};
 			const copyBtn = btn("复制扩展页地址", function () { copyText("chrome://extensions").then(function (ok) { csToast(ok ? "已复制，到 Chrome 地址栏粘贴后回车" : "没复制上，请手动输入 chrome://extensions"); }); });
-			const recheck = btn(busyHook[0] ? "检查中…" : "重新检查", function () { check().then(function (j) { csToast(j && j.state === "connected" ? "浏览器连上了" : "还没连上，按上面的步骤再看看"); }); }, true);
+			const recheck = btn(busyHook[0] ? "检查中…" : "重新检查", function () { check(st.state === "chrome-closed" ? "reconnect" : "status").then(function (j) { csToast(j && j.state === "connected" ? "浏览器连上了" : "还没连上，按上面的步骤再看看"); }); }, true);
 			if (st.state === "relay-old" || st.state === "error") {
 				return React.createElement("section", { className: "cs-today-card cs-browser" },
 					React.createElement("h3", null, "连接浏览器", React.createElement("small", null, st.state === "relay-old" ? "要先更新" : "没查到")),
@@ -4414,6 +4463,8 @@ window.__ModuleLoader__.load({
 			return React.createElement("section", { className: "cs-today-card cs-browser" },
 				React.createElement("h3", null, "连接浏览器", React.createElement("small", null, "还没连上")),
 				React.createElement("p", null, "连上以后，助手能用你自己的 Chrome（你已经登录的小红书、Instagram 等）帮你查资料。每台电脑只要装一次。"),
+				// company-opencli-once-v1: Chrome is not open — perhaps all that is missing.
+				st.state === "chrome-closed" ? React.createElement("p", null, React.createElement("b", null, "Chrome 现在没开着。"), "已经装过扩展的话，打开 Chrome（或点「重新检查」）就会自动连上，不用再装。") : null,
 				// The easy way first, for people who rarely touch settings: the store page, one 「添加至 Chrome」. Most computers
 				// here cannot open the store; for them the four steps below.
 				// Someone whose extension is already there (only the bridge behind it restarted, after an update): the
