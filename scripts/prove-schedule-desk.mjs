@@ -11,6 +11,10 @@
 //   words; 找客户 by name; amy opens her booking and moves a step: cat, on the same booking, has it on his page within
 //   one poll; the admin moves amy off and bob on in the booking's sheet: amy's page drops it, bob's shows it;
 //   打开文件夹 asks this computer's relay for the booking's folder; a site without 档期 keeps the 今天 it had.
+// The booking's card (company-schedule-card-v2): opened, it is the column's whole page (the list is not drawn under it)
+// and 返回 puts the list back where it was; red only for the step it is at when late; the empty fields on one line;
+// its style uses the skin's colours (--look-*) only; one chip per person with all their roles; no names: the place
+// and the site's 补… link into the fields; 改到… puts a booking at any step.
 // Prints SCHEDULE_DESK_PROVE_OK=1.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -111,6 +115,7 @@ try {
 		const seen = [];
 		w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
 		w.confirm = () => true;
+		Object.defineProperty(w.HTMLElement.prototype, "scrollTop", { configurable: true, get() { return this.__top || 0; }, set(v) { this.__top = v; } });
 		w.fetch = async (u, opt) => {
 			const body = opt && opt.body ? JSON.parse(opt.body) : {};
 			seen.push({ u: String(u), body, headers: (opt && opt.headers) || {} });
@@ -186,18 +191,29 @@ try {
 
 	// amy moves a step; cat (same booking) sees it within one poll.
 	await cat.until(() => cat.text().includes("设计意向1"), "cat: at 设计意向");
+	amy.w.document.querySelector(".cs-today").scrollTop = 240;
 	amy.click(W1, ".cs-sc-row");
-	await amy.until(() => amy.text().includes("改动记录") && amy.text().includes("「设计意向」做完 → 确认方向"), "amy's sheet");
-	amy.click("打开文件夹");
+	await amy.until(() => amy.text().includes("改动记录") && amy.text().includes("做完了，进入「确认方向」"), "amy's card");
+	// company-schedule-card-v2: the card is the whole page; nothing of the list is drawn under it, so nothing to scroll to.
+	assert.ok(amy.all(".cs-sc-row").length === 0 && !amy.w.document.querySelector(".cs-today") && amy.all(".cs-sk-scroll").length === 1
+		&& !amy.text().includes("订单进度") && !amy.text().includes("档期日历"), "an opened card: the list is not drawn under it");
+	assert.ok(amy.all(".cs-sk-card").length === 5 && amy.text().includes("现在到") && amy.text().includes("进度") && amy.text().includes("改到…"), "the card: head, the step, 进度, 资料, 改动记录");
+	amy.all('[aria-label="打开文件夹"]')[0].click();
 	await amy.until(() => amy.seen.some((x) => x.u === "/_tdh/reveal" && /\/_schedule\/.+测试甲&测试乙$/.test(x.body.path)), "打开文件夹 asks the relay for the booking's folder");
-	amy.click("「设计意向」做完 → 确认方向");
-	await amy.until(() => amy.text().includes("「确认方向」做完 →"), "amy's sheet after the move");
+	amy.click("做完了，进入「确认方向」");
+	await amy.until(() => amy.text().includes("做完了，进入「出图&报价」"), "amy's card after the move");
 	const t0 = Date.now();
 	await cat.until(() => cat.text().includes("确认方向1") && !cat.text().includes("设计意向1"), "cat has amy's move");
 	console.log("ok   amy moved 设计意向 → 确认方向; cat's page had it after " + (Date.now() - t0) + " ms");
 	amy.click("已收中期款", "label");
 	await amy.until(() => /已收中期款（\d+\/\d+ 阿美）/.test(amy.text()), "amy ticks 已收中期款");
+	assert.ok(amy.all(".cs-sk-steps li").some((li) => li.textContent.includes("定稿&报价确认")) && amy.all(".cs-sk-checkli").some((li) => li.textContent.includes("已收中期款")),
+		"已收中期款 sits under its step in 进度");
 	console.log("ok   已收中期款 ticked on the booking, with when and who");
+	amy.click("返回", ".cs-sk-back");
+	await amy.until(() => amy.w.document.querySelector(".cs-today") && amy.text().includes("档期日历"), "back to the list");
+	assert.equal(amy.w.document.querySelector(".cs-today").scrollTop, 240, "back: the list where it was");
+	console.log("ok   an opened card is the whole page (the list not drawn under it); 返回 puts the list back where it was");
 
 	// The admin changes a time limit on the page (时限).
 	boss.click("时限");
@@ -219,12 +235,20 @@ try {
 
 	// The admin moves amy off and bob on, in the sheet.
 	boss.click(W1, ".cs-sc-row");
-	await boss.until(() => boss.text().includes("分配") && boss.text().includes("改动记录"), "the admin's sheet");
-	boss.click("分配", ".cs-sc-back");
+	await boss.until(() => boss.text().includes("改动记录"), "the admin's card");
+	boss.click("", "[aria-label=更多]");
+	await boss.until(() => boss.text().includes("分配负责人"), "⋯ has 分配负责人");
+	boss.click("分配负责人", "[role=menuitem]");
 	await boss.until(() => boss.text().includes("保存分配"), "the admin's people list");
-	boss.click("阿美", "label");
-	boss.click("阿博", "label");
+	const arow = (name) => boss.all(".cs-sk-arow").find((e) => e.textContent.includes(name));
+	boss.click("阿美", ".cs-sk-arow label");
+	boss.click("阿博", ".cs-sk-arow label");
+	await boss.until(() => !arow("阿美").querySelector(".cs-sk-role") && arow("阿博").querySelector(".cs-sk-role.is-on"), "amy off, bob on");
+	Array.from(arow("阿博").querySelectorAll(".cs-sk-role")).find((e) => e.textContent === "策划").click();
+	await boss.until(() => arow("阿博").querySelectorAll(".cs-sk-role.is-on").length === 2, "bob: two roles");
 	boss.click("保存分配");
+	await boss.until(() => boss.all(".cs-sk-who").some((e) => e.textContent.includes("阿博") && e.textContent.includes("主负责 · 策划")), "one chip for bob, both his roles");
+	boss.click("改动记录 ·", ".cs-sk-logh");
 	await boss.until(() => boss.text().includes("不再有 阿美"), "the history says amy is off");
 	await amy.until(() => !amy.text().includes(W1), "amy's page drops the booking");
 	await bob.until(() => bob.text().includes(W1) && bob.text().includes(W2), "bob's page has it");
@@ -232,23 +256,47 @@ try {
 	assert.deepEqual(Object.values(m.folders).find((v) => v.includes("bob") && v.includes("cat")), ["bob", "cat"], "the folder list follows");
 	console.log("ok   the admin moved amy off: her page dropped it, bob's has it, the folder list follows");
 
-	// 改到某一步: bob puts W2 (5 days away, still at 时间推进, 加急) straight at 布置 from the sheet's dropdown.
-	boss.click("‹ 返回");
+	// 改到某一步: bob puts W2 (5 days away, still at 时间推进, 加急) straight at 布置 from the card's 改到….
+	boss.click("返回", ".cs-sk-back");
 	bob.click(W2, ".cs-sc-row");
-	await bob.until(() => bob.text().includes("改动记录") && bob.text().includes("「时间推进」做完 → 设计意向"), "bob's sheet");
+	await bob.until(() => bob.text().includes("改动记录") && bob.text().includes("做完了，进入「设计意向」"), "bob's card");
+	const lateDays = bob.all(".cs-sk-d.is-late");
+	const draftRow = bob.all(".cs-sk-steps li").find((li) => li.textContent.includes("出图&报价"));
+	assert.ok(lateDays.length === 1 && lateDays[0].closest("li").className === "is-cur" && draftRow && !draftRow.querySelector(".is-late")
+		&& /\d+\/\d+/.test(draftRow.textContent) && bob.all(".cs-sk-due.is-late").length === 1, "red only for the step it is at (late); later steps past their day stay grey");
+	const emptyLine = bob.all(".cs-sk-empty");
+	assert.ok(emptyLine.length === 1 && emptyLine[0].textContent.includes("还没填") && emptyLine[0].textContent.includes("人数") && !bob.w.document.querySelector(".cs-sk-info").textContent.includes("—"),
+		"资料: the empty fields on one line, no dash rows");
+	const css = bob.w.document.getElementById("company-schedule-v1").textContent.split("\n").filter((l) => l.includes(".cs-sk"));
+	assert.ok(css.length > 20 && css.every((l) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/.test(l)) && css.some((l) => l.includes("var(--look-card)")), "the card's style: the skin's colours (--look-*) only");
+	console.log("ok   the card: red only for the step it is at; the empty fields on one line; skin colours only");
 	const jumpSel = bob.all("select.cs-sc-jump")[0];
 	assert.ok(jumpSel, "the sheet has 改到某一步");
 	const opts = Array.from(jumpSel.options).map((o) => o.textContent);
 	assert.ok(opts[0] === "改到某一步…" && opts.includes("布置") && opts.includes("完成") && opts.includes("时间推进（现在）"), "every step, the one it is at marked: " + opts.join(","));
 	Object.getOwnPropertyDescriptor(bob.w.HTMLSelectElement.prototype, "value").set.call(jumpSel, "setup");
 	jumpSel.dispatchEvent(new bob.w.Event("change", { bubbles: true }));
-	await bob.until(() => bob.text().includes("「布置」做完 → 完成") && bob.text().includes("直接改到「布置」"), "W2 at 布置, the history says so");
-	bob.click("‹ 返回");
+	await bob.until(() => bob.text().includes("做完了，进入「完成」"), "W2 at 布置");
+	bob.click("改动记录 ·", ".cs-sk-logh");
+	await bob.until(() => bob.text().includes("直接改到「布置」"), "the history says so");
+	bob.click("返回", ".cs-sk-back");
 	await bob.until(() => !bob.text().includes("改动记录"), "the sheet closes");
 	const row2 = bob.all(".cs-sc-row").filter((e) => e.textContent.includes(W2));
 	assert.ok(row2.length && row2.every((e) => !e.querySelector(".cs-sc-pill.is-rush")), "W2 no longer 加急");
 	assert.ok(!bob.all(".cs-sc-row").some((e) => e.textContent.includes(W2) && e.textContent.includes("出图&报价")), "its passed steps are not due any more");
 	console.log("ok   改到某一步: bob put W2 at 布置 in one go; 加急 and its passed steps are gone");
+
+	// No names yet: the place stands in, with a link straight to filling them in.
+	const imp = await api1("boss", "import", { csv: "日期,新娘,新郎,场地,策划,顾问\n" + day(30) + ",,,峰景,小猫,小猫\n" });
+	assert.ok(imp.ok && imp.new === 1 && imp.no_name === 1, "a booking with no names, by its place (import)");
+	await cat.until(() => cat.text().includes("峰景（没写名字）"), "cat has the booking with no names");
+	cat.click("峰景（没写名字）", ".cs-sc-row");
+	await cat.until(() => cat.all(".cs-sk-name").length && cat.text().includes("补新人名字"), "the card");
+	assert.ok(cat.all(".cs-sk-name")[0].textContent.startsWith("峰景") && cat.all(".cs-sk-who").length === 1 && cat.all(".cs-sk-who")[0].textContent.includes("策划 · 顾问"),
+		"named by its place; one chip, both roles");
+	cat.click("补新人名字", ".cs-sk-link");
+	await cat.until(() => cat.all(".cs-sk-info input").length > 3 && cat.text().includes("保存"), "补新人名字 opens 资料 to edit");
+	console.log("ok   no names: the place, 补新人名字 opens the fields; one chip per person with all their roles");
 
 	// A site without 档期 keeps its 今天.
 	const plain = page("amy", true);

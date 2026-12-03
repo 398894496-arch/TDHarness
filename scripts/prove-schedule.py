@@ -157,6 +157,7 @@ def prove(site: Site, root: Path, runtime: Path, company: Path, ledger: Path) ->
     check(code == 200 and c["noun"] == "婚礼" and [x["name"] for x in c["stages"]] == ["有客跟进", "签单", "时间推进", "设计意向", "确认方向", "出图&报价", "定稿&报价确认", "定制", "婚前会议", "布置", "完成"]
           and c["me"]["admin"] and len(c["people"]) == 5, "config: the site's word, the user's steps (and 完成), the people for an admin")
     check(c["tab"] == "档期", "config: the name of the desk's 今天 tab while 档期 is on (the site's word)")
+    check(c["fill_name"] == "补新人名字", "config: the site's words for a booking with no name yet")
     check([x["checks"] for x in c["stages"] if x["checks"]] == [[{"id": "mid_paid", "name": "已收中期款", "step": "final"}]],
           "config: 定稿&报价确认 has 已收中期款 to tick")
     code, c2 = site.s(amy, "config")
