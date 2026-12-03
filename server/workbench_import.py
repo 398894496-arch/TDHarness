@@ -233,7 +233,17 @@ class Run:
             by, rest = self.names.split(v.get("added_by"))
             doc["tdh_added_by"] = by[0] if by else "/".join(rest)
             try:
-                self.upsert("Lead", src, doc, have, rep)
+                try:
+                    self.upsert("Lead", src, doc, have, rep)
+                except we.ErpError as exc:
+                    # ERPNext makes a Contact named after the lead; names of only an emoji collide there (the database
+                    # takes different emoji as the same letter, BIGDAY 2026-12-03): once more with the phone's last digits.
+                    if not re.search(r"已经存在|already exists|Duplicate", exc.why or ""):
+                        raise
+                    tail = re.sub(r"\D", "", v.get("phone") or "")[-4:]
+                    doc["first_name"] = "%s（%s）" % (doc["first_name"], tail or "客资")
+                    self.upsert("Lead", src, doc, have, rep)
+                    rep["renamed"] = rep.get("renamed", 0) + 1
             except we.ErpError as exc:
                 rep["failed"] += 1
                 rep.setdefault("why", []).append("%s %s" % (src[-8:], exc.why[:120]))
