@@ -12002,7 +12002,7 @@ window.__ModuleLoader__.load({
 					h("span", { className: "end" },
 						h("button", { type: "button", className: "wb-ibtn", "aria-label": "设置", title: "设置", onClick: function () { setMenu(!menu); } }, wbI("gear")),
 						menu ? h("div", { className: "wb-menu", onMouseLeave: function () { setMenu(false); } },
-							admin && wbErpFn ? h("button", { type: "button", onClick: function () { setMenu(false); wbErpFn(); } }, "打开 ERPNext（管理员）") : null,
+							admin ? h("button", { type: "button", onClick: function () { setMenu(false); if (wbErpFn) wbErpFn(); else wbToast("这里打不开 ERPNext。"); } }, "打开 ERPNext（管理员）") : null,
 							h("button", { type: "button", onClick: function () { setMenu(false); wbLoadCfg(true); go(cur); } }, "刷新")) : null)),
 				h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" } }, body));
 		}

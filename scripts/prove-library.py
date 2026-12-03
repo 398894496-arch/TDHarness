@@ -108,7 +108,7 @@ def main():
     check('{ id: LIB_PANEL, label: "素材库", site: "library" }' in cl and "key: LIB_PANEL" in cl and "function LibraryPage()" in cl, "the 素材库 tab and page")
     check('"X-TDH-Library": "1"' in cl, "the page sends the header")
     sp = (ROOT / "server" / "site-patches" / "patch_site_brand.py").read_text(encoding="utf-8")
-    check('("erp", "mail", "library")' in sp, "a site can turn the tab on")
+    check('"mail", "library"' in sp and "site-tabs-unknown" in sp, "a site can turn the tab on")
     sk = (ROOT / "desk" / "pack" / "common" / "skills" / "material-library" / "SKILL.md").read_text(encoding="utf-8")
     check("name: material-library" in sk and "/ingest" in sk and "/list" in sk and "/used" in sk and "立刻停" in sk, "the skill")
     # Desks outside the server reach these through the site's Caddy (company_ext routes are not let through unless
