@@ -751,6 +751,8 @@ window.__ModuleLoader__.load({
 		// 悬停按钮：一条浮动按钮（超分 / 还原、局部修改），跟着鼠标下的图片走。
 		function eligible(img) {
 			if (!img || img.tagName !== "IMG" || img.closest("#company-region-editor")) return false;
+			// A page can keep the bar off its pictures (the 素材库 has its own viewer: the user, 2026-12-03, 「这里不应该出现超分和局部修改」).
+			if (img.closest("[data-tdh-no-media-bar]")) return false;
 			if (img.naturalWidth < MIN_IMG || img.naturalHeight < MIN_IMG) return false;
 			const r = img.getBoundingClientRect();
 			if (r.width < 120 || r.height < 90) return false;
@@ -843,7 +845,7 @@ window.__ModuleLoader__.load({
 
 		exports.apply = apply;
 		exports.inject = inject;
-		exports.__test = { cropBox, alphaBox, toneGains, featherPx, stemFromPath, RATIOS, UP_MAX_SHORT };
+		exports.__test = { cropBox, alphaBox, toneGains, featherPx, stemFromPath, RATIOS, UP_MAX_SHORT, eligible };
 		return module.exports;
 	}
 });
