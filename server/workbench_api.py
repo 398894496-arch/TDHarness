@@ -554,8 +554,13 @@ def _comments_today(ctx: dict, today: date) -> int:
 def _list(ctx, p, kind):
     out, counts, pending, title = _filtered(ctx, kind, p)
     page_rows, page, size = _page(p, out, "next_contact" if kind == "opp" else "added_at")
+    summary = {"state": {}, "source": {}}
+    for r in out:
+        for k in ("state", "source"):
+            v = str(r.get(k) or "")
+            summary[k][v] = summary[k].get(v, 0) + 1
     return {"ok": True, "total": len(out), "page": page, "size": size, "rows": [_view(ctx, kind, r) for r in page_rows],
-            "presets": counts, "pending": pending, "title": title}
+            "presets": counts, "pending": pending, "title": title, "summary": summary}
 
 
 def r_opp_list(ctx, p):
