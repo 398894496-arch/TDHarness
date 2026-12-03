@@ -170,7 +170,7 @@ def main():
     for iid in ("a" * 16, "b" * 16):
         r = con.execute("SELECT w, h, notes FROM items WHERE id=?", (iid,)).fetchone()
         check(json.loads(r["notes"])["upscaled"] == ing.UP_AI and min(r["w"], r["h"]) == 1080, "note and size for " + iid[0])
-        check(min(Image.open(root / lib.SUBDIRS["t"] / (iid + ".jpg")).size) <= 520, "thumbnail redone")
+        check(Image.open(root / lib.SUBDIRS["t"] / (iid + ".jpg")).size == (480, 640), "grid picture redone: 3:4, 480x640")
         check((root / lib.SUBDIRS["o"] / (iid + ".png")).is_file(), "the original kept")
     check(not list(ing.sr_dir(rt).glob("*")), "nothing left waiting")
     check(lib.image_file(co, "a" * 16, "o").suffix == ".png" and lib.IMG_TYPES[".png"] == "image/png", "看原图: the original, its own type")
@@ -193,6 +193,16 @@ def main():
     finally:
         ing.take, ing.retry_pending, ing.sr_pending = real
     check(taken == ["first", "late"] and not list(q.glob("*.json")), "a job queued during the upscaling is taken too: %s" % taken)
+
+    # The grid's pictures: the middle 3:4 of any shape; --thumbs makes them all again.
+    check(ing.thumb(Image.new("RGB", (2000, 800))).size == (480, 640) and ing.thumb(Image.new("RGB", (900, 2000))).size == (480, 640), "3:4 from wide and tall")
+    check(ing.thumb(Image.new("RGB", (300, 300))).size == (225, 300), "a small one is cut to 3:4, not enlarged")
+    con = lib.connect(rt)
+    check(ing.redo_thumbs(con, co) >= 3 and Image.open(root / lib.SUBDIRS["t"] / ("c" * 16 + ".jpg")).size == (480, 640), "--thumbs")
+    con.close()
+    cl2 = (ROOT / "desk" / "plugins" / "company-shell" / "lib" / "client.js").read_text(encoding="utf-8")
+    check("grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); grid-auto-rows: max-content" in cl2 and "columns: 220px" not in cl2, "the 素材库 grid lines up (no CSS columns)")
+    check("function loadMore()" in cl2 and "offset: list.items.length" in cl2 and "onScroll: onGridScroll" in cl2, "the next 120 when scrolled")
 
     # Wiring.
     pa = (ROOT / "server" / "people-api.py").read_text(encoding="utf-8")

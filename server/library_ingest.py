@@ -219,6 +219,36 @@ def cap_long(im: Image.Image, max_long: int) -> Image.Image:
     return im
 
 
+def thumb(im: Image.Image) -> Image.Image:
+    """The grid's picture (company-library-grid-v1): the middle 3:4 of it, 480x640, what a card shows on a sharp
+    screen (the whole picture is in the detail view)."""
+    w, h = im.size
+    if w * 4 > h * 3:
+        nw = max(1, round(h * 3 / 4))
+        im = im.crop(((w - nw) // 2, 0, (w - nw) // 2 + nw, h))
+    else:
+        nh = max(1, round(w * 4 / 3))
+        im = im.crop((0, (h - nh) // 2, w, (h - nh) // 2 + nh))
+    return im.resize((480, 640), Image.LANCZOS) if im.size[0] > 480 else im.copy()
+
+
+def redo_thumbs(con, company: Path) -> int:
+    """Every kept picture's grid picture made again (from the full picture when there is one)."""
+    root = lib.lib_root(company)
+    n = 0
+    for (iid,) in con.execute("SELECT id FROM items").fetchall():
+        full, small = root / lib.SUBDIRS["f"] / (iid + ".jpg"), root / lib.SUBDIRS["t"] / (iid + ".jpg")
+        src = full if full.is_file() else small if small.is_file() else None
+        if src is None:
+            continue
+        try:
+            thumb(Image.open(src).convert("RGB")).save(small, "JPEG", quality=82, optimize=True)
+            n += 1
+        except Exception as e:  # noqa: BLE001
+            log("THUMB", iid, str(e)[:120])
+    return n
+
+
 def sr_dir(runtime: Path) -> Path:
     return Path(runtime) / "library-sr"
 
@@ -385,9 +415,7 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
             shutil.copyfile(path, root / lib.SUBDIRS["o"] / (iid + Path(path).suffix.lower()))
         except OSError:
             pass
-    th = im.copy()
-    th.thumbnail((520, 520))
-    th.save(root / lib.SUBDIRS["t"] / (iid + ".jpg"), "JPEG", quality=82, optimize=True)
+    thumb(im).save(root / lib.SUBDIRS["t"] / (iid + ".jpg"), "JPEG", quality=82, optimize=True)
     sub = {k: tags.get(k) for k in ("real_event", "render_or_ai", "cheap", "clean", "feasible", "clear", "taste", "collage", "overlay_text", "people_dominant") if k in tags}
     now = int(time.time())
     con.execute("""INSERT OR REPLACE INTO items (id, phash, status, reason, scene, zone, materials, colors, label, score, sub,
@@ -475,9 +503,7 @@ def sr_pending(con, runtime: Path, company: Path, cfg: dict, lock: Path, batch: 
                 buf = io.BytesIO()
                 im.save(buf, "JPEG", quality=90, optimize=True)
                 (root / lib.SUBDIRS["f"] / (p.stem + ".jpg")).write_bytes(buf.getvalue())
-                th = im.copy()
-                th.thumbnail((520, 520))
-                th.save(root / lib.SUBDIRS["t"] / (p.stem + ".jpg"), "JPEG", quality=82, optimize=True)
+                thumb(im).save(root / lib.SUBDIRS["t"] / (p.stem + ".jpg"), "JPEG", quality=82, optimize=True)
                 notes["upscaled"] = UP_AI
                 con.execute("UPDATE items SET w=?, h=?, notes=?, updated_at=? WHERE id=?",
                             (im.size[0], im.size[1], json.dumps(notes, ensure_ascii=False), int(time.time()), p.stem))
@@ -594,5 +620,11 @@ if __name__ == "__main__":
     ap.add_argument("--company", required=True)
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--sr-redo", action="store_true", help="also AI-upscale the pictures kept with a plain enlargement")
+    ap.add_argument("--thumbs", action="store_true", help="only make every grid picture again (3:4, 480x640) and exit")
     a = ap.parse_args()
+    if a.thumbs:
+        c = lib.connect(Path(a.runtime))
+        log("THUMBS_DONE", redo_thumbs(c, Path(a.company)))
+        c.close()
+        raise SystemExit(0)
     log("LIBRARY_INGEST_DONE", run_once(Path(a.runtime), Path(a.company), a.sr_redo))

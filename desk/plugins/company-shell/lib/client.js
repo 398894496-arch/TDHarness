@@ -9680,7 +9680,9 @@ window.__ModuleLoader__.load({
 				});
 			}, function () { return { ok: false, error: "这台电脑连不上公司服务器。" }; });
 		}
-		function libImg(id, size) { return "/company/library/img?id=" + encodeURIComponent(id) + "&s=" + (size === "f" || size === "o" ? size : "t"); }
+		// company-library-grid-v1: the grid pictures were made again as 3:4 (480x640); the version mark keeps a desk from
+		// showing the old ones it kept for a day.
+		function libImg(id, size) { return "/company/library/img?id=" + encodeURIComponent(id) + "&s=" + (size === "f" || size === "o" ? size : "t&v=34"); }
 		const LIB_CSS = [
 			".tl-root { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: " + T.base + "; color: " + T.label + "; font-family: " + FONT + "; font-size: 13px; }",
 			".tl-bar { flex: none; padding: 10px 16px 6px; border-bottom: 0.5px solid " + T.border1 + "; display: flex; flex-direction: column; gap: 7px; }",
@@ -9691,11 +9693,16 @@ window.__ModuleLoader__.load({
 			".tl-chip i { font-style: normal; color: " + T.label2 + "; margin-left: 3px; font-size: 11px; }",
 			".tl-sw { width: 20px; height: 20px; border-radius: 50%; border: 0.5px solid " + T.border2 + "; cursor: pointer; padding: 0; }",
 			".tl-sw.on { outline: 2px solid " + T.brand + "; outline-offset: 2px; }",
-			".tl-grid { flex: 1; overflow: auto; padding: 12px 16px 24px; columns: 220px; column-gap: 10px; }",
-			".tl-card { break-inside: avoid; margin: 0 0 10px; border-radius: 10px; overflow: hidden; background: " + tint(T.label, 4) + "; cursor: zoom-in; position: relative; }",
-			".tl-card img { width: 100%; display: block; }",
-			".tl-cap { padding: 5px 8px 7px; font-size: 11.5px; color: " + T.label2 + "; display: flex; justify-content: space-between; gap: 6px; }",
-			".tl-dots { display: flex; gap: 2px; } .tl-dots span { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }",
+			// company-library-grid-v1: rows that line up (the user, 2026-12-03: 「为什么对不齐」). The old masonry (CSS columns)
+			// inside a box one screen tall put one picture per column and ran off to the right; now a grid that scrolls
+			// down, every thumbnail cut to 3:4 (the whole picture is in the detail view), the label on one line.
+			".tl-grid { flex: 1; overflow: auto; padding: 12px 16px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); grid-auto-rows: max-content; gap: 12px; align-content: start; }",
+			".tl-grid > .tl-note { grid-column: 1 / -1; }",
+			".tl-card { border-radius: 10px; overflow: hidden; background: " + tint(T.label, 4) + "; cursor: zoom-in; position: relative; min-width: 0; }",
+			".tl-card img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; }",
+			".tl-cap { padding: 5px 8px 7px; font-size: 11.5px; color: " + T.label2 + "; display: flex; justify-content: space-between; align-items: center; gap: 6px; }",
+			".tl-cap > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".tl-dots { display: flex; gap: 2px; flex-shrink: 0; } .tl-dots span { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }",
 			".tl-view { position: absolute; inset: 0; background: rgba(12,12,14,.92); display: flex; z-index: 20; }",
 			".tl-view img { max-width: 100%; max-height: 100%; object-fit: contain; }",
 			".tl-side { width: 300px; flex: none; padding: 16px; background: " + T.base + "; overflow: auto; display: flex; flex-direction: column; gap: 10px; }",
@@ -9742,11 +9749,32 @@ window.__ModuleLoader__.load({
 			}
 			function loadList() {
 				const n = ++seq.current;
+				more.current = false;
 				return libCall("list", { scene: scene, zone: zone, materials: mats, colors: cols, status: status, sort: sort, limit: 120 }).then(function (j) {
 					if (n !== seq.current) return;
 					if (!j || !j.ok) { setErr((j && j.error) || "图片没打开"); setList({ items: [], total: 0 }); return; }
 					setErr(""); setList(j);
 				});
+			}
+			// company-library-grid-v1: the next 120 when the grid is scrolled near its end (one page used to be all).
+			const more = React.useRef(false);
+			function loadMore() {
+				if (more.current || !list || list.items.length >= list.total) return;
+				more.current = true;
+				const n = seq.current;
+				libCall("list", { scene: scene, zone: zone, materials: mats, colors: cols, status: status, sort: sort, limit: 120, offset: list.items.length }).then(function (j) {
+					more.current = false;
+					if (n !== seq.current || !j || !j.ok) return;
+					setList(function (old) {
+						const have = {};
+						old.items.forEach(function (it) { have[it.id] = 1; });
+						return Object.assign({}, j, { items: old.items.concat(j.items.filter(function (it) { return !have[it.id]; })) });
+					});
+				}, function () { more.current = false; });
+			}
+			function onGridScroll(e) {
+				const g = e.currentTarget;
+				if (g.scrollTop + g.clientHeight > g.scrollHeight - 800) loadMore();
 			}
 			function loadQueue() {
 				return libCall("status", {}).then(function (j) { if (j && j.ok) setQueue(j); });
@@ -9812,15 +9840,17 @@ window.__ModuleLoader__.load({
 					}),
 					cols.length ? h("button", { className: "tl-chip", onClick: function () { setCols([]); } }, "清除颜色") : null),
 				err ? h("div", { className: "tl-note", style: { color: T.err } }, err) : null);
-			const grid = h("div", { className: "tl-grid" },
+			const grid = h("div", { className: "tl-grid", onScroll: onGridScroll },
 				list && !list.items.length ? h("div", { className: "tl-note" }, status === "ok" ? "这个条件下还没有图。点「搜一批」让助手去找。" : "没有。") : null,
 				(list ? list.items : []).map(function (it) {
 					return h("div", { key: it.id, className: "tl-card", onClick: function () { open(it); } },
 						h("img", { src: libImg(it.id, "t"), loading: "lazy", alt: it.label || "" }),
 						h("div", { className: "tl-cap" },
-							h("span", null, [it.zone, it.label].filter(Boolean).join(" · ") || it.scene),
+							h("span", { title: [it.zone, it.label].filter(Boolean).join(" · ") || it.scene }, [it.zone, it.label].filter(Boolean).join(" · ") || it.scene),
 							h("span", { className: "tl-dots" }, (it.colors || []).slice(0, 4).map(function (c, i) { return h("span", { key: i, style: { background: c } }); }))));
-				}));
+				}),
+				list && list.items.length ? h("div", { className: "tl-note", style: { textAlign: "center", padding: "6px 0 2px" } },
+					list.items.length < list.total ? "已显示 " + list.items.length + " / " + list.total + " 张，往下滚接着加载" : "共 " + list.total + " 张，到底了") : null);
 			let view = null;
 			if (sel) {
 				const zs = tax.zones[sel.scene] || [];
