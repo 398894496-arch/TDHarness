@@ -251,6 +251,11 @@ jobs:
       - name: 素材库 filters by scene / area / materials / measured colours, intake only from the company share, only an admin restores (company-library-v1)
         if: runner.os == 'Linux'
         run: python3 scripts/prove-library.py
+      - name: 素材库 takes a past PDF's photographs, not its logos, swatches or reflections, turned as the page shows them (company-library-pdf-clean-v1)
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m pip install --disable-pip-version-check pypdfium2 pillow numpy
+          python3 scripts/prove-library-pdf.py
       - name: AI upscaling on the site's card, the 超分 / 还原 bar, the 素材库 AI-upscaled with 看原图 (company-upscale-v1)
         if: runner.os == 'Linux'
         run: |
