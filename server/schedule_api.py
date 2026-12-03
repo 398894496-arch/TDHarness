@@ -143,6 +143,9 @@ def _step_by(cfg: dict, key: str) -> dict | None:
     for s in cfg["stages"]:
         if s["id"] == k or s["name"] == k:
             return s
+    for s in cfg["stages"]:                                     # the name a due step goes by ("start X")
+        if k and isinstance(s.get("due"), dict) and s["due"].get("label") == k:
+            return s
     return None
 
 
@@ -841,7 +844,7 @@ def r_import(ctx, p):
     si = _signs_at(cfg)
     last = len(cfg["stages"]) - 1
     today = _today(ctx)
-    new, same, bad = [], 0, []
+    new, same, bad, no_year = [], 0, [], 0
     with _MU:
         data = load(ctx["runtime"])
         have = {(b.get("date"), title_of(cfg, b)) for b in data["bookings"]}
@@ -865,10 +868,13 @@ def r_import(ctx, p):
                 continue
             if vals.get("status"):
                 b["status"] = "tentative" if any(w in vals["status"] for w in tentative) else "signed"
+            st = _step_by(cfg, vals["stage"]) if vals.get("stage") else None
+            if vals.get("stage") and st is None:                 # said, but not a step: say so rather than guess
+                bad.append({"row": n, "why": "阶段看不懂：%s" % vals["stage"][:20]})
+                continue
             if (day, title_of(cfg, b)) in have:
                 same += 1
                 continue
-            st = _step_by(cfg, vals.get("stage", "")) if vals.get("stage") else None
             if st is not None:
                 target = _idx(cfg, st["id"])
             elif day < today.isoformat():
@@ -885,11 +891,13 @@ def r_import(ctx, p):
             _touch(b, row["login"])
             have.add((day, title_of(cfg, b)))
             new.append(b)
+            if parse_day(raw_day) is None:                      # the year was taken as `year`
+                no_year += 1
         if not p.get("dry") and new:
             data["bookings"].extend(new)
             save(ctx["runtime"], data)
             audit(ctx["runtime"], row["login"], "-", "import", "导入 %d 场（表里已有的 %d 场没动）" % (len(new), same))
-    return {"ok": True, "dry": bool(p.get("dry")), "new": len(new), "existing": same, "bad": bad[:50],
+    return {"ok": True, "dry": bool(p.get("dry")), "new": len(new), "existing": same, "bad": bad[:50], "no_year": no_year, "year": year,
             "tentative": sum(1 for b in new if b["status"] == "tentative"),
             "preview": [{"date": b["date"], "title": title_of(cfg, b), "status": STATUS[b["status"]],
                          "stage": cfg["stages"][_idx(cfg, b["stage"])]["name"]} for b in new[:200]]}

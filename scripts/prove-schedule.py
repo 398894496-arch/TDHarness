@@ -339,6 +339,7 @@ def prove(site: Site, root: Path, runtime: Path, company: Path, ledger: Path) ->
     check(code == 403, "only an admin imports")
     code, j = site.s(boss, "import", {"csv": csv_text, "dry": True, "year": TODAY.year + 1})
     check(code == 200 and j["dry"] and j["new"] == 3 and j["tentative"] == 1 and len(j["bad"]) == 1, "a dry run: 3 new, 1 暂定, 1 bad date (%s)" % json.dumps({k: j.get(k) for k in ("new", "tentative", "bad", "error")}, ensure_ascii=False))
+    check(j["no_year"] == 1 and j["year"] == TODAY.year + 1, "a dry run says how many dates had no year, and which year they were given")
     code, j = site.s(boss, "list")
     n0 = len(j["bookings"])
     code, j = site.s(boss, "import", {"csv": csv_text, "year": TODAY.year + 1})
@@ -349,6 +350,12 @@ def prove(site: Site, root: Path, runtime: Path, company: Path, ledger: Path) ->
     check(len(j["bookings"]) == n0 + 3 and len(j["unassigned"]) == 2, "the coming imported bookings wait in 待分配")
     code, j = site.s(boss, "import", {"csv": csv_text, "year": TODAY.year + 1})
     check(j["new"] == 0 and j["existing"] == 3, "importing again adds nothing")
+    staged = ("日期,新娘,新郎,阶段\n%d/5/1,测试九,测试十,开始定制\n%d/5/2,测试十一,测试十二,随便写\n%d/5/3,测试十三,测试十四,定稿\n"
+              % (TODAY.year + 1, TODAY.year + 1, TODAY.year + 1))
+    code, j = site.s(boss, "import", {"csv": staged, "dry": True})
+    pv = {p["title"]: p for p in j.get("preview", [])}
+    check(code == 200 and j["new"] == 2 and pv["测试九&测试十"]["stage"] == "定制" and pv["测试十三&测试十四"]["stage"] == "定稿"
+          and [b["why"] for b in j["bad"]] == ["阶段看不懂：随便写"], "a 阶段 column: a step's name or its due name; one it can't read is listed, not guessed")
     check(schedule_api.parse_day("2026年12月20日") == "2026-12-20" and schedule_api.parse_day("12/20/26") == "2026-12-20"
           and schedule_api.parse_day("12.20", 2027) == "2027-12-20" and schedule_api.parse_day("2026-2-30") is None, "dates as tables write them")
 

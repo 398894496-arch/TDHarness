@@ -4548,7 +4548,7 @@ window.__ModuleLoader__.load({
 			return React.createElement("div", { className: "cs-sc-sheet" },
 				React.createElement("button", { type: "button", className: "cs-sc-back", onClick: props.close }, "‹ 返回"),
 				React.createElement("div", { className: "cs-sc-h" }, "导入档期表"),
-				React.createElement("p", { className: "cs-sc-note" }, "在 Numbers / Excel 里把档期表导出成 CSV（UTF-8），选中它。表头里要有「日期」和名字那几列；有「状态」一列时，写着暂定的会标成暂定。CSV 不带文字颜色：颜色表示的状态要先写进「状态」一列。"),
+				React.createElement("p", { className: "cs-sc-note" }, "在 Numbers / Excel 里把档期表导出成 CSV（UTF-8），选中它。表头里要有「日期」和名字那几列，日期要带年份；有「状态」一列时，写着暂定的会标成暂定，空着的算已签。CSV 不带文字颜色：颜色表示的状态要先写进「状态」一列。可以再加一列「阶段」，写现在到了哪一步（" + ((sched.cfg && sched.cfg.stages) || []).map(function (x) { return x.name; }).join("、") + "），不写就按日期和签没签推算。"),
 				React.createElement("input", { type: "file", accept: ".csv,text/csv", onChange: function (e) {
 					const f = e.target.files && e.target.files[0];
 					if (!f) return;
@@ -4563,7 +4563,8 @@ window.__ModuleLoader__.load({
 				st.err ? React.createElement("p", { className: "cs-sc-err" }, st.err) : null,
 				st.dry ? React.createElement("div", { style: { marginTop: 10 } },
 					React.createElement("p", { className: "cs-sc-note" }, "会新建 " + st.dry.new + " 场（其中暂定 " + st.dry.tentative + " 场）；已有的 " + st.dry.existing + " 场不动" +
-						(st.dry.bad.length ? "；" + st.dry.bad.length + " 行看不懂：" + st.dry.bad.slice(0, 5).map(function (x) { return "第 " + x.row + " 行 " + x.why; }).join("，") : "") + "。"),
+						(st.dry.bad.length ? "；" + st.dry.bad.length + " 行看不懂：" + st.dry.bad.slice(0, 5).map(function (x) { return "第 " + x.row + " 行 " + x.why; }).join("，") : "") + "。" +
+						(st.dry.no_year ? "其中 " + st.dry.no_year + " 场的日期没写年份，按 " + st.dry.year + " 年算；不对的话先在表里补上年份再导。" : "")),
 					React.createElement("ul", { className: "cs-sc-hist" }, st.dry.preview.slice(0, 12).map(function (p, i) {
 						return React.createElement("li", { key: i }, p.date + " " + p.title + " · " + p.status + " · " + p.stage);
 					})),
