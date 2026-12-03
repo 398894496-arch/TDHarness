@@ -4548,7 +4548,7 @@ window.__ModuleLoader__.load({
 			return React.createElement("div", { className: "cs-sc-sheet" },
 				React.createElement("button", { type: "button", className: "cs-sc-back", onClick: props.close }, "‹ 返回"),
 				React.createElement("div", { className: "cs-sc-h" }, "导入档期表"),
-				React.createElement("p", { className: "cs-sc-note" }, "在 Numbers / Excel 里把档期表导出成 CSV（UTF-8），选中它。表头里要有「日期」和名字那几列，日期要带年份；有「状态」一列时，写着暂定的会标成暂定，空着的算已签。CSV 不带文字颜色：颜色表示的状态要先写进「状态」一列。可以再加一列「阶段」，写现在到了哪一步（" + ((sched.cfg && sched.cfg.stages) || []).map(function (x) { return x.name; }).join("、") + "），不写就按日期和签没签推算。"),
+				React.createElement("p", { className: "cs-sc-note" }, "在 Numbers / Excel 里把档期表导出成 CSV（UTF-8），选中它。表头里要有「日期」和名字那几列，日期要带年份；有「状态」一列时，写着暂定的会标成暂定，空着的算已签；文字颜色不看。可以再加一列「阶段」，写现在到了哪一步（" + ((sched.cfg && sched.cfg.stages) || []).map(function (x) { return x.name; }).join("、") + "），不写就按日期和签没签推算。"),
 				React.createElement("input", { type: "file", accept: ".csv,text/csv", onChange: function (e) {
 					const f = e.target.files && e.target.files[0];
 					if (!f) return;
