@@ -6,7 +6,9 @@
   label.txt     品牌名（读屏用；没有字标时显示成文字）
   color         有这个文件（内容随意）就按原色画图，不当遮罩：彩色 Logo 用（红底银字这类，
                 当遮罩会变成一块单色的形状）。原色图在深色界面上不变色，要自己选对比够的图
-  tabs.txt      中间那排标签除了「助手」还显示哪些：erp、mail，逗号或空格隔开；文件是空的就只剩「助手」。
+  tabs.txt      中间那排标签除了「助手」还显示哪些：erp、workbench、mail、library、cases，逗号或空格隔开；文件是空的就只剩「助手」。
+                workbench 是工作台（标签名照 runtime/workbench.json 的 tab，ERP 那格显示它；ERPNext 原页面从工作台的设置里进），
+                cases 是案例（company-workbench-v1）
                 没有这个文件就全显示（BIGDAY 2026-12-02：「只留 助手和ERP」）
 有哪个就换哪个，一个都没有就什么都不改（保持仓库里的 TDH 图标和 TDHarness）。
 """
@@ -61,10 +63,11 @@ def patch(t: str, d=None):
     tb = d / "tabs.txt"
     if tb.is_file():
         want = [w for w in re.split(r"[\s,，]+", tb.read_text(encoding="utf-8").strip().lower()) if w]
-        bad = [w for w in want if w not in ("erp", "mail", "library")]
+        known = ("erp", "workbench", "mail", "library", "cases")
+        bad = [w for w in want if w not in known]
         if bad:
             raise SystemExit("site-tabs-unknown " + " ".join(bad))
-        t = _set(t, "SITE_TABS", '"' + ",".join(w for w in ("erp", "mail", "library") if w in want) + '"')
+        t = _set(t, "SITE_TABS", '"' + ",".join(w for w in known if w in want) + '"')
     if lb.is_file():
         label = lb.read_text(encoding="utf-8").strip().splitlines()[0].strip() if lb.read_text(encoding="utf-8").strip() else ""
         if label:

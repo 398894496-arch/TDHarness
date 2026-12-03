@@ -4154,9 +4154,15 @@ window.__ModuleLoader__.load({
 				const tick = setInterval(place, 1500);
 				return function () { if (ro) ro.disconnect(); window.removeEventListener("resize", place); clearInterval(tick); };
 			}, []);
-			const tabs = [{ id: null, label: "助手", icon: LOOK_ICONS.sessions }, { id: ERP_PANEL, label: "ERP", site: "erp" }, { id: MAIL_PANEL, label: "邮箱", site: "mail" }, { id: LIB_PANEL, label: "素材库", site: "library" }].filter(function (x) { return !x.site || SITE_TABS === "*" || SITE_TABS.split(",").indexOf(x.site) >= 0; });
-			if (active && active !== ERP_PANEL && active !== MAIL_PANEL && active !== LIB_PANEL && active !== CHAT_PANEL) {
-				tabs.push({ id: active, label: LOOK_RAIL_PANELS[active] || (/artifact/i.test(String(active)) ? "工件" : active === "plugins" ? "插件" : "面板"), extra: true });
+			// company-workbench-v1: where the site lists workbench (runtime\brand\tabs.txt), the ERP seat is the 工作台 (its tab's
+			// name from the site's workbench.json) and ERPNext's own pages are reached from its 设置; cases is the 案例 tab.
+			const siteHas = function (x) { return !x.site || (SITE_TABS === "*" ? x.site !== "workbench" && x.site !== "cases" : SITE_TABS.split(",").indexOf(x.site) >= 0); };
+			const wbOn = siteHas({ site: "workbench" });
+			const tabs = [{ id: null, label: "助手", icon: LOOK_ICONS.sessions }, { id: ERP_PANEL, label: wbOn ? "ERPNext" : "ERP", site: "erp" },
+				{ id: WB_PANEL, label: wbTabLabel("tab"), site: "workbench" }, { id: MAIL_PANEL, label: "邮箱", site: "mail" },
+				{ id: LIB_PANEL, label: "素材库", site: "library" }, { id: CASE_PANEL, label: wbTabLabel("cases"), site: "cases" }].filter(siteHas);
+			if (active && !tabs.some(function (x) { return x.id === active; }) && active !== CHAT_PANEL) {
+				tabs.push({ id: active, label: active === ERP_PANEL ? "ERPNext" : LOOK_RAIL_PANELS[active] || (/artifact/i.test(String(active)) ? "工件" : active === "plugins" ? "插件" : "面板"), extra: true });
 			}
 			const onIndex = Math.max(0, tabs.findIndex(function (x) { return x.id === active; }));
 			React.useLayoutEffect(function () {
@@ -4983,6 +4989,7 @@ window.__ModuleLoader__.load({
 					card("最近的" + cfg.noun, near.length, near.length ? near.map(function (b) { return React.createElement(SchedBookingRow, { key: b.id, b: b, open: open, warnName: warnName }); })
 						: React.createElement("p", { className: "cs-today-empty" }, (cfg.near_days || 7) + " 天内没有" + cfg.noun)),
 					card("今天要做的", dueRows.length + taskRows.length, dueRows.length + taskRows.length ? dueRows.concat(taskRows) : React.createElement("p", { className: "cs-today-empty" }, "今天没有到期的事")),
+					React.createElement(WbFollowCard, { key: "wb-follow" }),
 					data.admin && unassigned.length ? card("待分配", unassigned.length, live.filter(function (b) { return unassigned.indexOf(b.id) >= 0; }).map(function (b) {
 						return React.createElement(SchedBookingRow, { key: b.id, b: b, open: open, warnName: warnName });
 					})) : null,
@@ -5048,6 +5055,7 @@ window.__ModuleLoader__.load({
 				dateLine,
 				React.createElement(BrowserCard, null),
 				card("今天要做的", due, "今天没有到期的事"),
+				React.createElement(WbFollowCard, null),
 				verdict.length ? card("等我审批", verdict, "") : null,
 				later.length ? card("接下来", later, "") : null,
 				React.createElement("p", { className: "cs-today-foot" }, "点一项打开任务卡；早报和通话纪要在「聊天」里"));
@@ -10245,6 +10253,2017 @@ window.__ModuleLoader__.load({
 				)
 			);
 		}
+		// company-workbench-v1 (the user, 2026-12-03: 「做到结构的1比1复刻 然后审美字体排版配色可以根据你的理解和审美做一档提升」
+		// 「我们要内嵌在TDH里 它肯定不应该是一个全屏的界面 而且配色审美要跟我们的皮肤匹配才行……只能是白色中间这个区域才行」「1180太宽了
+		// 只能760」): 工作台 in the ERP tab and 案例 in a tab of its own, in the middle's white pane only. The menus, page tabs,
+		// columns, preset filters and words are the site's (runtime/workbench.json through server/workbench_api.py); the
+		// colours are the look's (--look-*) and the design system's (T), so day and night follow the desk. The orders are
+		// the company's bookings (档期): a step moved here is on 今天 too. All through this desk's host
+		// (/company/workbench/call, its own header; pictures at /company/workbench/img).
+		const WB_PANEL = "company-workbench";
+		const CASE_PANEL = "company-cases";
+		let wbErpFn = null;
+		const WB_CSS = [
+			".wb-root { --ink: var(--look-ink); --ink2: var(--look-ink2); --ink3: var(--look-ink3); --soft: var(--look-soft); --thumb: var(--look-thumb);",
+			"  --accent: var(--look-accent); --red: var(--look-red, #ff453a); --orange: #ff9f0a; --green: #34a853; --violet: #8e7cc3; --base: var(--look-card); --b1: " + T.border1 + "; --b2: " + T.border2 + ";",
+			"  --brand: var(--look-ink); --brand-ink: #fff; width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;",
+			"  background: transparent; color: var(--ink); font: 13px/1.5 " + FONT + "; container-type: inline-size; container-name: wbpane; position: relative; padding: 2px 2px 10px; gap: 10px; }",
+			/* the user (2026-12-03: 「背景色要求跟皮肤颜色统一！」): no white sheet; the wash shows through, the parts sit on the look's glass and cards */
+			".wb-glass { background: var(--look-glass); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }",
+			".wb-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; border-radius: 22px; background: var(--look-card); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow); }",
+			".wb-panel.is-home { background: transparent; border: 0; box-shadow: none; overflow: visible; }",
+			".wb-panel.is-home > .wb-scroll { border-radius: 22px; }",
+			"body[data-ds-dark-theme] .wb-root { --red: #ff6961; --orange: #ffb340; --green: #5fd38a; --brand-ink: #1c1c1e; }",
+			".wb-root *, .wb-root *::before, .wb-root *::after { box-sizing: border-box; }",
+			".wb-root :where(button) { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }",
+			".wb-root :where(input, select, textarea) { font: inherit; color: var(--ink); }",
+			".wb-num { font-variant-numeric: tabular-nums; }",
+			".wb-i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }",
+			".wb-pnav { flex: none; display: flex; align-items: center; padding: 6px; border-radius: 16px; overflow-x: auto; scrollbar-width: none; background: var(--look-glass); border: 1px solid var(--look-glass-line);",
+			"  box-shadow: var(--look-shadow); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }",
+			".wb-pnav::-webkit-scrollbar { display: none; }",
+			".wb-pnav > button { display: inline-flex; align-items: center; gap: 3px; padding: 5px 7px; border-radius: 8px; color: var(--ink2); white-space: nowrap; font-size: 12.5px; }",
+			".wb-pnav > button:hover { background: var(--soft); } .wb-pnav > button.on { background: var(--look-card); color: var(--ink); font-weight: 600; box-shadow: var(--look-shadow); }",
+			".wb-pnav .lk { color: var(--ink3); width: 13px; height: 13px; }",
+			".wb-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--red); color: #fff; font-size: 10.5px; display: inline-grid; place-items: center; }",
+			".wb-pnav .end { margin-left: auto; display: flex; align-items: center; padding-left: 4px; position: relative; }",
+			".wb-ibtn { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--ink2); } .wb-ibtn:hover { background: var(--soft); }",
+			".wb-menu { position: absolute; right: 0; top: 32px; z-index: 30; min-width: 168px; background: var(--base); border: .5px solid var(--b2); border-radius: 10px; padding: 4px;",
+			"  box-shadow: 0 8px 24px rgba(0,0,0,.12); } .wb-menu button { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: 7px; font-size: 12.5px; }",
+			".wb-menu button:hover { background: var(--soft); }",
+			".wb-scroll { flex: 1; min-height: 0; overflow: auto; }",
+			".wb-chip { border: .5px solid var(--b2); border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--ink); white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }",
+			".wb-chip.on { background: color-mix(in srgb, var(--brand) 10%, transparent); border-color: var(--brand); } .wb-chip i { font-style: normal; color: var(--ink2); font-size: 11px; }",
+			".wb-btn { border: .5px solid var(--b2); border-radius: 8px; padding: 5px 10px; font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--ink); }",
+			".wb-btn:hover { background: var(--soft); } .wb-btn.main { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); } .wb-btn.main:hover { opacity: .88; }",
+			".wb-btn.danger { color: var(--red); } .wb-btn:disabled { opacity: .45; cursor: default; }",
+			".wb-sel { border: .5px solid var(--b2); border-radius: 8px; padding: 4px 22px 4px 9px; font-size: 12.5px; height: 28px; background: transparent; appearance: none; -webkit-appearance: none;",
+			"  background-image: linear-gradient(45deg, transparent 50%, var(--ink2) 50%), linear-gradient(135deg, var(--ink2) 50%, transparent 50%);",
+			"  background-position: calc(100% - 11px) 12px, calc(100% - 7px) 12px; background-size: 4px 4px; background-repeat: no-repeat; max-width: 150px; }",
+			".wb-sel option { color: #1c1c1e; }",
+			".wb-seg { display: inline-flex; background: var(--soft); border-radius: 8px; padding: 2px; flex: none; }",
+			".wb-seg > button { padding: 3px 10px; border-radius: 6px; font-size: 12px; color: var(--ink2); display: inline-flex; align-items: center; }",
+			".wb-seg > button.on { background: var(--base); color: var(--ink); box-shadow: 0 0 0 .5px var(--b2); }",
+			".wb-search { border: .5px solid var(--b2); border-radius: 8px; padding: 0 10px; height: 28px; display: inline-flex; align-items: center; gap: 6px; color: var(--ink3); min-width: 0; }",
+			".wb-search input { border: 0; outline: none; background: transparent; min-width: 0; flex: 1; font-size: 12.5px; color: var(--ink); }",
+			".wb-h { font-size: 14px; font-weight: 600; margin: 0; } .wb-muted { color: var(--ink2); }",
+			".wb-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; }",
+			".wb-empty { padding: 48px 20px; text-align: center; color: var(--ink2); font-size: 13px; display: flex; flex-direction: column; align-items: center; gap: 10px; }",
+			".wb-empty .wb-i { width: 30px; height: 30px; color: var(--ink3); stroke-width: 1.3; } .wb-empty b { color: var(--ink); font-weight: 600; font-size: 14px; }",
+			".wb-empty small { color: var(--ink3); max-width: 380px; line-height: 1.6; }",
+			".wb-err { margin: 10px 16px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); font-size: 12.5px; }",
+			/* 工作台首页 */
+			".wb-home { padding: 0; display: grid; grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); gap: 10px; }",
+			"@container wbpane (max-width: 860px) { .wb-home { grid-template-columns: 1fr; } }",
+			".wb-box { border: 1px solid var(--look-glass-line); border-radius: 22px; background: var(--look-glass); box-shadow: var(--look-shadow); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }",
+			".wb-today { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; } .wb-today .top { display: flex; align-items: center; gap: 12px; }",
+			".wb-date { font-size: 30px; font-weight: 300; letter-spacing: -.01em; line-height: 1; }",
+			".wb-lunar { color: var(--ink2); font-size: 12px; line-height: 1.5; border-left: .5px solid var(--b2); padding-left: 10px; } .wb-today .top .wb-seg { margin-left: auto; }",
+			".wb-st4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }",
+			".wb-st { background: var(--look-card); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; text-align: left; }",
+			".wb-st:hover { background: var(--thumb); } .wb-st .k { font-size: 12px; color: var(--ink2); display: flex; align-items: center; gap: 6px; }",
+			".wb-st .v { font-size: 22px; font-weight: 500; } .wb-st.late .v { color: var(--red); }",
+			".wb-today .foot { display: flex; align-items: center; gap: 8px; } .wb-pdots { margin-left: auto; display: flex; gap: 4px; }",
+			".wb-pdots button { width: 14px; height: 3px; border-radius: 2px; background: var(--b2); } .wb-pdots button.on { background: var(--ink); }",
+			".wb-s2 { display: flex; flex-wrap: wrap; gap: 6px; }",
+			".wb-brief { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; } .wb-brief .r { display: flex; align-items: center; justify-content: space-between; }",
+			".wb-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }",
+			".wb-kv > div { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 0; border-bottom: .5px solid var(--b1); }",
+			".wb-kv span { color: var(--ink2); font-size: 12px; } .wb-kv b { font-weight: 500; font-size: 15px; } .wb-kv b.red { color: var(--red); } .wb-kv b.na { color: var(--ink3); }",
+			".wb-goods { grid-column: 1 / -1; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; } .wb-goods .r { display: flex; align-items: center; justify-content: space-between; }",
+			".wb-ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }",
+			".wb-g { text-align: left; min-width: 0; } .wb-g .ph { aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden; background: var(--soft); }",
+			".wb-g img { width: 100%; height: 100%; object-fit: cover; display: block; }",
+			".wb-g .t { font-size: 12px; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .wb-g .c { font-size: 11px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",
+			/* 二级标签、待处理、列表 */
+			".wb-stabs { flex: none; display: flex; align-items: stretch; gap: 20px; padding: 0 16px; border-bottom: .5px solid var(--b1); height: 40px; overflow-x: auto; scrollbar-width: none; }",
+			".wb-stabs > button { display: flex; align-items: center; gap: 4px; color: var(--ink2); font-size: 13px; position: relative; white-space: nowrap; }",
+			".wb-stabs > button.on { color: var(--ink); font-weight: 600; }",
+			".wb-stabs > button.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -.5px; height: 2px; border-radius: 2px; background: var(--ink); }",
+			".wb-stabs sup { font-size: 11px; color: var(--ink3); font-weight: 400; } .wb-stabs .rd { width: 5px; height: 5px; border-radius: 50%; background: var(--red); margin-left: 1px; align-self: flex-start; margin-top: 12px; }",
+			".wb-stabs .end { margin-left: auto; display: flex; align-items: center; gap: 12px; color: var(--ink2); font-size: 12px; white-space: nowrap; }",
+			".wb-pending { flex: none; display: flex; align-items: center; gap: 14px; padding: 7px 16px; font-size: 12px; color: var(--ink2); background: color-mix(in srgb, var(--orange) 9%, transparent); border-bottom: .5px solid var(--b1); }",
+			".wb-pending b { color: var(--ink); font-weight: 600; } .wb-pending .wb-num { color: var(--red); } .wb-pending button:hover { text-decoration: underline; }",
+			".wb-sale { flex: 1; min-height: 0; display: flex; }",
+			".wb-presets { width: 184px; flex: none; border-right: .5px solid var(--b1); padding: 8px 6px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }",
+			".wb-presets > button { display: flex; justify-content: space-between; gap: 6px; padding: 5px 8px 5px 14px; border-radius: 7px; color: var(--ink2); font-size: 12.5px; position: relative; white-space: nowrap; text-align: left; }",
+			".wb-presets > button .wb-num { color: var(--ink3); font-size: 11.5px; } .wb-presets > button:hover { background: var(--soft); }",
+			".wb-presets > button.w::before { content: ''; position: absolute; left: 5px; top: 50%; margin-top: -2.5px; width: 5px; height: 5px; border-radius: 50%; background: var(--red); }",
+			".wb-presets > button.on { background: var(--soft); color: var(--ink); font-weight: 600; }",
+			".wb-presets .grp { font-size: 11px; color: var(--ink3); padding: 8px 8px 2px 14px; }",
+			".wb-presetpick { display: none; }",
+			"@container wbpane (max-width: 1000px) { .wb-presets { display: none; } .wb-presetpick { display: inline-flex; } }",
+			".wb-list { flex: 1; min-width: 0; display: flex; flex-direction: column; }",
+			".wb-filters { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: .5px solid var(--b1); }",
+			".wb-filters .r1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .wb-filters .r1 .end { margin-left: auto; display: flex; gap: 6px; align-items: center; position: relative; }",
+			".wb-adv { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--soft); font-size: 12px; color: var(--ink2); }",
+			".wb-adv label { display: inline-flex; align-items: center; gap: 6px; } .wb-adv input[type=date] { border: .5px solid var(--b2); border-radius: 7px; height: 26px; padding: 0 6px; background: var(--base); }",
+			".wb-result { flex: none; padding: 7px 14px; color: var(--ink3); font-size: 12px; } .wb-result b { color: var(--ink); font-weight: 500; }",
+			".wb-tbl { flex: 1; min-height: 0; overflow: auto; padding: 0 8px; }",
+			".wb-tbl table { width: 100%; border-collapse: collapse; font-size: 12.5px; }",
+			".wb-tbl th { position: sticky; top: 0; z-index: 1; background: var(--base); font-weight: 500; color: var(--ink3); text-align: left; font-size: 11.5px; padding: 7px 5px; border-bottom: .5px solid var(--b1); white-space: nowrap; }",
+			".wb-tbl td { padding: 7px 5px; border-bottom: .5px solid var(--b1); white-space: nowrap; vertical-align: middle; line-height: 1.35; }",
+			".wb-tbl tbody tr { cursor: pointer; } .wb-tbl tbody tr:hover td { background: var(--soft); }",
+			".wb-tbl td .sub { color: var(--ink3); font-size: 11px; } .wb-tbl td.idx { color: var(--ink3); }",
+			".wb-ell { max-width: 96px; overflow: hidden; text-overflow: ellipsis; } .wb-ell2 { max-width: 74px; overflow: hidden; text-overflow: ellipsis; } .wb-ell3 { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }",
+			".wb-cb { width: 13px; height: 13px; border: 1px solid var(--b2); border-radius: 3px; display: inline-block; vertical-align: middle; }",
+			".wb-cls { display: inline-flex; align-items: center; gap: 5px; } .wb-cls::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--red); }",
+			".wb-tag { color: var(--ink3); border: .5px solid var(--b2); border-radius: 4px; padding: 0 6px; font-size: 11.5px; } .wb-tag.on { color: var(--ink); }",
+			".wb-over { color: var(--red); } .wb-emptyc { color: var(--ink3); }",
+			".wb-state { display: inline-flex; align-items: center; gap: 5px; } .wb-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); }",
+			".wb-state.s-open::before { background: var(--accent); } .wb-state.s-won::before { background: var(--green); } .wb-state.s-lost::before { background: var(--red); } .wb-state.s-new::before { background: var(--orange); }",
+			".wb-pager { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 8px 14px; border-top: .5px solid var(--b1); color: var(--ink2); font-size: 12px; flex-wrap: wrap; }",
+			".wb-pager .p { min-width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; } .wb-pager .p:hover { background: var(--soft); }",
+			".wb-pager .p.on { background: var(--brand); color: var(--brand-ink); } .wb-pager .p:disabled { opacity: .35; }",
+			".wb-pager input { width: 42px; height: 26px; border: .5px solid var(--b2); border-radius: 7px; text-align: center; background: transparent; }",
+			".wb-pop { position: absolute; right: 0; top: 32px; z-index: 30; width: 260px; max-height: 340px; overflow: auto; background: var(--base); border: .5px solid var(--b2); border-radius: 10px;",
+			"  padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.12); font-size: 12.5px; } .wb-pop h4 { margin: 4px 0 6px; font-size: 12px; color: var(--ink2); font-weight: 500; }",
+			".wb-pop label { display: flex; align-items: center; gap: 8px; padding: 3px 0; } .wb-pop .row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: .5px solid var(--b1); }",
+			".wb-group { padding: 6px 6px 2px; font-size: 12px; color: var(--ink2); font-weight: 600; position: sticky; top: 0; background: var(--base); }",
+			/* 订单 */
+			".wb-flow { flex: none; display: flex; gap: 6px; padding: 10px 14px; overflow-x: auto; border-bottom: .5px solid var(--b1); scrollbar-width: thin; }",
+			".wb-flow > button { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; border-radius: 8px; background: var(--soft); min-width: 74px; text-align: left; position: relative; }",
+			".wb-flow > button span { font-size: 11.5px; color: var(--ink2); white-space: nowrap; } .wb-flow > button b { font-size: 16px; font-weight: 500; }",
+			".wb-flow > button.on { background: var(--brand); color: var(--brand-ink); } .wb-flow > button.on span { color: inherit; opacity: .8; }",
+			".wb-flow > button.zero b { color: var(--ink3); } .wb-flow > button.on.zero b { color: inherit; }",
+			".wb-cells { display: flex; gap: 2px; margin-top: 3px; } .wb-cells i { width: 8px; height: 4px; border-radius: 2px; background: var(--thumb); }",
+			".wb-cells i.d { background: var(--green); } .wb-cells i.n { background: var(--accent); } .wb-cells i.l { background: var(--red); }",
+			/* 详情 / 表单 */
+			".wb-sheet { position: absolute; inset: 0; z-index: 20; background: var(--base); display: flex; flex-direction: column; border-radius: 22px; overflow: hidden; border: 1px solid var(--look-glass-line); }",
+			".wb-sheet-h { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: .5px solid var(--b1); }",
+			".wb-sheet-h .t { font-size: 14px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".wb-sheet-b { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 14px; }",
+			".wb-sec { display: flex; flex-direction: column; gap: 8px; } .wb-sec > .hd { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; }",
+			".wb-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }",
+			"@container wbpane (max-width: 560px) { .wb-fields { grid-template-columns: 1fr; } }",
+			".wb-fields > div { display: flex; gap: 10px; padding: 6px 0; border-bottom: .5px solid var(--b1); font-size: 12.5px; min-width: 0; }",
+			".wb-fields > div > span { width: 92px; flex: none; color: var(--ink2); } .wb-fields > div > b { font-weight: 400; min-width: 0; overflow-wrap: anywhere; }",
+			".wb-fields > div.wide { grid-column: 1 / -1; }",
+			".wb-fields .wb-ell, .wb-fields .wb-ell2, .wb-fields .wb-ell3 { max-width: none; overflow: visible; white-space: normal; }",
+			".wb-fields b > div { display: inline; } .wb-fields b > div + div { margin-left: 6px; } .wb-fields b .sub { font-size: inherit; color: var(--ink2); }",
+			".wb-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; } @container wbpane (max-width: 560px) { .wb-form { grid-template-columns: 1fr; } }",
+			".wb-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink2); min-width: 0; } .wb-form label.wide { grid-column: 1 / -1; }",
+			".wb-form input, .wb-form select, .wb-form textarea { border: .5px solid var(--b2); border-radius: 8px; height: 30px; padding: 0 9px; background: var(--base); font-size: 13px; outline: none; width: 100%; }",
+			".wb-form textarea { height: 64px; padding: 6px 9px; resize: vertical; } .wb-form input:focus, .wb-form select:focus, .wb-form textarea:focus { border-color: var(--accent); }",
+			".wb-acts { display: flex; flex-wrap: wrap; gap: 8px; }",
+			".wb-notes { display: flex; flex-direction: column; gap: 0; } .wb-notes > div { padding: 8px 0; border-bottom: .5px solid var(--b1); font-size: 12.5px; }",
+			".wb-notes small { display: block; color: var(--ink3); font-size: 11px; margin-bottom: 2px; }",
+			".wb-steps { display: flex; flex-direction: column; } .wb-steps > div { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: .5px solid var(--b1); font-size: 12.5px; }",
+			".wb-steps .mk { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--ink3); flex: none; }",
+			".wb-steps .d .mk { background: var(--green); border-color: var(--green); } .wb-steps .n .mk { border-color: var(--accent); box-shadow: inset 0 0 0 3px var(--accent); }",
+			".wb-steps .n { font-weight: 600; } .wb-steps .t { color: var(--ink2); } .wb-steps .due { margin-left: auto; color: var(--ink3); font-size: 11.5px; } .wb-steps .due.late { color: var(--red); }",
+			".wb-photo { border-radius: 10px; overflow: hidden; background: var(--soft); max-height: 360px; display: grid; place-items: center; } .wb-photo img { max-width: 100%; max-height: 360px; display: block; }",
+			/* 日历 */
+			".wb-cal { padding: 10px 14px 16px; display: flex; flex-direction: column; gap: 8px; } .wb-calhd { display: flex; align-items: center; gap: 8px; }",
+			".wb-calhd .m { font-size: 15px; font-weight: 600; min-width: 92px; text-align: center; }",
+			".wb-calg { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: .5px solid var(--b1); border-left: .5px solid var(--b1); }",
+			".wb-calg > .w { font-size: 11.5px; color: var(--ink3); padding: 5px 6px; border-right: .5px solid var(--b1); border-bottom: .5px solid var(--b1); }",
+			".wb-calg > .c { min-height: 86px; padding: 4px; border-right: .5px solid var(--b1); border-bottom: .5px solid var(--b1); display: flex; flex-direction: column; gap: 2px; min-width: 0; }",
+			".wb-calg > .c.o { background: color-mix(in srgb, var(--soft) 50%, transparent); } .wb-calg > .c.o .n { color: var(--ink3); }",
+			".wb-calg .n { font-size: 11.5px; color: var(--ink2); } .wb-calg .c.td .n { color: #fff; background: var(--accent); border-radius: 9px; padding: 0 5px; align-self: flex-start; }",
+			".wb-ev { font-size: 11px; line-height: 1.3; border-radius: 4px; padding: 1px 4px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; width: 100%;",
+			"  background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--ink); } .wb-ev.opp { background: color-mix(in srgb, var(--orange) 16%, transparent); }",
+			".wb-ev.past { background: var(--soft); color: var(--ink2); } .wb-ev.lost { text-decoration: line-through; color: var(--ink3); background: var(--soft); }",
+			".wb-legend { display: flex; gap: 12px; font-size: 11.5px; color: var(--ink2); align-items: center; }",
+			/* 仓库 */
+			".wb-store { flex: 1; min-height: 0; display: flex; }",
+			".wb-tree { width: 188px; flex: none; border-right: .5px solid var(--b1); padding: 8px 6px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }",
+			".wb-tree > button { display: flex; justify-content: space-between; gap: 6px; padding: 4px 8px; border-radius: 7px; color: var(--ink2); font-size: 12.5px; text-align: left; white-space: nowrap; }",
+			".wb-tree > button:hover { background: var(--soft); } .wb-tree > button.on { background: var(--soft); color: var(--ink); font-weight: 600; } .wb-tree .wb-num { color: var(--ink3); font-size: 11px; }",
+			".wb-treepick { display: none; } @container wbpane (max-width: 1000px) { .wb-tree { display: none; } .wb-treepick { display: inline-flex; } }",
+			".wb-igrid { padding: 12px 14px 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px 10px; }",
+			/* 案例 */
+			".wb-cwrap { flex: 1; min-height: 0; display: flex; } .wb-cmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }",
+			".wb-ctool { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 16px 6px; } .wb-ctool .wb-search { flex: 0 1 280px; }",
+			".wb-ctool .cnt { margin-left: auto; display: flex; gap: 12px; font-size: 12.5px; color: var(--ink2); white-space: nowrap; } .wb-ctool .cnt b { color: var(--ink); font-weight: 500; }",
+			".wb-ctool .cnt button.on { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }",
+			".wb-facets { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 4px 16px 10px; border-bottom: .5px solid var(--b1); }",
+			".wb-facet { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .wb-facet .k { width: 56px; flex: none; color: var(--ink2); font-size: 12px; }",
+			".wb-facet .mo { color: var(--ink3); font-size: 12px; } .wb-sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: .5px solid rgba(0,0,0,.12); }",
+			".wb-cgrid { padding: 12px 16px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px 12px; }",
+			".wb-case { text-align: left; min-width: 0; } .wb-case .ph { aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: var(--soft); display: grid; place-items: center; color: var(--ink3); }",
+			".wb-case img { width: 100%; height: 100%; object-fit: cover; display: block; } .wb-case .t { display: flex; align-items: center; gap: 6px; margin-top: 7px; }",
+			".wb-case .t b { font-weight: 500; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .wb-case .t span { margin-left: auto; display: flex; gap: 4px; color: var(--ink3); }",
+			".wb-case .t span .on { color: var(--red); } .wb-case .s { font-size: 11.5px; color: var(--ink3); }",
+			".wb-crail { width: 58px; flex: none; border-left: .5px solid var(--b1); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0; }",
+			".wb-crail > button { width: 48px; padding: 7px 0; border-radius: 8px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--ink2); position: relative; }",
+			".wb-crail > button:hover, .wb-crail > button.on { background: var(--soft); color: var(--ink); }",
+			".wb-lock { margin: 40px auto; max-width: 420px; padding: 28px 24px; border-radius: 12px; border: .5px solid var(--b1); text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }",
+			".wb-lock .wb-i { width: 28px; height: 28px; color: var(--ink3); } .wb-lock b { font-size: 15px; } .wb-lock p { margin: 0; color: var(--ink2); font-size: 12.5px; line-height: 1.7; }",
+			".wb-bars { display: flex; align-items: flex-end; gap: 3px; height: 80px; padding-top: 6px; } .wb-bars > div { flex: 1; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; opacity: .75; position: relative; }",
+			".wb-bars > div:hover { opacity: 1; }",
+			".wb-stat4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .wb-stat4 > div { background: var(--soft); border-radius: 8px; padding: 10px 12px; }",
+			".wb-stat4 span { display: block; font-size: 12px; color: var(--ink2); } .wb-stat4 b { font-size: 20px; font-weight: 500; }",
+			".wb-mini { width: 100%; border-collapse: collapse; font-size: 12.5px; } .wb-mini td, .wb-mini th { padding: 5px 4px; border-bottom: .5px solid var(--b1); text-align: left; font-weight: 400; }",
+			".wb-mini th { color: var(--ink3); font-size: 11.5px; } .wb-mini td.n, .wb-mini th.n { text-align: right; font-variant-numeric: tabular-nums; }"
+		].join("\n");
+		function wbStyle() {
+			if (document.getElementById("company-workbench-v1")) return;
+			const st = document.createElement("style");
+			st.id = "company-workbench-v1";
+			st.textContent = WB_CSS;
+			document.head.appendChild(st);
+		}
+		function wbCall(route, body) {
+			return fetch("/company/workbench/call", {
+				method: "POST",
+				credentials: "same-origin",
+				headers: { "Accept": "application/json", "Content-Type": "application/json", "X-TDH-Workbench": "1" },
+				body: JSON.stringify({ route: "/" + route, body: body || {} })
+			}).then(function (res) {
+				return res.json().catch(function () { return { ok: false, error: "这台电脑连不上公司服务器。" }; }).then(function (j) {
+					j = j || { ok: false, error: "没有回答" };
+					if (j.error === "bad-token") j.error = "TDH 的登录过期了，请重新打开 TDH。";
+					if (j.error === "header") j.error = "这个页面不能打开工作台。";
+					j.httpStatus = res.status;
+					return j;
+				});
+			}, function () { return { ok: false, error: "这台电脑连不上公司服务器。", httpStatus: 0 }; });
+		}
+		function wbImg(kind, name, size) { return "/company/workbench/img?k=" + kind + "&n=" + encodeURIComponent(name) + "&s=" + (size === "f" ? "f" : "t"); }
+		const WB_ICONS = {
+			lock: "M6 10.5h12v9H6z|M9 10.5V8a3 3 0 0 1 6 0v2.5", down: "M7 10l5 5 5-5", left: "M14.5 6l-6 6 6 6", right: "M9.5 6l6 6-6 6",
+			gear: "M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6|C12 12 3",
+			search: "M20 20l-4.5-4.5|C11 11 6", filter: "M4 6h16l-6 7v5l-4 2v-7z", plus: "M12 5v14M5 12h14", chart: "M5 19V9M10 19V5M15 19v-7M20 19H4",
+			exp: "M12 4v11M8 11l4 4 4-4M5 19h14", link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1|M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+			eye: "M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z|C12 12 2.5", heart: "M12 19s-7-4.3-7-9.2A3.8 3.8 0 0 1 12 7a3.8 3.8 0 0 1 7 2.8C19 14.7 12 19 12 19z",
+			folder: "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", upload: "M12 15V5M8 9l4-4 4 4|M5 15v4h14v-4",
+			stack: "M12 4l8 4-8 4-8-4z|M4 12l8 4 8-4M4 16l8 4 8-4", sort: "M8 5v14M5 8l3-3 3 3M16 19V5M13 16l3 3 3-3", msg: "M5 6h14v10H10l-4 3v-3H5z",
+			tiles: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", star: "M12 4l2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7L9.6 9z",
+			cal: "M4 5.5h16v14H4z|M4 10h16M8.5 3.5v4M15.5 3.5v4", expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", close: "M6 6l12 12M18 6L6 18",
+			box: "M4 7.5l8-4 8 4v9l-8 4-8-4z|M4 7.5l8 4 8-4M12 11.5v9", doc: "M6 3.5h8l4 4v13H6z|M14 3.5v4h4M9 12h6M9 15.5h6", people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3.5 19c.6-3 2.8-5 5.5-5s4.9 2 5.5 5|M16 6a3 3 0 0 1 0 5.6M17.5 14.2c1.6.6 2.7 2.4 3 4.8",
+			bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"
+		};
+		function wbI(name, size, cls) {
+			const parts = String(WB_ICONS[name] || "").split("|");
+			return React.createElement("svg", { className: "wb-i" + (cls ? " " + cls : ""), viewBox: "0 0 24 24", "aria-hidden": true, style: size ? { width: size, height: size } : undefined },
+				parts.map(function (d, i) {
+					if (d.charAt(0) === "C") {
+						const n = d.slice(1).trim().split(/\s+/).map(Number);
+						return React.createElement("circle", { key: i, cx: n[0], cy: n[1], r: n[2] });
+					}
+					return React.createElement("path", { key: i, d: d });
+				}));
+		}
+		const wbCfg = { cfg: null, err: "", code: "", at: 0, busy: null };
+		const wbWatch = new Set();
+		function wbLoadCfg(force) {
+			if (wbCfg.busy) return wbCfg.busy;
+			if (!force && wbCfg.cfg && Date.now() - wbCfg.at < 10 * 60 * 1000) return Promise.resolve(wbCfg.cfg);
+			wbCfg.busy = wbCall("config", {}).then(function (j) {
+				wbCfg.busy = null;
+				wbCfg.at = Date.now();
+				if (j.ok) { wbCfg.cfg = j; wbCfg.err = ""; wbCfg.code = ""; try { localStorage.setItem("wb-tab-labels", JSON.stringify({ tab: j.tab || "", cases: j.cases_tab || "" })); } catch (err) {} }
+				else { wbCfg.err = j.error || "工作台没有回答。"; wbCfg.code = j.code || ""; }
+				wbWatch.forEach(function (fn) { fn(); });
+				return wbCfg.cfg;
+			});
+			return wbCfg.busy;
+		}
+		function useWbCfg() {
+			const hook = React.useState(0);
+			React.useEffect(function () {
+				wbStyle();
+				const fn = function () { hook[1](function (n) { return n + 1; }); };
+				wbWatch.add(fn);
+				wbLoadCfg(false);
+				return function () { wbWatch.delete(fn); };
+			}, []);
+			return wbCfg;
+		}
+		function wbTabLabel(which) {
+			try {
+				const j = JSON.parse(localStorage.getItem("wb-tab-labels") || "{}");
+				if (j[which]) return String(j[which]);
+			} catch (err) {}
+			return which === "cases" ? "案例" : "ERP";
+		}
+		function wbKeep(key, init) {
+			const hook = React.useState(function () { try { const v = localStorage.getItem("wb-" + key); return v == null ? init : JSON.parse(v); } catch (err) { return init; } });
+			const set = function (v) { hook[1](v); try { localStorage.setItem("wb-" + key, JSON.stringify(v)); } catch (err) {} };
+			return [hook[0], set];
+		}
+		const WB_LUNAR_DAYS = ["初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十", "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+			"廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"];
+		function wbLunar(d) {
+			try {
+				const parts = new Intl.DateTimeFormat("zh-CN-u-ca-chinese", { month: "long", day: "numeric" }).formatToParts(d);
+				const m = (parts.find(function (p) { return p.type === "month"; }) || {}).value || "";
+				const n = parseInt((parts.find(function (p) { return p.type === "day"; }) || {}).value || "", 10);
+				return m && n ? "农历" + m + (WB_LUNAR_DAYS[n - 1] || "") : "";
+			} catch (err) { return ""; }
+		}
+		function wbL(cfg, key, dflt) { return ((cfg && cfg.labels) || {})[key] || dflt || key.split(".").pop(); }
+		function wbDT(s) {
+			const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(String(s || ""));
+			return m ? { d: m[1] + "/" + m[2] + "/" + m[3], t: m[4] ? m[4] + ":" + m[5] : "" } : null;
+		}
+		function wbIsPast(s) { const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(String(s || "")); return !!m && new Date(m[1] + "T" + (m[2] || "00:00")) < new Date(); }
+		function wbStateCls(cfg, kind, st) {
+			const s = (cfg && cfg[kind + "_states"]) || {};
+			if (st === s.won || st === s.converted) return "s-won";
+			if (st === s.lost || st === s.review) return "s-lost";
+			if (st === s["new"]) return "s-new";
+			return (s.open || []).indexOf(st) >= 0 ? "s-open" : "";
+		}
+		function wbToast(text) { try { csToast(text); } catch (err) {} }
+		function WbEmpty(props) {
+			return React.createElement("div", { className: "wb-empty" }, wbI(props.icon || "box"), React.createElement("b", null, props.title),
+				props.note ? React.createElement("small", null, props.note) : null, props.children || null);
+		}
+		function WbSheet(props) {
+			return React.createElement("div", { className: "wb-sheet", role: "dialog", "aria-label": props.title },
+				React.createElement("div", { className: "wb-sheet-h" },
+					React.createElement("button", { type: "button", className: "wb-ibtn", "aria-label": "返回", onClick: props.close }, wbI("left")),
+					React.createElement("span", { className: "t" }, props.title), props.tools || null),
+				React.createElement("div", { className: "wb-sheet-b" }, props.children));
+		}
+		function WbPager(props) {
+			const pages = Math.max(1, Math.ceil((props.total || 0) / (props.size || 15)));
+			const p = props.page || 1;
+			const nums = [];
+			const add = function (n) { if (nums.indexOf(n) < 0 && n >= 1 && n <= pages) nums.push(n); };
+			add(1); for (let i = p - 1; i <= p + 1; i++) add(i); add(pages);
+			nums.sort(function (a, b) { return a - b; });
+			const out = [];
+			nums.forEach(function (n, i) {
+				if (i && n - nums[i - 1] > 1) out.push(React.createElement("span", { key: "g" + n, className: "p" }, "…"));
+				out.push(React.createElement("button", { key: n, type: "button", className: "p wb-num" + (n === p ? " on" : ""), onClick: function () { props.go(n); } }, String(n)));
+			});
+			return React.createElement("div", { className: "wb-pager" },
+				"共 ", React.createElement("span", { className: "wb-num" }, String(props.total || 0)), " 条",
+				props.sizes ? React.createElement("select", { className: "wb-sel", style: { margin: "0 6px" }, value: props.size, onChange: function (e) { props.resize(Number(e.target.value)); } },
+					props.sizes.map(function (s) { return React.createElement("option", { key: s, value: s }, s + " 条/页"); })) : null,
+				React.createElement("button", { type: "button", className: "p", disabled: p <= 1, "aria-label": "上一页", onClick: function () { props.go(p - 1); } }, wbI("left", 13)),
+				out,
+				React.createElement("button", { type: "button", className: "p", disabled: p >= pages, "aria-label": "下一页", onClick: function () { props.go(p + 1); } }, wbI("right", 13)),
+				" 前往 ", React.createElement("input", { className: "wb-num", defaultValue: p, key: p, onKeyDown: function (e) { if (e.key === "Enter") { const n = parseInt(e.target.value, 10); if (n >= 1 && n <= pages) props.go(n); } } }), " 页");
+		}
+
+		const WB_CSS2 = [
+			".wb-dotc { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; margin-right: 6px; background: var(--ink3); }",
+			".wb-dotc.blue { background: var(--accent); } .wb-dotc.red { background: var(--red); } .wb-dotc.orange { background: var(--orange); } .wb-dotc.green { background: var(--green); }",
+			".wb-presets > button { padding-left: 8px; } .wb-presets > button > span:first-child { display: inline-flex; align-items: center; overflow: hidden; text-overflow: ellipsis; }",
+			".wb-presets .foot { margin-top: 6px; padding: 6px 8px; font-size: 12px; color: var(--ink2); border-top: .5px solid var(--b1); display: flex; align-items: center; gap: 5px; }",
+			".wb-pending button { color: var(--orange); } .wb-pending button .wb-num { color: var(--orange); }",
+			".wb-dd { position: relative; display: inline-flex; } .wb-dd .wb-menu { top: 32px; right: 0; }",
+			".wb-board { flex: 1; min-height: 0; display: flex; gap: 10px; overflow-x: auto; padding: 10px 14px 14px; }",
+			".wb-bcol { width: 240px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--soft); border-radius: 10px; }",
+			".wb-bcol .hd { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 10px 10px 0 0; color: #fff; font-size: 12.5px; font-weight: 600; }",
+			".wb-bcol .hd i { font-style: normal; background: rgba(255,255,255,.25); border-radius: 8px; padding: 0 6px; font-size: 11px; font-weight: 500; }",
+			".wb-bcol .bd { flex: 1; min-height: 0; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }",
+			".wb-card { background: var(--base); border-radius: 8px; padding: 8px 10px; text-align: left; font-size: 12px; color: var(--ink2); display: flex; flex-direction: column; gap: 2px; box-shadow: 0 0 0 .5px var(--b1); }",
+			".wb-card:hover { box-shadow: 0 0 0 .5px var(--b2), 0 2px 8px rgba(0,0,0,.06); } .wb-card .t { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 12.5px; font-weight: 500; }",
+			".wb-card .t b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }",
+			".wb-pill { font-size: 11px; padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); white-space: nowrap; }",
+			".wb-pill.red { background: var(--red); color: #fff; } .wb-pill.grey { background: var(--soft); color: var(--ink2); }",
+			".wb-bempty { color: var(--ink3); font-size: 12px; text-align: center; padding: 24px 0; }",
+			".wb-infobar { display: flex; flex-wrap: wrap; gap: 4px 0; align-items: center; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); font-size: 12.5px; }",
+			".wb-infobar > span + span::before { content: '|'; color: var(--ink3); margin: 0 8px; } .wb-infobar .blue { color: var(--accent); } .wb-infobar .orange { color: var(--orange); } .wb-infobar .red { color: var(--red); }",
+			".wb-headcard { background: var(--soft); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }",
+			".wb-headcard .nm { font-size: 17px; font-weight: 600; } .wb-headcard .nm.na { color: var(--ink3); font-weight: 500; }",
+			".wb-headcard .ln { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; color: var(--ink2); }",
+			".wb-ptabs { display: flex; gap: 16px; border-bottom: .5px solid var(--b1); } .wb-ptabs > button { padding: 6px 0; font-size: 12.5px; color: var(--ink2); position: relative; }",
+			".wb-ptabs > button.on { color: var(--ink); font-weight: 600; } .wb-ptabs > button.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -.5px; height: 2px; background: var(--ink); border-radius: 2px; }",
+			".wb-tl { display: flex; flex-direction: column; } .wb-tl > div { display: flex; gap: 10px; padding: 10px 0; border-bottom: .5px solid var(--b1); }",
+			".wb-tl .av { width: 28px; height: 28px; border-radius: 50%; background: var(--thumb); display: grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; }",
+			".wb-tl .bx { flex: 1; min-width: 0; } .wb-tl .who { font-size: 12px; color: var(--ink2); display: flex; gap: 8px; align-items: center; } .wb-tl .who b { color: var(--ink); font-weight: 500; }",
+			".wb-tl .tx { margin-top: 4px; padding: 8px 10px; background: var(--soft); border-radius: 8px; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }",
+			".wb-types { display: flex; flex-wrap: wrap; gap: 5px; } .wb-types > button { border: .5px solid var(--b2); border-radius: 999px; padding: 2px 9px; font-size: 11.5px; color: var(--ink2); }",
+			".wb-types > button.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }",
+			".wb-plan { border: .5px solid var(--b1); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }",
+			".wb-plan small { color: var(--ink3); } .wb-plan.late { border-color: color-mix(in srgb, var(--red) 40%, transparent); }",
+			".wb-money { border-radius: 10px; padding: 12px 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--orange) 16%, transparent), color-mix(in srgb, var(--orange) 5%, transparent)); display: flex; flex-direction: column; gap: 8px; }",
+			".wb-money .big { font-size: 22px; font-weight: 500; } .wb-money .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 12px; color: var(--ink2); } .wb-money .row3 b { display: block; color: var(--ink); font-size: 14px; font-weight: 500; }",
+			".wb-quick { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 14px; font-size: 12.5px; color: var(--ink2); border-bottom: .5px solid var(--b1); }",
+			".wb-quick > button { color: var(--ink2); } .wb-quick > button.on { color: var(--accent); font-weight: 600; } .wb-quick > button b { font-weight: 500; margin-left: 2px; color: var(--ink3); } .wb-quick > button.on b { color: inherit; }",
+			".wb-quick .lead { color: var(--ink); font-weight: 600; }",
+			".wb-gcard .ph { position: relative; } .wb-gcard .ov { position: absolute; left: 6px; right: 6px; bottom: 6px; display: flex; gap: 4px; flex-wrap: wrap; }",
+			".wb-gcard .ov span { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,.55); color: #fff; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".wb-gcard .t { font-weight: 500; }",
+			".wb-cards4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 10px 14px 0; } @container wbpane (max-width: 820px) { .wb-cards4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }",
+			".wb-cards4 > div { border-radius: 10px; padding: 10px 12px; background: var(--soft); font-size: 12px; color: var(--ink2); display: flex; flex-direction: column; gap: 4px; min-width: 0; }",
+			".wb-cards4 > div b { color: var(--ink); font-size: 13px; } .wb-cards4 .red { color: var(--red); font-weight: 600; }",
+			".wb-cards4 > div:first-child { background: color-mix(in srgb, var(--accent) 9%, transparent); }",
+			".wb-calg2 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: .5px solid var(--b1); border-left: .5px solid var(--b1); }",
+			".wb-calg2 > .w { font-size: 11.5px; color: var(--ink3); padding: 5px 6px; border-right: .5px solid var(--b1); border-bottom: .5px solid var(--b1); }",
+			".wb-calg2 > button { min-height: 70px; padding: 4px 5px; border-right: .5px solid var(--b1); border-bottom: .5px solid var(--b1); display: flex; flex-direction: column; gap: 1px; text-align: left; min-width: 0; }",
+			".wb-calg2 > button:hover { background: var(--soft); } .wb-calg2 > button.o { color: var(--ink3); } .wb-calg2 > button.sel { box-shadow: inset 0 0 0 1.5px var(--accent); }",
+			".wb-calg2 .n { font-size: 12px; } .wb-calg2 .n small { color: var(--ink3); margin-left: 4px; font-size: 10.5px; } .wb-calg2 .td .n b { color: #fff; background: var(--accent); border-radius: 9px; padding: 0 5px; font-weight: 500; }",
+			".wb-calg2 .k { font-size: 11px; color: var(--ink2); display: flex; align-items: center; white-space: nowrap; overflow: hidden; } .wb-calg2 .k .wb-dotc { width: 5px; height: 5px; margin-right: 4px; }",
+			".wb-layers { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12px; color: var(--ink2); } .wb-layers label { display: inline-flex; align-items: center; gap: 4px; }",
+			".wb-dayd { border-top: .5px solid var(--b1); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; } .wb-dayd .hd { font-size: 16px; font-weight: 600; } .wb-dayd .hd small { color: var(--ink2); font-weight: 400; font-size: 12px; margin-left: 4px; }",
+			".wb-dayd .grp { font-size: 12px; color: var(--ink2); display: flex; align-items: center; margin-top: 4px; }",
+			".wb-dayd .it { background: var(--soft); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; text-align: left; display: flex; flex-direction: column; gap: 1px; } .wb-dayd .it small { color: var(--ink2); }",
+			".wb-veil { position: relative; flex: 1; min-height: 0; overflow: hidden; } .wb-veil > .under { opacity: .35; filter: grayscale(1); pointer-events: none; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }",
+			".wb-veil > .over { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--accent); text-align: center; padding: 20px; }",
+			".wb-veil .lockc { width: 84px; height: 84px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; } .wb-veil .lockc .wb-i { width: 34px; height: 34px; color: #fff; }",
+			".wb-veil .over b { font-size: 15px; } .wb-veil .over small { color: var(--ink2); max-width: 380px; line-height: 1.7; font-size: 12.5px; }",
+			".wb-secs { display: flex; flex-direction: column; gap: 6px; } .wb-secs .ttl { font-size: 13px; font-weight: 600; border-left: 3px solid var(--accent); padding-left: 8px; }",
+			".wb-secs .row { display: flex; gap: 8px; flex-wrap: wrap; } .wb-secs .row > div { flex: 1; min-width: 150px; border: .5px solid var(--b1); border-radius: 8px; padding: 10px; font-size: 12px; color: var(--ink2); }",
+			".wb-secs .row > div b { display: block; color: var(--ink); font-size: 13px; margin-bottom: 4px; }",
+			".wb-feat { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } @container wbpane (max-width: 620px) { .wb-feat { grid-template-columns: 1fr; } }",
+			".wb-feat > div { border: .5px solid var(--b1); border-radius: 10px; padding: 12px; font-size: 12px; color: var(--ink2); display: flex; flex-direction: column; gap: 6px; } .wb-feat b { color: var(--ink); font-size: 13px; }",
+			".wb-split { flex: 1; min-height: 0; display: flex; } .wb-split > .l { width: 168px; flex: none; border-right: .5px solid var(--b1); padding: 8px 6px; display: flex; flex-direction: column; gap: 1px; overflow: auto; }",
+			".wb-split > .l > button { text-align: left; padding: 6px 8px; border-radius: 7px; font-size: 12.5px; color: var(--ink2); } .wb-split > .l > button.on { background: var(--soft); color: var(--ink); font-weight: 600; }",
+			".wb-split > .r { flex: 1; min-width: 0; display: flex; flex-direction: column; }",
+			".wb-drawer-kpi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .wb-drawer-kpi > div { background: var(--soft); border-radius: 8px; padding: 10px 12px; }",
+			".wb-drawer-kpi span { display: block; font-size: 12px; color: var(--ink2); } .wb-drawer-kpi b { font-size: 20px; font-weight: 500; }",
+			".wb-mini td.dim { color: var(--ink2); vertical-align: top; width: 84px; }"
+		].join("\n");
+		function wbStyle2() {
+			if (document.getElementById("company-workbench-v1b")) return;
+			const st = document.createElement("style");
+			st.id = "company-workbench-v1b";
+			st.textContent = WB_CSS2;
+			document.head.appendChild(st);
+		}
+		const WB_DOT = { blue: "blue", red: "red", orange: "orange", green: "green" };
+		function wbAgo(s) {
+			const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(String(s || ""));
+			if (!m) return null;
+			const ms = Date.now() - new Date(m[1] + "T" + (m[2] || "00:00")).getTime();
+			if (ms < 0) return null;
+			const d = Math.floor(ms / 864e5), hh = Math.floor((ms % 864e5) / 36e5), mm = Math.floor((ms % 36e5) / 6e4);
+			return { d: d, h: hh, m: mm, text: d + "天" + hh + "时" + mm + "分" };
+		}
+		function wbVisit(s) {
+			const m = /访问(\d+)次[；;，,]?\s*停留(\d+)秒/.exec(String(s || ""));
+			if (!m) return s ? String(s) : "";
+			const sec = Number(m[2]);
+			return m[1] + "次，共计" + String(Math.floor(sec / 60)).padStart(2, "0") + "分" + String(sec % 60).padStart(2, "0") + "秒";
+		}
+		function wbYmd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+		function WbDropdown(props) {
+			const [open, setOpen] = React.useState(false);
+			const h = React.createElement;
+			return h("span", { className: "wb-dd", onMouseLeave: function () { setOpen(false); } },
+				h("button", { type: "button", className: props.className || "wb-btn", onClick: function () { setOpen(!open); } }, props.label),
+				open ? h("div", { className: "wb-menu", style: { left: props.left ? 0 : "auto", right: props.left ? "auto" : 0 } }, props.items.map(function (x, i) {
+					return h("button", { key: i, type: "button", disabled: !!x.disabled, style: x.disabled ? { color: "var(--ink3)" } : null, title: x.title || "",
+						onClick: function () { setOpen(false); if (!x.disabled && x.pick) x.pick(); } }, x.label);
+				})) : null);
+		}
+
+		// ---- 工作台首页 ----
+		function WbHome(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const admin = !!(cfg.me && cfg.me.admin);
+			const [scope, setScope] = wbKeep("home-scope", "all");
+			const [brief, setBrief] = wbKeep("brief-scope", "all");
+			const [period, setPeriod] = React.useState({ days: 7 });
+			const [custom, setCustom] = React.useState(null);
+			const [screen, setScreen] = React.useState(1);
+			const [hover, setHover] = React.useState(false);
+			const [home, setHome] = React.useState(null);
+			const [sales, setSales] = React.useState(null);
+			const [sort, setSort] = wbKeep("goods-sort", "recent");
+			const [gpage, setGpage] = React.useState(1);
+			const [goods, setGoods] = React.useState(null);
+			React.useEffect(function () {
+				if (hover) return undefined;
+				const t = setInterval(function () { setScreen(function (s) { return s === 1 ? 2 : 1; }); }, 5000);
+				return function () { clearInterval(t); };
+			}, [hover]);
+			React.useEffect(function () {
+				let live = true;
+				wbCall("home", Object.assign({ scope: admin ? scope : "mine" }, period)).then(function (j) { if (live) setHome(j); });
+				return function () { live = false; };
+			}, [scope, period]);
+			React.useEffect(function () {
+				let live = true;
+				if (brief === scope) { setSales(null); return undefined; }
+				wbCall("home", Object.assign({ scope: admin ? brief : "mine" }, period)).then(function (j) { if (live) setSales(j); });
+				return function () { live = false; };
+			}, [brief, scope, period]);
+			React.useEffect(function () {
+				let live = true;
+				wbCall("item_list", { sort: sort === "price" ? "price" : "recent", size: 10, page: gpage }).then(function (j) { if (live) setGoods(j); });
+				return function () { live = false; };
+			}, [sort, gpage]);
+			const now = new Date();
+			const hm = home || {};
+			const ex = hm.exec || {};
+			const ch = hm.chips || {};
+			const sb = (sales || home || {}).sales || {};
+			const pd = (sales || home || {}).period || {};
+			const n = function (v) { return v == null ? "—" : String(v); };
+			const seg = function (val, set) {
+				return admin ? h("div", { className: "wb-seg" },
+					h("button", { type: "button", className: val === "mine" ? "on" : "", onClick: function () { set("mine"); } }, "我的"),
+					h("button", { type: "button", className: val !== "mine" ? "on" : "", onClick: function () { set("all"); } }, "本店")) : null;
+			};
+			const st = function (key, label, color, cls) {
+				return h("button", { type: "button", className: "wb-st" + (cls ? " " + cls : ""), onClick: function () { props.go("orders", { tab: "exec", exec: key }); } },
+					h("span", { className: "k" }, h("i", { className: "wb-dot", style: { background: color } }), label),
+					h("span", { className: "v wb-num" }, home ? String(ex[key] || 0) : "—"));
+			};
+			const chip = function (label, v, color, go) {
+				return h("button", { type: "button", className: "wb-chip", onClick: go }, h("i", { className: "wb-dot", style: { background: color } }), label, " ", h("i", null, n(v)));
+			};
+			const idleNote = "旧系统和这里都还没有出入库记录，所以每个物品都算闲置";
+			const g = (goods && goods.rows) || [];
+			return h("div", { className: "wb-scroll" },
+				h("div", { className: "wb-home" },
+					h("div", { className: "wb-box wb-today", onMouseEnter: function () { setHover(true); }, onMouseLeave: function () { setHover(false); } },
+						h("div", { className: "top" },
+							h("div", { className: "wb-date wb-num" }, String(now.getMonth() + 1).padStart(2, "0") + "/" + String(now.getDate()).padStart(2, "0")),
+							h("div", { className: "wb-lunar" }, wbLunar(now), h("br"), "星期" + "日一二三四五六".charAt(now.getDay())),
+							seg(scope, setScope)),
+						screen === 1 ? h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
+							h("div", { className: "wb-h", style: { fontSize: 13 } }, "当前订单状态执行情况"),
+							h("div", { className: "wb-st4" },
+								st("doing", "执行中", "var(--accent)"), st("late", "已超期", "var(--red)", "late"), st("soon", "即将超期", "var(--orange)"), st("waiting", "未开始", "var(--ink3)")))
+							: h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
+								h("div", { className: "wb-h", style: { fontSize: 13 } }, "今日"),
+								h("div", { className: "wb-s2" },
+									chip("今日订单", ch.orders_today, "var(--accent)", function () { props.go("calendar"); }),
+									chip("未转化机会", ch.opps_today, "var(--green)", function () { props.go("sales"); }),
+									chip("今日新增沟通记录", ch.notes_today, "var(--violet)", function () { props.go("calendar"); }),
+									chip("今日新增跟进计划", ch.plans_today, "var(--red)", function () { props.go("sales", { tab: "opp", preset: "today_call" }); }),
+									chip("纪念日", ch.anniversary, "var(--orange)", function () { props.go("calendar"); }))),
+						h("div", { className: "foot" },
+							screen === 1 ? h("button", { type: "button", className: "wb-btn main", onClick: function () { props.go("orders", { tab: "exec", exec: "late" }); } }, "去处理")
+								: h(React.Fragment, null,
+									h("button", { type: "button", className: "wb-btn main", onClick: function () { props.go("calendar"); } }, "全部日历安排"),
+									h("span", { className: "wb-btn", title: "旧系统小程序的访问量，这里还没有接入" }, "今日访问量 ", h("span", { className: "wb-num wb-muted" }, "—"))),
+							h("div", { className: "wb-pdots" },
+								[1, 2].map(function (k) { return h("button", { key: k, type: "button", className: screen === k ? "on" : "", "aria-label": "第" + k + "屏", onClick: function () { setScreen(k); }, onMouseEnter: function () { setScreen(k); } }); })))),
+					h("div", { className: "wb-box wb-brief" },
+						h("div", { className: "r" }, h("span", { className: "wb-h" }, "销售简报"), seg(brief, setBrief)),
+						h("div", { className: "wb-kv" },
+							h("div", null, h("span", null, "销售机会"), h("b", { className: "wb-num" + (sb.open == null ? " na" : "") }, n(sb.open))),
+							h("div", null, h("span", null, "超期未跟进"), h("b", { className: "wb-num " + (sb.overdue ? "red" : sb.overdue == null ? "na" : "") }, n(sb.overdue))),
+							h("div", null, h("span", null, "待分配"), h("b", { className: "wb-num" + (sb["new"] == null ? " na" : "") }, n(sb["new"]))),
+							h("div", null, h("span", null, "流失待确认"), h("b", { className: "wb-num" + (sb.review == null ? " na" : "") }, n(sb.review)))),
+						h("div", null, h("button", { type: "button", className: "wb-btn", onClick: function () { props.go("sales"); } }, "查看销售列表")),
+						h("div", { className: "r", style: { position: "relative" } }, h("span", { className: "wb-seg" },
+							h("button", { type: "button", className: period.days === 7 && !period.from ? "on" : "", onClick: function () { setPeriod({ days: 7 }); setCustom(null); } }, "近7天"),
+							h("button", { type: "button", className: period.days === 30 && !period.from ? "on" : "", onClick: function () { setPeriod({ days: 30 }); setCustom(null); } }, "近30天"),
+							h("button", { type: "button", className: period.from ? "on" : "", onClick: function () { setCustom(custom ? null : { from: period.from || wbYmd(new Date(now.getFullYear(), now.getMonth(), 1)), to: period.to || wbYmd(now) }); } },
+								period.from ? period.from.slice(5).replace("-", "/") + "–" + String(period.to || "").slice(5).replace("-", "/") + " ▾" : "自定义 ▾")),
+							custom ? h("div", { className: "wb-pop", style: { left: 0, right: "auto", top: 30, width: 270 } },
+								h("h4", null, "自定义时段"),
+								h("div", { className: "wb-form", style: { gridTemplateColumns: "1fr 1fr" } },
+									h("label", null, "开始", h("input", { type: "date", value: custom.from, onChange: function (e) { setCustom(Object.assign({}, custom, { from: e.target.value })); } })),
+									h("label", null, "结束", h("input", { type: "date", value: custom.to, onChange: function (e) { setCustom(Object.assign({}, custom, { to: e.target.value })); } }))),
+								h("div", { className: "wb-acts", style: { marginTop: 8, justifyContent: "flex-end" } },
+									h("button", { type: "button", className: "wb-btn", onClick: function () { setCustom(null); } }, "取消"),
+									h("button", { type: "button", className: "wb-btn main", disabled: !custom.from, onClick: function () { setPeriod({ from: custom.from, to: custom.to }); setCustom(null); } }, "确认"))) : null),
+						h("div", { className: "wb-kv" },
+							h("div", { title: "旧系统小程序的访问量，这里还没有接入" }, h("span", null, "访问量/人"), h("b", { className: "wb-num na" }, n(pd.visits))),
+							h("div", null, h("span", null, "签单量/个"), h("b", { className: "wb-num" }, n(pd.signed))),
+							h("div", null, h("span", null, "接待量/个"), h("b", { className: "wb-num" }, n(pd.received))),
+							h("div", { title: "还没有合同金额（财务未开通）" }, h("span", null, "签单额/元"), h("b", { className: "wb-num na" }, n(pd.amount)))),
+						h("div", null, h("button", { type: "button", className: "wb-btn", onClick: function () { props.go("sales", { tab: "stats" }); } }, "查看销售数据"))),
+					h("div", { className: "wb-box wb-goods" },
+						h("div", { className: "r" }, h("span", { className: "wb-h" }, "仓库物品速查"),
+							h("select", { className: "wb-sel", value: sort, title: /idle/.test(sort) ? idleNote : "", onChange: function (e) { setSort(e.target.value); setGpage(1); } },
+								[["recent", "最近添加"], ["price", "价格最高"], ["idle3", "闲置三月"], ["idle6", "闲置六月"], ["idle12", "闲置一年"]].map(function (o) { return h("option", { key: o[0], value: o[0] }, o[1]); }))),
+						hm.erp_error ? h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, hm.erp_error)
+							: !goods ? h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "正在读取…")
+								: !g.length ? h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, goods.error || "还没有物品")
+									: h(React.Fragment, null, h("div", { className: "wb-ggrid" }, g.map(function (x) {
+										return h("button", { key: x.name, type: "button", className: "wb-g wb-gcard", onClick: function () { props.go("store", { item: x.name }); } },
+											h("div", { className: "ph" }, x.has_image ? h("img", { alt: "", loading: "lazy", src: wbImg("item", x.name, "t") }) : null,
+												h("div", { className: "ov" }, h("span", null, [x.color || x.group, x.cat2].filter(Boolean).join("/") || "—"), h("span", null, "¥" + (x.price || 0) + "/" + (x.unit || "个")))),
+											h("div", { className: "t" }, x.item_name));
+									})), goods.total > 10 ? h(WbPager, { total: goods.total, page: goods.page, size: 10, go: setGpage }) : null))));
+		}
+
+		// ---- 销售管理：机会 / 客资 ----
+		const WB_SIZES = [15, 30, 50, 100];
+		function wbCell(cfg, kind, key, r) {
+			const h = React.createElement;
+			const v = r[key];
+			const empty = h("span", { className: "wb-emptyc" }, "暂无");
+			if (key === "tags") return v ? String(v).split(/[,，、]/).filter(Boolean).slice(0, 2).map(function (t, i) { return h("span", { key: i, className: "wb-tag on", style: { marginRight: 3 } }, t); }) : h("span", { className: "wb-tag" }, "暂无");
+			if (key === "category") return v ? h("span", { className: v === cfg.visited ? "wb-cls" : "" }, v) : empty;
+			if (key === "event_date") return v ? h(React.Fragment, null, h("div", null, String(v).replace(/-/g, "/")), r.slot ? h("div", { className: "sub" }, r.slot) : null) : empty;
+			if (key === "venue" || key === "customer" || key === "note" || key === "visit" || key === "last_note" || key === "source_note" || key === "lost_reason" || key === "hall" || key === "planner") {
+				const val = key === "visit" ? wbVisit(v) : v;
+				return val ? h("div", { className: key === "note" || key === "visit" || key === "lost_reason" ? "wb-ell3" : "wb-ell", title: String(val) }, val) : empty;
+			}
+			if (key === "followers" || key === "receptionist") {
+				const nm = r[key + "_names"];
+				return nm ? h("div", { className: "wb-ell2", title: nm }, nm) : h("span", { className: "wb-emptyc" }, kind === "lead" ? "添加" : "请添加");
+			}
+			if (key === "next_contact" || key === "added_at" || key === "converted_at" || key === "lost_at" || key === "last_contact" || key === "visit_at") {
+				const d = wbDT(v);
+				if (!d) return empty;
+				const over = key === "next_contact" && wbIsPast(v) && (((cfg[kind + "_states"] || {}).open) || []).indexOf(r.state) >= 0;
+				return h("div", { className: over ? "wb-over" : "" }, h("div", null, d.d), d.t ? h("div", { className: "sub", style: over ? { color: "inherit", opacity: .75 } : null }, d.t) : null);
+			}
+			if (key === "state") {
+				if (!v) return empty;
+				const st = cfg[kind + "_states"] || {};
+				if (kind === "lead" && v === st["new"]) { const a = wbAgo(r.added_at); return h("span", { style: { color: "var(--red)" } }, v + (a ? "(" + a.text + ")" : "")); }
+				if (kind === "lead" && (st.open || []).indexOf(v) >= 0) return h("span", { style: { color: "var(--orange)" } }, v);
+				return h("span", { className: "wb-state " + wbStateCls(cfg, kind, v) }, v);
+			}
+			if (key === "opportunity") return v ? "是" : "否";
+			if (key === "attach") return empty;
+			if (key === "phone" || key === "groom_phone" || key === "bride_phone") return v ? h("span", { className: "wb-num" }, v) : empty;
+			if (key === "budget") return v ? h("div", { className: "wb-ell2", title: v }, v) : empty;
+			if (key === "source" && kind === "lead" && r.source_note) return h("div", { className: "wb-ell3", title: v + "(" + r.source_note + ")" }, v + "(" + r.source_note + ")");
+			if (v == null || v === "") return empty;
+			return String(v);
+		}
+		function WbSales(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const tabs = cfg.sales_tabs || [{ id: "opp", label: "机会" }, { id: "lead", label: "客资" }];
+			const [tab, setTab] = wbKeep("sales-tab", "opp");
+			const [settings, setSettings] = React.useState(false);
+			React.useEffect(function () { if (props.want && props.want.tab) setTab(props.want.tab); }, [props.want]);
+			const [counts, setCounts] = React.useState({});
+			React.useEffect(function () {
+				let live = true;
+				Promise.all([wbCall("opp_list", { preset: "open", size: 15 }), wbCall("lead_list", { preset: "open", size: 15 })]).then(function (r) {
+					if (!live) return;
+					setCounts({ opp: r[0].ok ? r[0].total : null, lead: r[1].ok ? r[1].total : null, lead_new: r[1].ok ? ((r[1].presets || []).find(function (p) { return p.id === "open"; }) || {}).count : 0 });
+				});
+				return function () { live = false; };
+			}, []);
+			const cur = tabs.some(function (t) { return t.id === tab; }) ? tab : tabs[0].id;
+			let body;
+			if (cur === "opp" || cur === "lead") body = h(WbList, { key: cur, cfg: cfg, kind: cur, want: props.want, go: props.go });
+			else if (cur === "stats") body = h(WbStats, { cfg: cfg });
+			else if (cur === "customers") body = h(WbCustomers, { cfg: cfg });
+			else body = h("div", { className: "wb-scroll" }, h("div", { style: { padding: "10px 16px" } }, h("span", { className: "wb-pill grey" }, "企微客户列表0")),
+				h(WbEmpty, { icon: "people", title: "暂未开通企业微信客户对接功能", note: "开通后，企业微信里的客户会实时同步到这里，便于统一协同管理。" }));
+			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" } },
+				h("div", { className: "wb-stabs", role: "tablist" },
+					tabs.map(function (t) {
+						return h("button", { key: t.id, type: "button", role: "tab", "aria-selected": cur === t.id, className: cur === t.id ? "on" : "", onClick: function () { setTab(t.id); } },
+							t.label, counts[t.id] != null ? h("sup", { className: "wb-num" }, String(counts[t.id])) : null,
+							t.id === "lead" && counts.lead_new ? h("i", { className: "rd" }) : null);
+					}),
+					h("span", { className: "end" }, h("button", { type: "button", onClick: function () { setSettings(true); } }, "销售设置"), h("span", { title: "帮助文档还没有" }, "帮助"))),
+				body,
+				settings ? h(WbSalesSettings, { cfg: cfg, close: function () { setSettings(false); } }) : null);
+		}
+		function WbSalesSettings(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const [m, setM] = React.useState("perm");
+			const admins = (cfg.people || []).filter(function (p) { return p.admin; });
+			const menu = [["perm", "销售权限设置"], ["limit", "期限设置"], ["sea", "公海配置"], ["lost", "流失消息通知"], ["tag", "机会标签设置"], ["auto", "客资自动分配设置"]]
+				.concat(cfg.me && cfg.me.admin ? [["clean", "旧数据清理"]] : []);
+			let body;
+			if (m === "clean") body = h(WbCleanup, null);
+			else if (m === "perm") body = h("div", { className: "wb-sec" }, h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "谁能看哪些客户，跟 TDH 花名册走：管理员看全部、能分配跟进人和确认流失；其他人看自己跟进、接待或添加的。"),
+				h("div", { className: "wb-fields" }, h("div", { className: "wide" }, h("span", null, "销售负责人"), h("b", null, (cfg.people || []).length ? "花名册里的管理员" : "—"))));
+			else if (m === "limit") body = h("div", { className: "wb-muted", style: { fontSize: 12.5, lineHeight: 1.8 } }, "跟进节奏：新客户当天第一次联系；第一次之后 2 天、第二次之后 3 天（第 5 天）、之后每 7 天，写沟通记录时没填下次跟进就按这个排好。过了下次跟进时间还没跟就算「超期未跟进」；建了两周还没签的机会，管理员的「今天」里会列出来。订单各步的时限在「今天」页的「时限」里改。");
+			else if (m === "lost") body = h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "员工标流失会先进「流失待审核」，管理员确认后才算「已流失」；管理员看得到全部已流失的机会。");
+			else if (m === "tag") body = h("div", { className: "wb-sec" }, h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "分类看板的列："), h("div", { className: "wb-types" }, ["未分类机会", "已生成订单", "已流失", cfg.visited || "已到店"].map(function (t) { return h("button", { key: t, type: "button" }, t); })));
+			else body = h(WbEmpty, { icon: "people", title: m === "sea" ? "公海没有开通" : "客资自动分配没有开通", note: "需要的话再开。" });
+			return h(WbSheet, { title: "销售管理功能配置", close: props.close },
+				h("div", { className: "wb-split", style: { border: ".5px solid var(--b1)", borderRadius: 10, minHeight: 280 } },
+					h("div", { className: "l" }, menu.map(function (x) { return h("button", { key: x[0], type: "button", className: m === x[0] ? "on" : "", onClick: function () { setM(x[0]); } }, x[1]); })),
+					h("div", { className: "r", style: { padding: 14 } }, body)));
+		}
+		function WbCleanup() {
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			const [busy, setBusy] = React.useState("");
+			const [msg, setMsg] = React.useState("");
+			const load = function () { return wbCall("cleanup", { dry: true }).then(setJ); };
+			React.useEffect(function () { load(); }, []);
+			if (!j) return h("div", { className: "wb-muted" }, "正在数…");
+			if (!j.ok) return h("div", { className: "wb-err", style: { margin: 0 } }, j.error);
+			const run = function (rule) {
+				setBusy(rule.id);
+				wbCall("cleanup", { rule: rule.id, dry: false }).then(function (x) { setBusy(""); setMsg(x.ok ? "已清理 " + x.closed + " 条（批次 " + x.batch + "），可以撤回。" : x.error); load(); });
+			};
+			const undo = function (b) {
+				setBusy(b.batch);
+				wbCall("cleanup_undo", { batch: b.batch }).then(function (x) { setBusy(""); setMsg(x.ok ? "已撤回 " + x.restored + " 条。" : x.error); load(); });
+			};
+			return h("div", { className: "wb-sec" },
+				h("div", { className: "wb-muted", style: { fontSize: 12.5, lineHeight: 1.7 } }, "把已经没希望的旧单标成流失（写明原因），「超期未跟进」才是真正要打的电话。每次清理是一批，随时整批撤回。"),
+				msg ? h("div", { className: "wb-infobar" }, msg) : null,
+				(j.rules || []).map(function (r) {
+					return h("div", { key: r.id, className: "wb-plan" }, h("b", null, r.label + "：" + r.count + " 条"),
+						h("small", null, "标成流失，原因「" + r.reason + "」" + (r.sample.length ? "。比如：" + r.sample.join("、") : "")),
+						h("div", { className: "wb-acts" }, h("button", { type: "button", className: "wb-btn main", disabled: !r.count || !!busy, onClick: function () { run(r); } }, busy === r.id ? "正在清理…" : "确认清理这 " + r.count + " 条")));
+				}),
+				(j.batches || []).length ? h(React.Fragment, null, h("div", { className: "hd" }, "清理过的批次"),
+					j.batches.map(function (b) {
+						return h("div", { key: b.batch, className: "wb-plan" }, h("b", null, b.batch + " · " + b.count + " 条"), h("small", null, "原因「" + b.reason + "」"),
+							h("div", { className: "wb-acts" }, h("button", { type: "button", className: "wb-btn", disabled: !!busy, onClick: function () { undo(b); } }, busy === b.batch ? "正在撤回…" : "整批撤回")));
+					})) : null);
+		}
+		const WB_OPP_DATES = [["added_at", "按添加日期"], ["event_date", "按宴会日期"], ["converted_at", "生成订单日期"], ["last_contact", "上次记录时间"], ["next_contact", "计划跟进日期"], ["lost_at", "流失时间"], ["visit_at", "预计进店时间"]];
+		const WB_LEAD_DATES = [["added_at", "按添加日期"], ["last_contact", "上次记录时间"], ["next_contact", "计划跟进日期"]];
+		function WbList(props) {
+			const cfg = props.cfg;
+			const kind = props.kind;
+			const h = React.createElement;
+			const blank = { who: "", state: "", visited: "", q: "", source: "", kind: "", from: "", to: "", date_by: kind === "opp" ? "event_date" : "added_at", follower: "", receptionist: "", added_by: "", venue: "", budget: "" };
+			const [preset, setPreset] = wbKeep(kind + "-preset", "open");
+			const [f, setF] = React.useState(blank);
+			const [adv, setAdv] = React.useState(false);
+			const [page, setPage] = React.useState(1);
+			const [size, setSize] = wbKeep(kind + "-size", 15);
+			const [view, setView] = wbKeep(kind + "-view", "list");
+			const allCols = cfg[kind + "_columns"] || [];
+			const [hidden, setHidden] = wbKeep(kind + "-hidden", []);
+			const [pop, setPop] = React.useState("");
+			const [data, setData] = React.useState(null);
+			const [open, setOpen] = React.useState(null);
+			const [form, setForm] = React.useState(null);
+			const [sum, setSum] = React.useState(false);
+			const [round, setRound] = React.useState(0);
+			const [qIn, setQIn] = React.useState("");
+			React.useEffect(function () { if (props.want && props.want.preset) { setPreset(props.want.preset); setPage(1); } if (props.want && props.want.open) setOpen(props.want.open); }, [props.want]);
+			React.useEffect(function () {
+				const t = setTimeout(function () { setF(function (x) { return x.q === qIn ? x : Object.assign({}, x, { q: qIn }); }); setPage(1); }, 300);
+				return function () { clearTimeout(t); };
+			}, [qIn]);
+			React.useEffect(function () {
+				let live = true;
+				const body = Object.assign({ preset: preset, page: page, size: size }, f);
+				if (view === "class") body.all = true;
+				wbCall(kind + "_list", body).then(function (j) { if (live) setData(j); });
+				return function () { live = false; };
+			}, [preset, page, size, f, round, view]);
+			const cols = allCols.filter(function (c) { return hidden.indexOf(c) < 0; });
+			const presets = (data && data.presets) || ((cfg.presets || {})[kind] || []);
+			const cur = presets.find(function (p) { return p.id === preset; }) || presets[0] || {};
+			const set = function (k, v) { setF(function (x) { const o = Object.assign({}, x); o[k] = v; return o; }); setPage(1); };
+			const sel = function (k, opts, label) { return h("select", { className: "wb-sel", value: f[k], "aria-label": label || k, onChange: function (e) { set(k, e.target.value); } }, opts.map(function (o) { return h("option", { key: o[0], value: o[0] }, o[1]); })); };
+			const peopleOpts = [["", "全部"]].concat((cfg.people || []).map(function (p) { return [p.login, p.name]; }));
+			const stores = Array.from(new Set(((data && data.rows) || []).map(function (r) { return r.store; }).filter(Boolean)));
+			const rail = h("nav", { className: "wb-presets", "aria-label": "预设筛选" },
+				presets.map(function (p) {
+					return h("button", { key: p.id, type: "button", className: p.id === preset ? "on" : "", onClick: function () { setPreset(p.id); setPage(1); } },
+						h("span", null, h("i", { className: "wb-dotc " + (WB_DOT[p.dot] || "") }), p.label), h("span", { className: "wb-num" }, p.count == null ? "" : String(p.count)));
+				}),
+				h("div", { className: "foot", title: "预设筛选在站点配置里定" }, wbI("gear", 13), "自定义查询标签"));
+			const rows = (data && data.rows) || [];
+			const exportCsv = function () {
+				wbCall(kind + "_list", Object.assign({ preset: preset, all: true }, f)).then(function (j) {
+					if (!j.ok) { wbToast("没导出：" + (j.error || "")); return; }
+					const head = allCols.map(function (c) { return wbL(cfg, kind + "." + c); });
+					const val = function (r, c) { return c === "followers" || c === "receptionist" ? (r[c + "_names"] || "") : r[c] == null ? "" : String(r[c]); };
+					const csv = [head].concat(j.rows.map(function (r) { return allCols.map(function (c) { return val(r, c); }); }))
+						.map(function (line) { return line.map(function (x) { return /[",\n]/.test(x) ? "\"" + x.replace(/"/g, "\"\"") + "\"" : x; }).join(","); }).join("\r\n");
+					const a = document.createElement("a");
+					a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
+					a.download = (kind === "opp" ? "机会列表" : "客资列表") + "(" + (cur.label || "") + ").csv";
+					document.body.appendChild(a); a.click(); a.remove();
+					wbToast("导出了 " + j.rows.length + " 条");
+				});
+			};
+			const table = function (list, startIdx) {
+				return h("table", null,
+					h("thead", null, h("tr", null, h("th", { style: { width: 24 } }, h("i", { className: "wb-cb" })), h("th", null, "序号"),
+						cols.map(function (c) { return h("th", { key: c }, wbL(cfg, kind + "." + c)); }),
+						h("th", { style: { color: "var(--ink3)" } }, h("button", { type: "button", "aria-label": "导出当前表格", title: "导出当前表格", onClick: exportCsv }, wbI("exp", 14))))),
+					h("tbody", null, list.map(function (r, i) {
+						return h("tr", { key: r.name, onClick: function () { setOpen(r.name); } },
+							h("td", null, h("i", { className: "wb-cb" })), h("td", { className: "idx wb-num" }, String(startIdx + i + 1)),
+							cols.map(function (c) { return h("td", { key: c, className: /date|_at|contact|contacts|phone/.test(c) ? "wb-num" : "" }, wbCell(cfg, kind, c, r)); }),
+							h("td", null, h("span", { style: { color: "var(--accent)", fontSize: 12 } }, "详情")));
+					})));
+			};
+			const st = cfg[kind + "_states"] || {};
+			let body;
+			if (!data) body = h("div", { className: "wb-empty" }, "正在读取…");
+			else if (!data.ok) body = h("div", { className: "wb-err" }, data.error || "没读到");
+			else if (view === "class" && kind === "opp") {
+				const colsK = [["未分类机会", "var(--ink2)", function (r) { return !r.category && r.state !== st.won && r.state !== st.lost; }],
+					["已生成订单", "var(--accent)", function (r) { return r.state === st.won; }],
+					["已流失", "var(--ink2)", function (r) { return r.state === st.lost || r.state === st.review; }],
+					[cfg.visited || "已到店", "var(--red)", function (r) { return r.category === cfg.visited && r.state !== st.won && r.state !== st.lost; }]];
+				body = h("div", { className: "wb-board" }, colsK.map(function (c) {
+					const list = rows.filter(c[2]);
+					return h("div", { key: c[0], className: "wb-bcol" },
+						h("div", { className: "hd", style: { background: c[1] } }, c[0], h("i", null, String(list.length))),
+						h("div", { className: "bd" }, list.length ? list.slice(0, 200).map(function (r) {
+							const last = wbDT(r.last_contact);
+							return h("button", { key: r.name, type: "button", className: "wb-card", onClick: function () { setOpen(r.name); } },
+								h("div", { className: "t" }, h("b", null, r.title || (String(r.event_date || "").replace(/-/g, "/") + (r.venue || ""))), r.kind ? h("span", { className: "wb-pill" }, r.kind) : null),
+								h("div", null, "联系方式：" + (r.phone || "")), h("div", null, "来源：" + (r.source || "")), h("div", null, "状态：" + (r.state || "")),
+								h("div", null, "跟进人：" + (r.followers_names || "—"), last ? h("span", { style: { color: "var(--red)" } }, "（最近跟进于" + last.d.replace(/\//g, "-") + "）") : null));
+						}) : h("div", { className: "wb-bempty" }, "暂无该类别客户")));
+				}));
+			} else if (!rows.length) body = h(WbEmpty, { icon: "people", title: "没有符合条件的" + wbL(cfg, kind, kind === "opp" ? "机会" : "客资"), note: data.total === 0 && preset !== "all" ? "换一个筛选看看。" : "" });
+			else body = table(rows, ((data.page || 1) - 1) * (data.size || size));
+			const kinds = cfg.kinds || [];
+			const newBtn = kind === "opp"
+				? h(WbDropdown, { className: "wb-btn main", label: h(React.Fragment, null, wbI("plus", 13), "新增机会 ▾"),
+					items: kinds.map(function (k) { return { label: k + "销售机会", pick: function () { setForm({ kind: k }); } }; }).concat([{ label: "批量新增", disabled: true, title: "还不支持批量新增" }]) })
+				: h("button", { type: "button", className: "wb-btn main", onClick: function () { setForm({}); } }, wbI("plus", 13), "新增客资");
+			const resultTitle = kind === "lead" && preset === "open" ? "跟进中和待分配客户" : (cur.label || "全部");
+			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" } },
+				data && data.pending && data.pending.length ? h("div", { className: "wb-pending" }, h("b", null, "⊙ 待处理"),
+					data.pending.map(function (p, i) {
+						return h("button", { key: i, type: "button", onClick: function () { if (p.preset) { setPreset(p.preset); setPage(1); setView("list"); } } }, p.label + "(", h("span", { className: "wb-num" }, String(p.count)), ")");
+					})) : null,
+				h("div", { className: "wb-sale" }, view === "class" ? null : rail,
+					h("div", { className: "wb-list" },
+						h("div", { className: "wb-filters" },
+							h("div", { className: "r1" },
+								view === "class" ? null : h("select", { className: "wb-sel wb-presetpick", value: preset, "aria-label": "预设筛选", onChange: function (e) { setPreset(e.target.value); setPage(1); } },
+									presets.map(function (p) { return h("option", { key: p.id, value: p.id }, p.label + (p.count == null ? "" : "（" + p.count + "）")); })),
+								stores.length && view !== "class" ? h("select", { className: "wb-sel", "aria-label": "店铺", value: "" }, h("option", { value: "" }, stores[0])) : null,
+								kind === "opp" ? sel("who", [["", "全部"], ["follow", "我跟进的"], ["added", "我添加的"], ["recv", "我接待的"]], "人员范围") : sel("who", [["", "全部"], ["follow", "我的"]], "范围"),
+								kind === "opp" ? sel("state", [["", "全部"], ["open", "在跟"], ["lost", "流失"], ["won", "已订"]], "状态") : null,
+								kind === "opp" ? sel("visited", [["", "是否到店：不限"], ["yes", "已到店"], ["no", "未到店"]], "是否到店") : null,
+								h("button", { type: "button", className: "wb-btn" + (adv ? " main" : ""), onClick: function () { setAdv(!adv); } }, wbI("filter", 13), "筛选"),
+								h("button", { type: "button", className: "wb-btn", onClick: function () { setF(blank); setQIn(""); setPreset("all"); setPage(1); } }, "清除")),
+							adv ? h("div", { className: "wb-adv" },
+								h("label", null, "日期", sel("date_by", kind === "opp" ? WB_OPP_DATES : WB_LEAD_DATES, "日期类型"),
+									h("input", { type: "date", value: f.from, "aria-label": "开始时间", onChange: function (e) { set("from", e.target.value); } }), "至",
+									h("input", { type: "date", value: f.to, "aria-label": "结束时间", onChange: function (e) { set("to", e.target.value); } })),
+								h("label", null, "类型", sel("kind", [["", "全部"]].concat(kinds.map(function (k) { return [k, k]; })))),
+								h("label", null, "状态", sel("state", [["", "全部"]].concat((st.all || []).map(function (k) { return [k, k]; })))),
+								h("label", null, "来源", sel("source", [["", "全部"]].concat((cfg.sources || []).map(function (k) { return [k, k]; })))),
+								kind === "opp" ? h("label", null, "预算", h("input", { value: f.budget, placeholder: "如 5w", style: { width: 70, height: 26, border: ".5px solid var(--b2)", borderRadius: 7, padding: "0 6px", background: "var(--base)" }, onChange: function (e) { set("budget", e.target.value); } })) : null,
+								h("label", null, "人员", sel("follower", peopleOpts)),
+								kind === "opp" ? h("label", null, "酒店", h("input", { value: f.venue, placeholder: "酒店名", style: { width: 90, height: 26, border: ".5px solid var(--b2)", borderRadius: 7, padding: "0 6px", background: "var(--base)" }, onChange: function (e) { set("venue", e.target.value); } })) : null,
+								kind === "opp" ? h("label", null, "接待", sel("receptionist", peopleOpts)) : null,
+								h("label", null, "添加人", sel("added_by", peopleOpts))) : null,
+							h("div", { className: "r1" },
+								h("span", { className: "wb-search", style: { width: 200 } }, wbI("search", 14),
+									h("input", { value: qIn, placeholder: "客户姓名/电话", "aria-label": "搜索", onChange: function (e) { setQIn(e.target.value); } })),
+								h("span", { className: "end" },
+									kind === "opp" ? h("span", { className: "wb-seg" },
+										h("button", { type: "button", className: view === "list" ? "on" : "", onClick: function () { setView("list"); } }, "列表"),
+										h("button", { type: "button", className: view === "class" ? "on" : "", onClick: function () { setView("class"); } }, "分类")) : null,
+									h("button", { type: "button", className: "wb-ibtn", "aria-label": "列设置", title: "列设置", onClick: function () { setPop(pop === "cols" ? "" : "cols"); } }, wbI("gear")),
+									h("button", { type: "button", className: "wb-btn", onClick: function () { setSum(true); } }, wbI("chart", 13), "结果统计"),
+									kind === "lead" ? h(WbDropdown, { label: "自动获取客资设置", items: [{ label: "小程序访客留电话后自动成为客资（旧系统的，没有接入）", disabled: true }, { label: "小红书线索推送：还没有绑定", disabled: true }] }) : null,
+									kind === "lead" ? h(WbDropdown, { label: "批量导入", items: [{ label: "上传 Excel 一键导入（管理员用导入脚本）", disabled: true }, { label: "下载 Excel 模板", disabled: true }] }) : null,
+									newBtn,
+									pop === "cols" ? h("div", { className: "wb-pop" }, h("h4", null, "自定义" + (kind === "opp" ? "机会" : "客资") + "列表（启用中 " + cols.length + "）"),
+										allCols.map(function (c) {
+											return h("label", { key: c }, h("input", { type: "checkbox", checked: hidden.indexOf(c) < 0, onChange: function (e) { setHidden(e.target.checked ? hidden.filter(function (x) { return x !== c; }) : hidden.concat([c])); } }), wbL(cfg, kind + "." + c));
+										})) : null))),
+						h("div", { className: "wb-result" }, "以下结果为：", h("b", null, resultTitle), " · 共 ", h("span", { className: "wb-num" }, data && data.ok ? String(data.total) : "—"), " 条"),
+						view === "class" && kind === "opp" ? body : h("div", { className: "wb-tbl" }, body),
+						view === "list" && data && data.ok ? h(WbPager, { total: data.total, page: data.page, size: data.size, sizes: WB_SIZES, go: setPage, resize: function (s) { setSize(s); setPage(1); } }) : null)),
+				sum && data && data.ok ? h(WbSummary, { kind: kind, data: data, title: resultTitle, close: function () { setSum(false); } }) : null,
+				open ? h(WbRecord, { cfg: cfg, kind: kind, name: open, close: function () { setOpen(null); }, changed: function () { setRound(round + 1); }, go: props.go }) : null,
+				form ? h(WbForm, { cfg: cfg, kind: kind, rec: form.name ? form : null, preset: form, close: function (name) { setForm(null); if (name) { setRound(round + 1); setOpen(name); } } }) : null);
+		}
+		function WbSummary(props) {
+			const h = React.createElement;
+			const d = props.data;
+			const t = d.totals || {};
+			const dims = [["budget", "按预算"], ["kind", "按类型"], ["state", "按状态"], ["source", "按来源"]].concat(props.kind === "opp" ? [["visited", "按到店"], ["tags", "按客户标签"]] : []);
+			return h(WbSheet, { title: "结果统计 · " + props.title, close: props.close },
+				h("div", { className: "wb-drawer-kpi" },
+					h("div", null, h("span", null, "统计客户"), h("b", { className: "wb-num" }, String(t.count || 0))),
+					h("div", null, h("span", null, "累计预算/元"), h("b", { className: "wb-num" }, t.budget ? Math.round(t.budget).toLocaleString("zh-CN") : "0")),
+					h("div", null, h("span", null, "累计跟进/次"), h("b", { className: "wb-num" }, String(t.contacts || 0)))),
+				h("table", { className: "wb-mini" }, h("thead", null, h("tr", null, h("th", null, "统计维度"), h("th", null, "统计项"), h("th", { className: "n" }, "统计结果"))),
+					h("tbody", null, dims.map(function (dim) {
+						const entries = Object.entries((d.summary || {})[dim[0]] || {}).sort(function (a, b) { return b[1] - a[1]; });
+						return entries.map(function (e, i) {
+							return h("tr", { key: dim[0] + i }, i === 0 ? h("td", { className: "dim", rowSpan: entries.length }, dim[1]) : null, h("td", null, e[0] || "待完善"), h("td", { className: "n" }, String(e[1])));
+						});
+					}))));
+		}
+		function WbForm(props) {
+			const cfg = props.cfg;
+			const kind = props.kind;
+			const h = React.createElement;
+			const rec = props.rec || {};
+			const admin = !!(cfg.me && cfg.me.admin);
+			const isNew = !rec.name;
+			const base = kind === "opp"
+				? ["category", "kind", "event_date", "slot", "venue", "hall", "groom", "groom_phone", "bride", "bride_phone", "budget", "source", "source_note", "followers", "planner"]
+				: ["customer", "phone", "kind", "source", "source_note", "followers", "note"];
+			const extra = kind === "opp" ? ["tables", "scene", "groom_job", "bride_job", "other_contact", "guests_note"].concat(isNew ? [] : ["customer", "phone", "tags", "next_contact", "visit_at", "receptionist", "state", "note"]) : (isNew ? [] : ["budget", "tables", "next_contact", "state"]);
+			const [more, setMore] = React.useState(!isNew && kind === "opp");
+			const keys = base.concat(more ? extra : []).filter(function (k) { return admin || ["followers", "receptionist", "state"].indexOf(k) < 0; });
+			const toLocal = function (v) { const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(String(v || "")); return m ? m[1] + "T" + m[2] : ""; };
+			const init = function (k) { if (isNew && k === "kind" && props.preset && props.preset.kind) return props.preset.kind; return /next_contact|visit_at/.test(k) ? toLocal(rec[k]) : rec[k] == null ? "" : String(rec[k]); };
+			const [v, setV] = React.useState(function () { const o = {}; base.concat(extra).forEach(function (k) { o[k] = init(k); }); return o; });
+			const [busy, setBusy] = React.useState(false);
+			const [err, setErr] = React.useState("");
+			const need = kind === "opp" ? ["kind", "source"] : ["customer", "phone", "source"];
+			const opts = { kind: cfg.kinds, source: cfg.sources, slot: cfg.slots, state: (cfg[kind + "_states"] || {}).all, category: cfg.visited ? [cfg.visited] : [], scene: cfg.scenes };
+			const lab = function (k) { return (kind === "opp" && k === "kind" ? "宴会类型" : kind === "opp" && k === "source" ? "来源选择" : kind === "opp" && k === "followers" ? "销售跟进人" : kind === "opp" && k === "category" ? "分类标签"
+				: kind === "lead" && k === "customer" ? "客户" : kind === "lead" && k === "source" ? "客资来源" : kind === "lead" && k === "followers" ? "分配跟进人" : wbL(cfg, kind + "." + k)) + (need.indexOf(k) >= 0 ? " *" : ""); };
+			const field = function (k) {
+				const on = function (e) { const x = e.target.value; setV(function (o) { const n = Object.assign({}, o); n[k] = x; return n; }); };
+				let input;
+				const ph = kind === "lead" && k === "customer" ? "请输入客户称呼" : kind === "lead" && k === "phone" ? "如果是微信号请备注" : k === "venue" ? "例 希尔顿酒店" : k === "note" ? "添加备注说明" : "请输入";
+				if (k === "followers" || k === "receptionist") {
+					input = h("select", { value: String(v[k] || "").split(",")[0] || "", onChange: on },
+						[h("option", { key: "", value: "" }, "（无）")].concat((cfg.people || []).map(function (p) { return h("option", { key: p.login, value: p.login }, p.name); })));
+				} else if (opts[k]) {
+					input = h("select", { value: v[k], onChange: on }, [h("option", { key: "", value: "" }, "请选择")].concat((opts[k] || []).map(function (o) { return h("option", { key: o, value: o }, o); })));
+				} else if (k === "budget") {
+					input = h(React.Fragment, null, h("input", { value: v[k], onChange: on, list: "wb-budgets", placeholder: "请选择或输入" }),
+						h("datalist", { id: "wb-budgets" }, (cfg.budgets || []).map(function (b) { return h("option", { key: b, value: b }); })));
+				} else if (k === "event_date") input = h("input", { type: "date", value: v[k], onChange: on });
+				else if (k === "next_contact" || k === "visit_at") input = h("input", { type: "datetime-local", value: v[k], onChange: on });
+				else if (k === "note" || k === "planner" || k === "guests_note" || k === "source_note" && kind === "lead") input = h("textarea", { value: v[k], onChange: on, placeholder: ph });
+				else input = h("input", { value: v[k], onChange: on, placeholder: ph, inputMode: /phone/.test(k) ? "tel" : undefined });
+				return h("label", { key: k, className: /^(note|planner|guests_note)$/.test(k) ? "wide" : "" }, lab(k), input);
+			};
+			const save = function (next) {
+				const miss = need.filter(function (k) { return isNew && !String(v[k] || "").trim(); });
+				if (miss.length) { setErr("请填写：" + miss.map(lab).join("、")); return; }
+				setBusy(true);
+				setErr("");
+				const fields = {};
+				keys.forEach(function (k) {
+					const was = init(k);
+					if (String(v[k] || "") !== String(isNew ? "" : was)) fields[k] = /next_contact|visit_at/.test(k) && v[k] ? v[k].replace("T", " ") : v[k];
+				});
+				if (kind === "opp" && isNew && !fields.customer && (v.groom || v.bride)) fields.customer = [v.groom, v.bride].filter(Boolean).join("&");
+				wbCall(kind + "_save", rec.name ? { name: rec.name, fields: fields } : { fields: fields }).then(function (j) {
+					setBusy(false);
+					if (!j.ok) { setErr(j.error || "没存上"); return; }
+					if (next) { wbToast("已保存"); setV(function () { const o = {}; base.concat(extra).forEach(function (k) { o[k] = k === "kind" ? v.kind : ""; }); return o; }); return; }
+					props.close(j.record && j.record.name);
+				});
+			};
+			const title = isNew ? (kind === "opp" ? "新增" + (v.kind || "") + "机会" : "新增客资") : "编辑" + wbL(cfg, kind, kind === "opp" ? "机会" : "客资");
+			return h(WbSheet, { title: title, close: function () { props.close(null); },
+				tools: h(React.Fragment, null,
+					isNew ? h("button", { type: "button", className: "wb-btn", disabled: busy, onClick: function () { save(true); } }, "保存并添加下一个") : null,
+					h("button", { type: "button", className: "wb-btn main", disabled: busy, onClick: function () { save(false); } }, busy ? "正在保存…" : "确定")) },
+				err ? h("div", { className: "wb-err", style: { margin: 0 } }, err) : null,
+				kind === "opp" ? h("div", { className: "wb-h", style: { fontSize: 13 } }, "基本信息") : null,
+				h("div", { className: "wb-form" }, keys.filter(function (k) { return base.indexOf(k) >= 0; }).map(field)),
+				kind === "opp" ? h("button", { type: "button", style: { color: "var(--accent)", fontSize: 12.5, alignSelf: "flex-start" }, onClick: function () { setMore(!more); } }, more ? "收起详细信息 ▴" : "展开填写详细信息 ▾") : null,
+				more && extra.length ? h(React.Fragment, null, kind === "opp" ? h("div", { className: "wb-h", style: { fontSize: 13 } }, "详细信息") : null,
+					h("div", { className: "wb-form" }, keys.filter(function (k) { return base.indexOf(k) < 0; }).map(field))) : null,
+				!admin ? h("div", { className: "wb-muted", style: { fontSize: 12 } }, "跟进人、接待人和状态由管理员分配；你新建的，跟进人就是你。") : null);
+		}
+		function WbRecord(props) {
+			const cfg = props.cfg;
+			const kind = props.kind;
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			const [edit, setEdit] = React.useState(false);
+			const [tab, setTab] = React.useState("rec");
+			const [adding, setAdding] = React.useState(false);
+			const [note, setNote] = React.useState("");
+			const [types, setTypes] = React.useState([]);
+			const [next, setNext] = React.useState("");
+			const [visited, setVisited] = React.useState(false);
+			const [find, setFind] = React.useState("");
+			const [busy, setBusy] = React.useState("");
+			const [lose, setLose] = React.useState(null);
+			const load = function () { return wbCall(kind + "_get", { name: props.name }).then(setJ); };
+			React.useEffect(function () { load(); }, [props.name]);
+			const act = function (what, route, body, after) {
+				setBusy(what);
+				return wbCall(route, body).then(function (r) {
+					setBusy("");
+					if (!r.ok) { wbToast(r.error || "没做成"); return r; }
+					if (after) after(r);
+					props.changed();
+					if (r.record) setJ({ ok: true, record: r.record, notes: r.notes || (j && j.notes) || [] }); else load();
+					return r;
+				});
+			};
+			if (!j) return h(WbSheet, { title: "…", close: props.close }, h("div", { className: "wb-muted" }, "正在读取…"));
+			if (!j.ok) return h(WbSheet, { title: "", close: props.close }, h("div", { className: "wb-err" }, j.error));
+			const r = j.record;
+			const st = (cfg[kind + "_states"] || {});
+			const admin = !!(cfg.me && cfg.me.admin);
+			if (edit) return h(WbForm, { cfg: cfg, kind: kind, rec: r, close: function (name) { setEdit(false); if (name) { props.changed(); load(); } } });
+			const isLost = r.state === st.lost || r.state === st.review;
+			const nc = wbDT(r.next_contact);
+			const overdue = !!r.next_contact && wbIsPast(r.next_contact) && (st.open || []).indexOf(r.state) >= 0;
+			const idle = wbAgo(r.last_contact || r.added_at);
+			const fv = function (k) { const x = r[k]; return x == null || x === "" ? h("span", { className: "wb-emptyc" }, "暂无") : String(x); };
+			const kv = function (pairs) { return h("div", { className: "wb-fields" }, pairs.map(function (p, i) { return h("div", { key: i, className: p[2] ? "wide" : "" }, h("span", null, p[0]), h("b", null, p[1])); })); };
+			const openNew = function () { setNext(""); setAdding(true); };
+			const acts = h("div", { className: "wb-acts" },
+				r.can_edit ? h("button", { type: "button", className: "wb-btn", onClick: function () { setEdit(true); } }, "编辑") : null,
+				!isLost ? h("button", { type: "button", className: "wb-btn danger", onClick: function () { setLose(""); } }, kind === "opp" ? "流失/删除" : "流失") : null,
+				isLost && admin && r.state === st.review ? h("button", { type: "button", className: "wb-btn danger", onClick: function () { act("lose", kind + "_lose", { name: r.name, reason: r.lost_reason || "确认流失" }); } }, "确认流失") : null,
+				isLost && admin ? h("button", { type: "button", className: "wb-btn", onClick: function () { act("back", kind + "_lose", { name: r.name, back: true }); } }, "改回跟进") : null,
+				kind === "lead" && admin ? h("button", { type: "button", className: "wb-btn", onClick: function () { setEdit(true); } }, "分配") : null,
+				kind === "opp" && !r.booking && !isLost ? h("button", { type: "button", className: "wb-btn main", disabled: !!busy, onClick: function () {
+					act("convert", "opp_convert", { name: r.name }, function (x) { wbToast("已生成订单，在「订单管理」和「今天」里都能看到"); if (props.go) props.go("orders", { open: x.booking }); });
+				} }, busy === "convert" ? "正在生成…" : "生成订单") : null,
+				kind === "opp" && r.booking ? h("button", { type: "button", className: "wb-btn", onClick: function () { if (props.go) props.go("orders", { open: r.booking }); } }, "查看订单") : null,
+				kind === "lead" && !r.opportunity && !isLost ? h("button", { type: "button", className: "wb-btn main", disabled: !!busy, onClick: function () { act("convert", "lead_convert", { name: r.name }, function () { wbToast("已生成机会"); }); } }, "生成机会") : null);
+			const loseBox = lose != null ? h("div", { className: "wb-adv" }, "流失原因",
+				h("select", { className: "wb-sel", value: lose, onChange: function (e) { setLose(e.target.value); } },
+					[h("option", { key: "", value: "" }, "选一个")].concat((cfg.lost_reasons || []).map(function (x) { return h("option", { key: x, value: x }, x); }))),
+				h("button", { type: "button", className: "wb-btn main", disabled: !lose, onClick: function () { act("lose", kind + "_lose", { name: r.name, reason: lose }).then(function () { setLose(null); }); } }, admin ? "确认流失" : "提交审核"),
+				h("button", { type: "button", className: "wb-btn", onClick: function () { setLose(null); } }, "取消")) : null;
+			const notes = (j.notes || []).filter(function (n) { return !find || (n.text + (n.who_name || "")).indexOf(find) >= 0; });
+			const addForm = adding ? h("div", { className: "wb-sec", style: { border: ".5px solid var(--b2)", borderRadius: 10, padding: 12 } },
+				h("div", { className: "wb-form", style: { gridTemplateColumns: "1fr" } }, h("label", null, "新增记录", h("textarea", { value: note, placeholder: "请输入沟通内容", onChange: function (e) { setNote(e.target.value); } }))),
+				h("div", { style: { fontSize: 12, color: "var(--ink2)" } }, "沟通类型"),
+				h("div", { className: "wb-types" }, (cfg.note_types || []).map(function (t) { const on = types.indexOf(t) >= 0; return h("button", { key: t, type: "button", className: on ? "on" : "", onClick: function () { setTypes(on ? types.filter(function (x) { return x !== t; }) : types.concat([t])); } }, t); })),
+				h("div", { style: { display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 12, color: "var(--ink2)" } },
+					"下次跟进", h("input", { type: "datetime-local", value: next, style: { width: 200, height: 28, border: ".5px solid var(--b2)", borderRadius: 7, padding: "0 6px", background: "var(--base)" }, onChange: function (e) { setNext(e.target.value); } }),
+					next ? null : h("span", { className: "wb-muted" }, "不填就按节奏排（第一次后 2 天，第二次后 3 天，之后每周）"),
+					kind === "opp" ? h("label", { style: { display: "inline-flex", alignItems: "center", gap: 5 } }, h("input", { type: "checkbox", checked: visited, onChange: function (e) { setVisited(e.target.checked); } }), "这次已到店") : null),
+				h("div", { className: "wb-acts", style: { justifyContent: "flex-end" } },
+					h("button", { type: "button", className: "wb-btn", onClick: function () { setAdding(false); } }, "取消"),
+					h("button", { type: "button", className: "wb-btn", onClick: function () { setNote(""); setTypes([]); setVisited(false); } }, "重置"),
+					h("button", { type: "button", className: "wb-btn main", disabled: !note.trim() || !!busy, onClick: function () {
+						act("note", kind + "_follow", { name: r.name, note: note, types: types, next_contact: next ? next.replace("T", " ") : "", visited: visited }, function () { setNote(""); setTypes([]); setVisited(false); setAdding(false); });
+					} }, busy === "note" ? "正在记…" : "确定"))) : null;
+			const recPanel = h("div", { className: "wb-sec" },
+				h("div", { className: "wb-ptabs" }, [["rec", kind === "lead" ? "跟进记录(" + (j.notes || []).length + ")" : "记录"], ["plan", "计划"]].concat(kind === "opp" ? [["sms", "短信记录"]] : []).map(function (t) {
+					return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]);
+				})),
+				tab === "rec" ? h(React.Fragment, null,
+					h("div", { style: { display: "flex", gap: 8 } }, h("span", { className: "wb-search", style: { flex: 1 } }, wbI("search", 14), h("input", { value: find, placeholder: "关键字", onChange: function (e) { setFind(e.target.value); } })),
+						r.can_edit ? h("button", { type: "button", className: "wb-btn main", "aria-label": "新增记录", onClick: openNew }, wbI("plus", 13), "新增") : null),
+					addForm,
+					notes.length ? h("div", { className: "wb-tl" }, notes.map(function (n, i) {
+						const d = wbDT(n.at);
+						return h("div", { key: i }, h("span", { className: "av" }, (n.who_name || "?").slice(0, 1)),
+							h("div", { className: "bx" }, h("div", { className: "who" }, h("b", null, n.who_name || "旧系统"), d ? d.d.replace(/\//g, "-") + " " + d.t : "", (n.types || []).map(function (t) { return h("span", { key: t, className: "wb-pill" }, t); })),
+								h("div", { className: "tx" }, n.text)));
+					})) : h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "还没有记录"))
+					: tab === "plan" ? (nc ? h("div", { className: "wb-plan" + (overdue ? " late" : "") }, h("b", null, "客户跟进"), h("span", null, nc.d + " " + nc.t), overdue ? h("span", { style: { color: "var(--red)" } }, "已超期") : null,
+						h("small", null, (r.followers_names || "") + " · 来自下次跟进时间")) : h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "没有计划。写沟通记录时定下次跟进，就会出现在这里。"))
+						: h(WbEmpty, { icon: "msg", title: "暂未设置短信模板", note: "短信通知（预约到店、订单确认、纪念日祝福）还没有开通。" }));
+			if (kind === "lead") {
+				const a = r.state === st["new"] ? wbAgo(r.added_at) : null;
+				return h(WbSheet, { title: (r.customer || r.phone || r.name), close: props.close },
+					h("div", { className: "wb-headcard" }, h("div", { style: { display: "flex", gap: 8, alignItems: "center" } }, h("span", { className: "nm" }, r.customer || "暂无"), h("span", { className: "wb-pill" }, r.state || "—")),
+						h("div", { className: "ln wb-num" }, r.phone || "暂无联系方式")),
+					acts, loseBox,
+					h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "客户信息"),
+						kv([["宴会类型", fv("kind")], ["客资来源", fv("source")], ["添加日期", fv("added_at")], ["访问信息", r.visit ? wbVisit(r.visit) : h("span", { className: "wb-emptyc" }, "——")],
+							["来源说明", fv("source_note"), true], ["跟进人", r.followers_names || h("span", { style: { color: "var(--red)" } }, (r.state || "待分配") + (a ? " (" + a.text + ")" : ""))], ["图片附件", h("span", { className: "wb-emptyc" }, "暂无")], ["备注信息", fv("note"), true]])),
+					recPanel);
+			}
+			const venueHall = [r.venue, r.hall].filter(Boolean).join(" ");
+			return h(WbSheet, { title: r.title || r.customer || r.name, close: props.close },
+				h("div", { className: "wb-infobar" },
+					h("span", null, r.event_date ? String(r.event_date).replace(/-/g, "/") : "日期待定"), h("span", null, venueHall || "场地待定"),
+					h("span", null, "状态：", h("b", { className: isLost ? "red" : "blue" }, r.state || "—")),
+					h("span", { className: "orange" }, "到店情况：" + (r.category === cfg.visited ? "已到店" : "未到店") + (r.visit_at ? "(预计到店时间:" + String(r.visit_at).slice(0, 16) + ")" : "(预计到店时间:暂无)")),
+					h("span", { className: r.tags ? "" : "wb-emptyc" }, "标签：" + (r.tags || "添加"))),
+				h("div", { className: "wb-headcard" },
+					h("span", { className: "nm" + (r.customer ? "" : " na") }, r.customer || "暂无"),
+					h("div", { className: "ln" }, h("span", { className: "wb-num" }, r.phone || "暂无联系方式"), "|", h("span", null, r.kind || "—"), "|", h("span", null, "跟进人：" + (r.followers_names || "—")),
+						idle && (st.open || []).indexOf(r.state) >= 0 ? h("span", { className: "wb-pill red" }, "已有" + idle.d + "天" + idle.h + "小时未跟进") : null,
+						nc ? h("span", null, "下次跟进时间：" + nc.d) : null, overdue ? h("span", { style: { color: "var(--red)" } }, "已超期") : null)),
+				h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "主要信息", acts), loseBox,
+					kv([["宴会日期", r.event_date ? String(r.event_date).replace(/-/g, "/") + (r.slot ? " " + r.slot : "") : h("span", { className: "wb-emptyc" }, "暂无")], ["宴会场地", venueHall || h("span", { className: "wb-emptyc" }, "暂无")],
+						["新郎称呼", fv("groom")], ["新郎电话", fv("groom_phone")], ["新娘称呼", fv("bride")], ["新娘电话", fv("bride_phone")], ["预算", fv("budget")],
+						["来源选择", r.source ? r.source + (r.source_note ? "（" + r.source_note + "）" : "") : h("span", { className: "wb-emptyc" }, "暂无")], ["策划师", fv("planner"), true],
+						["关联案例", h("span", { className: "wb-emptyc" }, "还没有关联")], ["添加日期", r.added_at ? String(r.added_at).replace(/-/g, "/") : h("span", { className: "wb-emptyc" }, "暂无")]])),
+				h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "更多信息"),
+					kv([["宴会桌数", fv("tables")], ["场景", fv("scene")], ["新郎行业", fv("groom_job")], ["新娘行业", fv("bride_job")], ["其他联系方式", fv("other_contact")], ["来宾说明", fv("guests_note"), true]])),
+				h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "客户喜好"), h("div", { className: "wb-cards4", style: { padding: 0, gridTemplateColumns: "repeat(3, minmax(0,1fr))" } },
+					[["浏览记录", 0], ["TA标记的喜好", 0], ["销售记录的喜好", 0]].map(function (x) { return h("div", { key: x[0] }, x[0], h("b", { className: "wb-num" }, String(x[1]))); }))),
+				recPanel);
+		}
+		function WbStats(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const now = new Date();
+			const [range, setRange] = React.useState({ from: wbYmd(new Date(now.getFullYear(), now.getMonth(), 1)), to: wbYmd(new Date(now.getFullYear(), now.getMonth() + 1, 0)) });
+			const [all, setAll] = React.useState(true);
+			const [who, setWho] = React.useState("");
+			const [j, setJ] = React.useState(null);
+			const [tab, setTab] = React.useState("all");
+			React.useEffect(function () { let live = true; wbCall("stats", Object.assign({ follower: who }, all ? {} : range)).then(function (x) { if (live) setJ(x); }); return function () { live = false; }; }, [range, all, who]);
+			const tabs = [["all", "总览"], ["people", "按人员"], ["source", "按来源"], ["kind", "按客户类型"], ["new", "新增列表"], ["target", "销售目标"], ["visit", "小程序访问统计"]];
+			let body;
+			if (!j) body = h("div", { className: "wb-empty" }, "正在读取…");
+			else if (!j.ok) body = h("div", { className: "wb-err" }, j.error);
+			else {
+				const k = j.kpis || {};
+				const table = function (rows, first) {
+					return rows.length ? h("table", { className: "wb-mini" }, h("thead", null, h("tr", null, h("th", null, first), h("th", { className: "n" }, "机会"), h("th", { className: "n" }, "成单"), h("th", { className: "n" }, "流失"), h("th", { className: "n" }, "成交率"), h("th", { className: "n" }, "占比"))),
+						h("tbody", null, rows.map(function (r) { return h("tr", { key: r.name }, h("td", null, r.name), h("td", { className: "n" }, r.total), h("td", { className: "n" }, r.won), h("td", { className: "n" }, r.lost), h("td", { className: "n" }, r.total ? Math.round(r.won * 100 / r.total) + "%" : "—"), h("td", { className: "n" }, j.total ? Math.round(r.total * 100 / j.total) + "%" : "—")); })))
+						: h(WbEmpty, { icon: "chart", title: "暂无数据" });
+				};
+				const max = Math.max.apply(null, [1].concat(j.by_month.map(function (m) { return m.count; })));
+				if (tab === "all") body = h("div", { style: { display: "flex", flexDirection: "column", gap: 14 } },
+					h("div", { className: "wb-stat4", style: { gridTemplateColumns: "repeat(4, minmax(0,1fr))" } },
+						[["新增量", k["new"]], ["成交量", k.won], ["成交额", k.amount], ["成交率", k.rate == null ? null : k.rate + "%"], ["流失量", k.lost], ["到店量", k.visited], ["已收款(元)", k.paid]].map(function (x) {
+							return h("div", { key: x[0], title: x[1] == null ? "还没有金额数据（财务未开通）" : "" }, h("span", null, x[0]), h("b", { className: "wb-num", style: x[1] == null ? { color: "var(--ink3)" } : null }, x[1] == null ? "—" : String(x[1])));
+						})),
+					h("div", null, h("div", { className: "wb-h", style: { fontSize: 13 } }, "新增量 · 趋势图（按月）"),
+						j.by_month.length ? h(React.Fragment, null, h("div", { className: "wb-bars" }, j.by_month.map(function (m) { return h("div", { key: m.month, title: m.month + "：" + m.count, style: { height: Math.round(m.count * 100 / max) + "%" } }); })),
+							h("div", { className: "wb-muted", style: { fontSize: 11, display: "flex", justifyContent: "space-between" } }, h("span", null, (j.by_month[0] || {}).month || ""), h("span", null, (j.by_month[j.by_month.length - 1] || {}).month || "")))
+							: h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "这段时间没有新增")),
+					h("div", null, h("div", { className: "wb-h", style: { fontSize: 13, marginBottom: 6 } }, "按客户预算统计"), h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "预算多是文字区间，在机会列表的「结果统计」里按预算看。")));
+				else if (tab === "people") body = table(j.by_follower, "跟进人");
+				else if (tab === "source") body = table(j.by_source, "来源");
+				else if (tab === "kind") body = table(j.by_kind, "客户类型");
+				else if (tab === "new") body = h(React.Fragment, null,
+					h("div", { className: "wb-cards4", style: { padding: 0, gridTemplateColumns: "repeat(3, minmax(0,1fr))" } }, [["新增订单", "—"], ["新增机会", (j.new_rows || []).length], ["新增客资", "—"]].map(function (x) { return h("div", { key: x[0] }, h("b", { className: "wb-num" }, String(x[1])), x[0]); })),
+					(j.new_rows || []).length ? h("div", { className: "wb-tbl", style: { padding: 0 } }, h("table", null,
+						h("thead", null, h("tr", null, ["序号", "订单日期", "酒店", "客户姓名", "宴会类型", "来源", "预算/资金", "跟进人", "添加时间", "添加人"].map(function (c) { return h("th", { key: c }, c); }))),
+						h("tbody", null, j.new_rows.map(function (r, i) { return h("tr", { key: r.name }, h("td", { className: "idx" }, String(i + 1)), h("td", { className: "wb-num" }, r.date || "—"), h("td", null, h("div", { className: "wb-ell" }, r.venue || "—")), h("td", null, r.customer || "—"), h("td", null, r.kind || "—"), h("td", null, r.source || "—"), h("td", null, r.budget || "—"), h("td", null, h("div", { className: "wb-ell2" }, r.followers || "—")), h("td", { className: "wb-num" }, String(r.added_at || "").slice(0, 16)), h("td", null, r.added_by || "—")); }))))
+						: h(WbEmpty, { icon: "chart", title: "暂无数据" }));
+				else body = h(WbEmpty, { icon: "chart", title: "暂无数据", note: tab === "visit" ? "小程序访问量来自旧系统的小程序，还没有接进来。" : "还没有定销售目标。" });
+			}
+			return h("div", { className: "wb-scroll" }, h("div", { style: { padding: "12px 16px", display: "flex", flexDirection: "column", gap: 12 } },
+				h("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+					h("label", { className: "wb-muted", style: { fontSize: 12, display: "inline-flex", gap: 4, alignItems: "center" } }, h("input", { type: "checkbox", checked: all, onChange: function (e) { setAll(e.target.checked); } }), "全部时间"),
+					all ? null : h(React.Fragment, null, h("input", { type: "date", value: range.from, className: "wb-sel", style: { backgroundImage: "none", padding: "0 6px", maxWidth: 140 }, onChange: function (e) { setRange(Object.assign({}, range, { from: e.target.value })); } }), "–",
+						h("input", { type: "date", value: range.to, className: "wb-sel", style: { backgroundImage: "none", padding: "0 6px", maxWidth: 140 }, onChange: function (e) { setRange(Object.assign({}, range, { to: e.target.value })); } })),
+					h("select", { className: "wb-sel", value: who, "aria-label": "人员", onChange: function (e) { setWho(e.target.value); } }, [h("option", { key: "", value: "" }, "全部人员")].concat((cfg.people || []).map(function (p) { return h("option", { key: p.login, value: p.login }, p.name); })))),
+				h("div", { className: "wb-ptabs" }, tabs.map(function (t) { return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]); })),
+				body));
+		}
+		function WbCustomers() {
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			React.useEffect(function () { wbCall("customer_list", {}).then(setJ); }, []);
+			const cols = ["客户", "服务次数", "累计金额", "订单名称", "当前状态", "合同金额", "客户角色", "创建时间", "操作"];
+			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } },
+				h("div", { className: "wb-filters" }, h("div", { className: "r1" },
+					h("select", { className: "wb-sel", "aria-label": "状态" }, ["请选择", "咨询中", "执行中", "已流失", "已完结"].map(function (x) { return h("option", { key: x }, x); })),
+					h("span", { className: "wb-search", style: { width: 200 } }, wbI("search", 14), h("input", { placeholder: "客户/电话/订单名称", "aria-label": "搜索客户" })),
+					h("select", { className: "wb-sel", "aria-label": "类型" }, ["请选择", "婚礼", "商业庆典", "生日宴", "其他", "目的地婚礼"].map(function (x) { return h("option", { key: x }, x); })))),
+				h("div", { className: "wb-tbl" }, !j ? h("div", { className: "wb-empty" }, "正在读取…") : !j.ok ? h("div", { className: "wb-err" }, j.error)
+					: h(React.Fragment, null, h("table", null, h("thead", null, h("tr", null, cols.map(function (c) { return h("th", { key: c }, c); }))),
+						h("tbody", null, j.rows.map(function (r) { return h("tr", { key: r.name }, h("td", null, r.customer_name || r.name), h("td", null, "—"), h("td", null, "—"), h("td", null, "—"), h("td", null, "—"), h("td", null, "—"), h("td", null, r.customer_group || "—"), h("td", { className: "wb-num" }, String(r.creation || "").slice(0, 10)), h("td", null, "")); }))),
+						!j.total ? h(WbEmpty, { icon: "people", title: "暂无数据", note: "成单的客人会在这里留档：服务次数、累计金额、订单名称。旧系统里这一页也是空的。" }) : null)),
+				h(WbPager, { total: (j && j.total) || 0, page: 1, size: 20, go: function () {} }));
+		}
+		// ---- 订单管理 (the bookings) ----
+		const WB_EXEC = [["doing", "执行中", "var(--accent)"], ["late", "已超期", "var(--red)"], ["soon", "即将超期", "var(--orange)"], ["waiting", "未开始", "var(--ink3)"]];
+		function WbOrders(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const [tab, setTab] = React.useState("store");
+			const [newOne, setNewOne] = React.useState(null);
+			const [open, setOpen] = React.useState(null);
+			const [round, setRound] = React.useState(0);
+			React.useEffect(function () { if (props.want) { if (props.want.tab) setTab(props.want.tab); if (props.want.open) setOpen(props.want.open); } }, [props.want]);
+			const tabs = [["store", "店内订单"], ["mine", "我的订单"], ["stats", "订单统计"], ["exec", "状态执行情况"]];
+			let body;
+			if (tab === "store" || tab === "mine") body = h(WbOrderList, { key: tab + round, cfg: cfg, mine: tab === "mine", open: setOpen, create: setNewOne, want: props.want });
+			else if (tab === "stats") body = h(WbOrderStats, { cfg: cfg });
+			else body = h(WbExecBoard, { cfg: cfg, open: setOpen, want: props.want });
+			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" } },
+				h("div", { className: "wb-stabs", role: "tablist" }, tabs.map(function (t) { return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]); }),
+					h("span", { className: "end" }, h("span", { title: "订单各步和时限在「今天」页的「时限」里改" }, "订单设置"), h("span", null, "帮助"))),
+				body,
+				newOne ? h(WbOrderForm, { cfg: cfg, kind: newOne.kind, close: function (id) { setNewOne(null); if (id) { setRound(round + 1); setOpen(id); } } }) : null,
+				open ? h(WbOrder, { cfg: cfg, id: open, close: function () { setOpen(null); }, changed: function () { setRound(round + 1); } }) : null);
+		}
+		function WbOrderList(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const [service, setService] = React.useState("on");
+			const [dateBy, setDateBy] = React.useState("date");
+			const [from, setFrom] = React.useState("");
+			const [to, setTo] = React.useState("");
+			const [stage, setStage] = React.useState("");
+			const [exec, setExec] = React.useState("");
+			const [qIn, setQIn] = React.useState("");
+			const [q, setQ] = React.useState("");
+			const [view, setView] = React.useState("list");
+			const [expand, setExpand] = React.useState(false);
+			const [page, setPage] = React.useState(1);
+			const [size, setSize] = wbKeep("order-size", 15);
+			const [data, setData] = React.useState(null);
+			React.useEffect(function () { if (props.want && props.want.exec && !props.mine) setExec(props.want.exec); }, [props.want]);
+			React.useEffect(function () { const t = setTimeout(function () { setQ(qIn); setPage(1); }, 300); return function () { clearTimeout(t); }; }, [qIn]);
+			React.useEffect(function () {
+				let live = true;
+				wbCall("order_list", { service: service, stage: stage, exec: exec, mine: !!props.mine, q: q, from: from, to: to, date_by: dateBy, page: page, size: size }).then(function (j) { if (live) setData(j); });
+				return function () { live = false; };
+			}, [service, stage, exec, q, from, to, dateBy, page, size]);
+			if (data && !data.ok && data.code === "schedule-off") return h(WbEmpty, { icon: "doc", title: "订单就是档期里的场次", note: "这个站点还没有开档期，所以没有订单。开了档期以后，这里和「今天」用的是同一份场次。" });
+			const counts = (data && data.counts) || {};
+			const stagesAll = (data && data.stages) || [];
+			const shown = expand ? stagesAll : stagesAll.slice(0, 10);
+			const roles = (cfg.roles || []);
+			const rows = (data && data.rows) || [];
+			const empty = h("span", { className: "wb-emptyc" }, "暂无");
+			const cellList = function (k, o) {
+				const e = o.ext || {};
+				if (k === "tags") return e.tags ? String(e.tags).split(/[,，、]/).filter(Boolean).slice(0, 2).map(function (t, i) { return h("span", { key: i, className: "wb-tag on", style: { marginRight: 3, color: /延期|急/.test(t) ? "var(--red)" : "var(--accent)" } }, t); }) : h("span", { className: "wb-tag" }, "暂无");
+				if (k === "date") return h(React.Fragment, null, h("div", { className: "wb-num" }, String(o.date || "").replace(/-/g, "/")), e.slot ? h("div", { className: "sub" }, e.slot) : null);
+				if (k === "venue") return o.where ? h("div", { className: "wb-ell" }, o.where) : empty;
+				if (k === "customer") return h("div", { className: "wb-ell" }, o.title);
+				if (k === "owner") return o.owner_names ? h("div", { className: "wb-ell2", title: o.owner_names }, o.owner_names) : empty;
+				if (k === "stage") {
+					if (o.archived) return h("span", { className: "wb-emptyc" }, "已流失");
+					if (o.complete) return h("span", { style: { color: "var(--accent)" } }, o.stage_name);
+					return h("span", null, o.stage_name, o.exec === "late" ? h("span", { style: { color: "var(--red)" } }, " (超期)") : null);
+				}
+				if (k === "budget") return e.budget ? h("div", { className: "wb-ell2", title: e.budget }, e.budget) : empty;
+				if (k === "added_at") { const d = wbDT(e.added_at || o.created_at); return d ? h("div", { className: "wb-num" }, d.d.replace(/\//g, "-") + (d.t ? " " + d.t : "")) : empty; }
+				if (k === "store") return e.store ? h("div", { className: "wb-ell" }, e.store) : empty;
+				if (k === "kind") return e.kind || empty;
+				const v = e[k];
+				return v ? h("div", { className: "wb-ell" }, v) : empty;
+			};
+			let table;
+			if (view === "person") {
+				table = h("table", null, h("thead", null, h("tr", null, h("th", null, "序号"), h("th", null, "订单"), h("th", null, "状态"), roles.map(function (r) { return h("th", { key: r.id }, r.name); }))),
+					h("tbody", null, rows.map(function (o, i) {
+						return h("tr", { key: o.id, onClick: function () { props.open(o.id); } }, h("td", { className: "idx" }, String((data.page - 1) * data.size + i + 1)),
+							h("td", null, h("div", { className: "wb-ell3" }, (o.where || "酒店待定") + " " + o.title)), h("td", null, cellList("stage", o)),
+							roles.map(function (r) { const nm = o.team.filter(function (m) { return m.role === r.id; }).map(function (m) { return m.name; }).join("/"); return h("td", { key: r.id }, nm || empty); }));
+					})));
+			} else if (view === "money") {
+				const mcols = ["合同价", "布置费用", "未收", "物料费用", "报销合计", "利润", "增加费用", "人员费用", "其它费用"];
+				table = h("table", null, h("thead", null, h("tr", null, h("th", null, "序号"), h("th", null, "订单"), h("th", null, "负责人员"), mcols.map(function (c) { return h("th", { key: c }, c); }))),
+					h("tbody", null, rows.map(function (o, i) {
+						return h("tr", { key: o.id, onClick: function () { props.open(o.id); } }, h("td", { className: "idx" }, String((data.page - 1) * data.size + i + 1)),
+							h("td", null, h("div", { className: "wb-ell3" }, (o.where || "酒店待定") + " " + o.title)), h("td", null, h("div", { className: "wb-ell2" }, o.owner_names || "暂无")),
+							mcols.map(function (c, j2) { return h("td", { key: c, className: "wb-num" }, j2 === 0 ? "0" : empty); }));
+					})));
+			} else {
+				const cols = cfg.order_columns || ["date", "venue", "customer", "stage"];
+				table = h("table", null,
+					h("thead", null, h("tr", null, h("th", { style: { width: 24 } }, h("i", { className: "wb-cb" })), h("th", null, "序号"), cols.map(function (c) { return h("th", { key: c }, wbL(cfg, "order." + c)); }), h("th", null, "操作"))),
+					h("tbody", null, rows.map(function (o, i) {
+						return h("tr", { key: o.id, onClick: function () { props.open(o.id); } }, h("td", null, h("i", { className: "wb-cb" })), h("td", { className: "idx wb-num" }, String((data.page - 1) * data.size + i + 1)),
+							cols.map(function (c) { return h("td", { key: c }, cellList(c, o)); }), h("td", null, h("span", { style: { color: "var(--accent)", fontSize: 12 } }, "详情")));
+					})));
+			}
+			return h(React.Fragment, null,
+				h("div", { className: "wb-filters" }, h("div", { className: "r1" },
+					h("select", { className: "wb-sel", value: dateBy, "aria-label": "日期类型", onChange: function (e) { setDateBy(e.target.value); setPage(1); } }, h("option", { value: "date" }, "宴会日期"), h("option", { value: "added" }, "添加日期")),
+					h("input", { type: "date", value: from, "aria-label": "起始日期", className: "wb-sel", style: { backgroundImage: "none", padding: "0 6px", maxWidth: 138 }, onChange: function (e) { setFrom(e.target.value); setPage(1); } }), "至",
+					h("input", { type: "date", value: to, "aria-label": "结束日期", className: "wb-sel", style: { backgroundImage: "none", padding: "0 6px", maxWidth: 138 }, onChange: function (e) { setTo(e.target.value); setPage(1); } }),
+					h("select", { className: "wb-sel", value: service, "aria-label": "订单状态", onChange: function (e) { setService(e.target.value); setStage(""); setPage(1); } },
+						h("option", { value: "on" }, "服务中"), h("option", { value: "lost" }, "已流失"), h("option", { value: "review" }, "流失审核中")),
+					h("span", { className: "wb-search", style: { width: 168 } }, wbI("search", 14), h("input", { value: qIn, placeholder: props.mine ? "客户姓名/电话/服务项目" : "新人 / 场地 / 负责人", "aria-label": "搜索订单", onChange: function (e) { setQIn(e.target.value); } })),
+					h("span", { className: "end" },
+						h("span", { className: "wb-seg" }, [["list", "列表"], ["person", "按人员"], ["money", "按金额"]].map(function (x) { return h("button", { key: x[0], type: "button", className: view === x[0] ? "on" : "", onClick: function () { setView(x[0]); } }, x[1]); })),
+						h(WbDropdown, { className: "wb-btn main", label: h(React.Fragment, null, wbI("plus", 13), "新增订单 ▾"),
+							items: (cfg.kinds || []).map(function (k) { return { label: k + "订单", pick: function () { props.create({ kind: k }); } }; }).concat([{ label: "分享给客户填写", disabled: true, title: "还没有客户端" }]) })))),
+				!props.mine ? h("div", { className: "wb-pending" }, h("b", null, "⊙ 待处理"),
+					h("button", { type: "button", onClick: function () { setExec(exec === "doing" ? "" : "doing"); setPage(1); } }, "当前执行中的状态(", h("span", { className: "wb-num" }, String(((counts.exec || {}).doing) || 0)), ")"),
+					h("button", { type: "button", onClick: function () { setExec(exec === "late" ? "" : "late"); setPage(1); } }, "已超期状态(", h("span", { className: "wb-num" }, String(((counts.exec || {}).late) || 0)), ")"),
+					exec ? h("button", { type: "button", style: { color: "var(--ink2)" }, onClick: function () { setExec(""); } }, "× 清掉") : null) : null,
+				!props.mine ? h("div", { className: "wb-quick", "aria-label": "订单状态快捷筛选" },
+					h("button", { type: "button", className: "lead" + (!stage ? " on" : ""), onClick: function () { setStage(""); setPage(1); } }, "默认(" + String(service === "lost" ? counts.lost || 0 : counts.on || 0) + ")："),
+					shown.map(function (s) { return h("button", { key: s.id, type: "button", className: stage === s.id ? "on" : "", onClick: function () { setStage(stage === s.id ? "" : s.id); setPage(1); } }, s.name, h("b", { className: "wb-num" }, String(s.count))); }),
+					stagesAll.length > 10 ? h("button", { type: "button", style: { color: "var(--accent)" }, onClick: function () { setExpand(!expand); } }, expand ? "收起 ▴" : "展开 ▾") : null) : null,
+				h("div", { className: "wb-result" }, "共 ", h("span", { className: "wb-num" }, data && data.ok ? String(data.total) : "—"), " 场", h("span", { className: "wb-muted", style: { marginLeft: 8 } }, "订单就是「今天」里的场次，推进一步两边都变"),
+					view === "money" ? h("span", { className: "wb-muted", style: { marginLeft: 8 } }, "· 财务没开通，金额都是空的") : null),
+				h("div", { className: "wb-tbl" }, !data ? h("div", { className: "wb-empty" }, "正在读取…") : !data.ok ? h("div", { className: "wb-err" }, data.error)
+					: !rows.length ? h(WbEmpty, { icon: "doc", title: "暂无数据" }) : table),
+				data && data.ok && data.total > 0 ? h(WbPager, { total: data.total, page: data.page, size: data.size, sizes: WB_SIZES, go: setPage, resize: function (s) { setSize(s); setPage(1); } }) : null);
+		}
+		function WbOrderStats() {
+			const h = React.createElement;
+			const [tab, setTab] = React.useState("chart");
+			const [service, setService] = React.useState("on");
+			const [j, setJ] = React.useState(null);
+			React.useEffect(function () { let live = true; wbCall("order_stats", { service: service }).then(function (x) { if (live) setJ(x); }); return function () { live = false; }; }, [service]);
+			const bars = function (list, key) {
+				const max = Math.max.apply(null, [1].concat(list.map(function (x) { return x[key || "count"]; })));
+				return list.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 5 } }, list.slice(0, 10).map(function (x) {
+					return h("div", { key: x.name, style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12 } },
+						h("span", { style: { width: 84, flex: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--ink2)" } }, x.name),
+						h("span", { style: { flex: 1, height: 8, background: "var(--soft)", borderRadius: 4, overflow: "hidden" } }, h("span", { style: { display: "block", height: "100%", width: Math.round(x[key || "count"] * 100 / max) + "%", background: "var(--accent)", opacity: .75 } })),
+						h("span", { className: "wb-num", style: { width: 30, textAlign: "right" } }, String(x[key || "count"])));
+				})) : h("div", { className: "wb-bempty" }, "暂无数据");
+			};
+			const card = function (title, inner, note) { return h("div", { className: "wb-box", style: { padding: "12px 14px", display: "flex", flexDirection: "column", gap: 8 } }, h("div", { className: "wb-h", style: { fontSize: 13 } }, title, note ? h("small", { className: "wb-muted", style: { fontWeight: 400, marginLeft: 6 } }, note) : null), inner); };
+			let body;
+			if (tab !== "chart") body = h(WbEmpty, { icon: "chart", title: "暂无数据", note: tab === "index" ? "金额和回款都是空的（财务没开通）。" : "沟通记录和计划在销售管理里按机会看。" });
+			else if (!j) body = h("div", { className: "wb-empty" }, "正在读取…");
+			else if (!j.ok) body = h("div", { className: "wb-err" }, j.error);
+			else body = h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 10 } },
+				card("按订单状态", h(React.Fragment, null,
+					j.by_stage.some(function (s) { return s.normal + s.late; }) ? h("div", { style: { display: "flex", flexDirection: "column", gap: 5 } }, j.by_stage.filter(function (s) { return s.normal + s.late; }).map(function (s) {
+						return h("div", { key: s.name, style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12 } }, h("span", { style: { width: 84, color: "var(--ink2)" } }, s.name),
+							h("span", { className: "wb-num" }, "正常 " + s.normal), h("span", { className: "wb-num", style: { color: s.late ? "var(--red)" : "var(--ink3)" } }, "超期 " + s.late));
+					})) : h("div", { className: "wb-bempty" }, "暂无数据")), "限当前进行中的订单"),
+				card("按服务类型", bars(j.by_kind)), card("按来源", bars(j.by_source)), card("按人员", bars(j.by_person)),
+				card("酒店合作频次", bars(j.by_venue)), card("年度统计", bars(j.by_year.slice().sort(function (a, b) { return a.name < b.name ? 1 : -1; }))));
+			return h("div", { className: "wb-scroll" }, h("div", { style: { padding: "12px 16px", display: "flex", flexDirection: "column", gap: 12 } },
+				h("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+					h("span", { className: "wb-seg" }, [["chart", "图表统计"], ["index", "指标统计"], ["rec", "记录统计"], ["plan", "计划统计"]].map(function (x) { return h("button", { key: x[0], type: "button", className: tab === x[0] ? "on" : "", onClick: function () { setTab(x[0]); } }, x[1]); })),
+					h("select", { className: "wb-sel", value: service, onChange: function (e) { setService(e.target.value); } }, h("option", { value: "on" }, "服务中"), h("option", { value: "lost" }, "已流失"), h("option", { value: "all" }, "全部")),
+					j && j.ok ? h("span", { className: "wb-muted", style: { fontSize: 12, marginLeft: "auto" } }, "共 " + j.total + " 场") : null),
+				body));
+		}
+		function WbExecBoard(props) {
+			const h = React.createElement;
+			const [view, setView] = React.useState("board");
+			const [j, setJ] = React.useState(null);
+			React.useEffect(function () { let live = true; wbCall("order_list", { service: "on", size: 100, all: true }).then(function (x) { if (live) setJ(x); }); return function () { live = false; }; }, []);
+			const rows = ((j && j.rows) || []).filter(function (o) { return o.exec; });
+			const nowStep = function (o) { return (o.steps || []).find(function (s) { return s.state === "now"; }) || {}; };
+			const cols = [["late", "已超期", "var(--red)"], ["soon", "即将超期", "var(--orange)"], ["doing", "执行中", "var(--accent)"], ["waiting", "未开始", "var(--ink2)"]];
+			const card = function (o) {
+				const s = nowStep(o);
+				const lateDays = s.due && o.exec === "late" ? Math.round((Date.now() - new Date(s.due + "T23:59").getTime()) / 864e5) : 0;
+				return h("button", { key: o.id, type: "button", className: "wb-card", onClick: function () { props.open(o.id); } },
+					h("div", { className: "t" }, h("b", null, o.stage_name), h("span", { className: "wb-pill" }, "去完成")),
+					h("div", null, "截止日期：" + (s.due ? s.due.replace(/-/g, "/") : "没有时限"), lateDays > 0 ? h("span", { style: { color: "var(--red)" } }, "(超期" + lateDays + "天)") : null),
+					h("div", null, "订单：" + String(o.date || "").replace(/-/g, "") + "." + (o.where || o.title) + " ›"),
+					h("div", null, "负责人：" + (o.owner_names || "—")));
+			};
+			let body;
+			if (!j) body = h("div", { className: "wb-empty" }, "正在读取…");
+			else if (!j.ok) body = h("div", { className: "wb-err" }, j.error);
+			else if (view === "board") body = h("div", { className: "wb-board" }, cols.map(function (c) {
+				const list = rows.filter(function (o) { return o.exec === c[0]; });
+				return h("div", { key: c[0], className: "wb-bcol" }, h("div", { className: "hd", style: { background: c[2] } }, c[1], h("i", null, String(list.length))),
+					h("div", { className: "bd" }, list.length ? list.map(card) : h("div", { className: "wb-bempty" }, "暂无数据")));
+			}));
+			else if (view === "list") body = h("div", { className: "wb-tbl" }, h("table", null,
+				h("thead", null, h("tr", null, ["订单", "当前状态", "执行情况", "执行人员", "执行期限"].map(function (c) { return h("th", { key: c }, c); }))),
+				h("tbody", null, rows.map(function (o) {
+					const s = nowStep(o);
+					return h("tr", { key: o.id, onClick: function () { props.open(o.id); } }, h("td", null, h("div", { className: "wb-ell3" }, String(o.date || "").replace(/-/g, "") + "." + (o.where || o.title))), h("td", null, o.stage_name),
+						h("td", { style: { color: (cols.find(function (c) { return c[0] === o.exec; }) || [])[2] } }, (cols.find(function (c) { return c[0] === o.exec; }) || [])[1]), h("td", null, h("div", { className: "wb-ell2" }, o.owner_names || "—")), h("td", { className: "wb-num" }, s.due || "—"));
+				}))));
+			else body = h(WbEmpty, { icon: "chart", title: view === "gantt" ? "甘特图" : "统计", note: "执行中 " + rows.filter(function (o) { return o.exec === "doing"; }).length + " · 已超期 " + rows.filter(function (o) { return o.exec === "late"; }).length + " · 即将超期 " + rows.filter(function (o) { return o.exec === "soon"; }).length + " · 未开始 " + rows.filter(function (o) { return o.exec === "waiting"; }).length });
+			return h(React.Fragment, null,
+				h("div", { className: "wb-filters" }, h("div", { className: "r1" },
+					h("span", { className: "wb-seg" }, [["board", "分类"], ["list", "列表"], ["gantt", "甘特图"], ["count", "统计"]].map(function (x) { return h("button", { key: x[0], type: "button", className: view === x[0] ? "on" : "", onClick: function () { setView(x[0]); } }, x[1]); })),
+					h("span", { className: "end wb-muted", style: { fontSize: 12 } }, "每一步的截止日按「今天」页的时限算"))),
+				body);
+		}
+		function WbOrderForm(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const base = ["kind", "date", "slot", "venue", "hall", "groom", "groom_phone", "bride", "bride_phone", "budget", "source", "source_note", "planner"];
+			const extra = ["tables", "scene", "groom_job", "bride_job", "other_contact", "guests_note"];
+			const [v, setV] = React.useState({ kind: props.kind || "" });
+			const [more, setMore] = React.useState(false);
+			const [err, setErr] = React.useState("");
+			const [busy, setBusy] = React.useState(false);
+			const lab = function (k) { return ({ kind: "宴会类型 *", date: "宴会日期 *", slot: "时段", source: "来源选择 *" })[k] || wbL(cfg, "order." + k, wbL(cfg, "opp." + k)); };
+			const field = function (k) {
+				const on = function (e) { const x = e.target.value; setV(function (o) { const n = Object.assign({}, o); n[k] = x; return n; }); };
+				const opts = { kind: cfg.kinds, slot: cfg.slots, source: cfg.sources, scene: cfg.scenes }[k];
+				const input = opts ? h("select", { value: v[k] || "", onChange: on }, [h("option", { key: "", value: "" }, "请选择")].concat(opts.map(function (o) { return h("option", { key: o, value: o }, o); })))
+					: k === "date" ? h("input", { type: "date", value: v[k] || "", onChange: on })
+						: /planner|guests_note/.test(k) ? h("textarea", { value: v[k] || "", onChange: on, placeholder: "请输入" })
+							: h("input", { value: v[k] || "", onChange: on, placeholder: k === "venue" ? "例 希尔顿酒店" : "请输入", list: k === "budget" ? "wb-budgets2" : undefined });
+				return h("label", { key: k, className: /planner|guests_note/.test(k) ? "wide" : "" }, lab(k), input);
+			};
+			const save = function () {
+				const miss = ["kind", "date", "source"].filter(function (k) { return !String(v[k] || "").trim(); });
+				if (miss.length) { setErr("请填写：" + miss.map(function (k) { return lab(k).replace(" *", ""); }).join("、")); return; }
+				if (!v.groom && !v.bride && !v.venue) { setErr("至少写上新人称呼或场地。"); return; }
+				setBusy(true);
+				wbCall("order_create", { fields: v }).then(function (j) { setBusy(false); if (!j.ok) { setErr(j.error || "没建成"); return; } wbToast("已建好，「今天」里也能看到"); props.close(j.order.id); });
+			};
+			return h(WbSheet, { title: "新增" + (v.kind || "") + "订单", close: function () { props.close(null); }, tools: h("button", { type: "button", className: "wb-btn main", disabled: busy, onClick: save }, busy ? "正在建…" : "确定") },
+				err ? h("div", { className: "wb-err", style: { margin: 0 } }, err) : null,
+				h("datalist", { id: "wb-budgets2" }, (cfg.budgets || []).map(function (b) { return h("option", { key: b, value: b }); })),
+				h("div", { className: "wb-h", style: { fontSize: 13 } }, "基本信息"),
+				h("div", { className: "wb-form" }, base.map(field)),
+				h("button", { type: "button", style: { color: "var(--accent)", fontSize: 12.5, alignSelf: "flex-start" }, onClick: function () { setMore(!more); } }, more ? "收起详细信息 ▴" : "展开填写详细信息 ▾"),
+				more ? h("div", { className: "wb-form" }, extra.map(field)) : null,
+				h("div", { className: "wb-muted", style: { fontSize: 12 } }, "订单建在档期里：签了单，从「时间推进」开始；不是管理员建的，你就是主负责。"));
+		}
+		function WbOrder(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			const [busy, setBusy] = React.useState(false);
+			const [edit, setEdit] = React.useState(null);
+			const [tab, setTab] = React.useState("file");
+			const load = function () { return wbCall("order_get", { id: props.id }).then(setJ); };
+			React.useEffect(function () { load(); }, [props.id]);
+			if (!j) return h(WbSheet, { title: "…", close: props.close }, h("div", { className: "wb-muted" }, "正在读取…"));
+			if (!j.ok) return h(WbSheet, { title: "", close: props.close }, h("div", { className: "wb-err" }, j.error));
+			const o = j.order;
+			const e = o.ext || {};
+			const move = function (body) {
+				setBusy(true);
+				wbCall("order_advance", Object.assign({ id: o.id }, body)).then(function (r) { setBusy(false); if (!r.ok) { wbToast(r.error || "没推进成"); return; } setJ(r); props.changed(); });
+			};
+			const editable = ["slot", "hall", "kind", "budget", "tags", "source", "source_note", "planner_note", "tables", "scene", "groom_job", "bride_job", "other_contact", "guests_note", "next_follow"];
+			const cur = o.stage_index;
+			const last = (o.steps || []).length - 1;
+			const fv = function (x) { return x == null || x === "" ? h("span", { className: "wb-emptyc" }, "暂无") : String(x); };
+			const kv = function (pairs) { return h("div", { className: "wb-fields" }, pairs.map(function (p, i) { return h("div", { key: i, className: p[2] ? "wide" : "" }, h("span", null, p[0]), h("b", null, p[1])); })); };
+			const f = o.fields || {};
+			let body;
+			if (tab === "file") body = h(React.Fragment, null,
+				h("div", { className: "wb-headcard" }, h("span", { className: "nm" }, o.title), h("div", { className: "ln" }, h("span", { className: "wb-num" }, f.phone || "暂无联系方式"), "|", h("span", null, e.kind || "—"), "|", h("span", null, "负责人：" + (o.owner_names || "—"))),
+					h("div", { className: "ln" }, e.converted_at ? "◷ " + String(e.converted_at).slice(0, 10).replace(/-/g, "/") + "生成订单" : o.created_at ? "◷ " + String(o.created_at).slice(0, 10).replace(/-/g, "/") + "建单" : "")),
+				h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "订单状态",
+					h("span", { className: "wb-acts" },
+						o.can_edit && !o.archived && cur < last ? h("button", { type: "button", className: "wb-btn main", disabled: busy, onClick: function () { move({ from: o.stage }); } }, "推进到「" + o.steps[cur + 1].name + "」") : null,
+						o.can_edit && !o.archived && cur > 0 ? h("button", { type: "button", className: "wb-btn", disabled: busy, onClick: function () { move({ to: o.steps[cur - 1].id, back: true }); } }, "退回一步") : null,
+						// 改到某一步 (the user, 2026-12-03): the same as 今天's sheet, 档期's own advance with jump.
+						o.can_edit && !o.archived ? h("select", { className: "wb-sel", value: "", disabled: busy, "aria-label": "改到某一步", onChange: function (e) {
+							const to = e.target.value;
+							const i = (o.steps || []).findIndex(function (x) { return x.id === to; });
+							if (i < 0 || i === cur) return;
+							const ask = i > cur ? "直接改到「" + o.steps[i].name + "」？前面没做的步骤记为做完（日期不知道）。"
+								: "改回「" + o.steps[i].name + "」？它和后面步骤的完成记录会清掉。";
+							if (window.confirm(ask)) move({ to: to, jump: true });
+						} }, h("option", { value: "" }, "改到某一步…"),
+							(o.steps || []).map(function (s2, i) { return h("option", { key: s2.id, value: s2.id, disabled: i === cur }, s2.name + (i === cur ? "（现在）" : "")); })) : null)),
+					h("div", { className: "wb-steps" }, (o.steps || []).map(function (s) {
+						return h("div", { key: s.id, className: s.state === "done" ? "d" : s.state === "now" ? "n" : "t" }, h("span", { className: "mk" }), h("span", null, s.name),
+							s.due ? h("span", { className: "due" + (s.late ? " late" : "") }, (s.rush ? "加急 · " : s.late ? "已超期 · " : "") + s.due.replace(/-/g, "/") + " 前") : s.done_at ? h("span", { className: "due" }, s.done_at.replace(/-/g, "/")) : null);
+					}))),
+				h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "主要信息", o.can_edit ? h("button", { type: "button", className: "wb-btn main", onClick: function () { const x = {}; editable.forEach(function (k) { x[k] = e[k] || ""; }); setEdit(x); } }, "编辑") : null),
+					edit ? h(React.Fragment, null, h("div", { className: "wb-form" }, editable.map(function (k) {
+						return h("label", { key: k }, wbL(cfg, "order." + k, wbL(cfg, "opp." + k)), h("input", { value: edit[k], onChange: function (ev) { const v = ev.target.value; setEdit(function (x) { const n = Object.assign({}, x); n[k] = v; return n; }); } }));
+					})), h("div", { className: "wb-acts" },
+						h("button", { type: "button", className: "wb-btn main", onClick: function () { wbCall("order_save", { id: o.id, ext: edit }).then(function (r) { if (!r.ok) { wbToast(r.error); return; } setEdit(null); setJ(r); props.changed(); }); } }, "保存"),
+						h("button", { type: "button", className: "wb-btn", onClick: function () { setEdit(null); } }, "取消"))) : null,
+					kv([["宴会日期", String(o.date || "").replace(/-/g, "/") + (e.slot ? " " + e.slot : "")], ["宴会场地", [o.where, e.hall].filter(Boolean).join(" ") || h("span", { className: "wb-emptyc" }, "暂无")],
+						["新郎称呼", fv(f.groom)], ["新娘称呼", fv(f.bride)], ["联系电话", fv(f.phone), true], ["预算", fv(e.budget)], ["来源选择", e.source ? e.source + (e.source_note ? "（" + e.source_note + "）" : "") : h("span", { className: "wb-emptyc" }, "暂无")],
+						["策划师", fv(e.planner_note), true], ["关联案例", h("span", { className: "wb-emptyc" }, "还没有关联")], ["添加日期", fv(e.added_at || String(o.created_at || "").replace("T", " ").slice(0, 16))],
+						["原订单状态", fv(e.legacy_status)], ["标签", fv(e.tags)]])),
+				h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "更多信息"),
+					kv([["宴会桌数", fv(f.guests || e.tables)], ["场景", fv(e.scene)], ["新郎行业", fv(e.groom_job)], ["新娘行业", fv(e.bride_job)], ["其他联系方式", fv(e.other_contact)], ["来宾说明", fv(e.guests_note), true],
+						["风格", fv(f.style)], ["设计方向", fv(f.direction)], ["收款状况", fv(f.payment)], ["进度备注", fv(f.note), true]])),
+				h("div", { className: "wb-money" }, h("div", null, h("span", { className: "big wb-num" }, "0"), h("span", { className: "wb-muted", style: { marginLeft: 6, fontSize: 12 } }, "应收合计(元) · 财务没开通")),
+					h("div", { className: "row3" }, h("div", null, h("b", null, "0"), "待审"), h("div", null, h("b", null, "0"), "已收"), h("div", null, h("b", null, "待完善"), "未收"))));
+			else if (tab === "design") {
+				const folders = (o.steps || []).filter(function (s) { return s.folder; });
+				body = h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "策划/设计文件"),
+					o.folder ? h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "这一场的专属文件夹：" + o.folder) : h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "这一场还没有专属文件夹（分了人才会建）。"),
+					h("div", { className: "wb-types" }, ["定金合同", "策划方案", "方案效果图", "方案报价", "合同", "SU源文件", "设计源文件"].map(function (x) { return h("button", { key: x, type: "button" }, x); })),
+					h(WbEmpty, { icon: "folder", title: "暂无相关文件", note: "设计意向、出图、定稿的文件放在专属文件夹里，在电脑上打开。" }));
+			} else if (tab === "exec") body = h(React.Fragment, null,
+				h("div", { className: "wb-cards4", style: { padding: 0, gridTemplateColumns: "repeat(3, minmax(0,1fr))" } },
+					h("div", null, h("b", null, "执行需知"), "入场时间：待完善", h("br"), "计划用时：待完善", h("br"), "超时费用：待完善"),
+					h("div", null, h("b", null, "执行相关人员"), (o.team || []).filter(function (m) { return /exec/.test(m.role); }).map(function (m) { return m.name; }).join("、") || "暂无执行人员"),
+					h("div", null, h("b", null, "供应商"), "暂未开通")),
+				h(WbEmpty, { icon: "folder", title: "暂无相关文件", note: "执行单、物料清单还没有上传。" }));
+			else if (tab === "people") {
+				const roles = cfg.roles || [];
+				body = h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "内部人员 " + (o.team || []).length + "人"),
+					(o.team || []).length ? h("div", { className: "wb-types" }, o.team.map(function (m) { return h("button", { key: m.login + m.role, type: "button" }, m.name + " · " + (m.role_name || (roles.find(function (r) { return r.id === m.role; }) || {}).name || "")); }))
+						: h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "还没分人。管理员在「今天」页这一场的详情里分配。"),
+					e.posts ? h("div", { className: "wb-muted", style: { fontSize: 12 } }, "旧系统的岗位人员：" + e.posts) : null,
+					h("div", { className: "hd" }, "兼职 0人"), h("div", { className: "hd" }, "供应商 0人"), h("div", { className: "hd" }, "金刚资源 0人"));
+			} else if (tab === "q") body = h(WbEmpty, { icon: "doc", title: "暂无内容", note: "新郎、新娘意向表还没有发给客人填写。" });
+			else body = (o.history || []).length ? h("div", { className: "wb-tl" }, o.history.slice(0, 60).map(function (x, i) {
+				return h("div", { key: i }, h("span", { className: "av" }, String(x.who || "?").slice(0, 1)), h("div", { className: "bx" }, h("div", { className: "who" }, h("b", null, x.who || ""), String(x.at || "").replace("T", " ").slice(0, 16)), h("div", { className: "tx" }, x.what)));
+			})) : h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "还没有记录");
+			return h(WbSheet, { title: o.title + " · " + String(o.date || "").replace(/-/g, "/"), close: props.close },
+				h("div", { className: "wb-infobar" }, h("span", null, o.where || "场地待定"), h("span", null, o.title),
+					h("span", null, "状态：", h("b", { className: o.archived ? "red" : "blue" }, o.archived ? "已流失" : o.stage_name), o.exec === "late" ? h("b", { className: "red" }, "（超期）") : null),
+					h("span", null, "标签：" + (e.tags || "—"))),
+				h("div", { className: "wb-ptabs" }, [["file", "档案"], ["design", "策划/设计"], ["exec", "执行筹备"], ["people", "人员安排"], ["q", "问卷"], ["log", "操作日志"]].map(function (t) {
+					return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]);
+				})),
+				body);
+		}
+
+		// ---- 日历看板 ----
+		function WbCalendar(props) {
+			const h = React.createElement;
+			const now = new Date();
+			const [tab, setTab] = React.useState("work");
+			const [mode, setMode] = React.useState("month");
+			const [ov, setOv] = React.useState("month");
+			const [month, setMonth] = React.useState(now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0"));
+			const [layers, setLayers] = wbKeep("cal-layers2", ["orders", "opps", "anniv", "plans", "records"]);
+			const [day, setDay] = React.useState(wbYmd(now));
+			const [j, setJ] = React.useState(null);
+			React.useEffect(function () { let live = true; setJ(null); wbCall("calendar", { month: month, layers: tab === "orders" ? ["orders", "opps"] : layers }).then(function (x) { if (live) setJ(x); }); return function () { live = false; }; }, [month, layers, tab]);
+			const [y, m] = month.split("-").map(Number);
+			const first = new Date(y, m - 1, 1);
+			const start = new Date(y, m - 1, 1 - first.getDay());
+			const cells = [];
+			for (let i = 0; i < 42; i++) cells.push(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+			const todayKey = wbYmd(now);
+			const shift = function (n) { const d = new Date(y, m - 1 + n, 1); setMonth(d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")); };
+			const toggle = function (l) { setLayers(layers.indexOf(l) >= 0 ? layers.filter(function (x) { return x !== l; }) : layers.concat([l])); };
+			const days = (j && j.days) || {};
+			const KINDS = [["order", "订单", "blue"], ["opp", "机会", "green"], ["anniv", "纪念日", "red"], ["plan", "计划", "orange"], ["record", "记录", ""]];
+			const lunarDay = function (d) {
+				try {
+					const parts = new Intl.DateTimeFormat("zh-CN-u-ca-chinese", { month: "long", day: "numeric" }).formatToParts(d);
+					const n = parseInt((parts.find(function (p) { return p.type === "day"; }) || {}).value || "", 10);
+					return n === 1 ? (parts.find(function (p) { return p.type === "month"; }) || {}).value || "" : WB_LUNAR_DAYS[n - 1] || "";
+				} catch (err) { return ""; }
+			};
+			const open = function (e) {
+				if (e.kind === "order" || e.kind === "anniv") props.go("orders", { open: e.id });
+				else props.go("sales", e.of === "lead" ? { tab: "lead", open: e.id } : { tab: "opp", open: e.id });
+			};
+			const head = h("div", { className: "wb-calhd" },
+				h("button", { type: "button", className: "wb-ibtn", "aria-label": "上个月", onClick: function () { shift(-1); } }, wbI("left")),
+				h("span", { className: "m wb-num" }, y + "/" + String(m).padStart(2, "0")),
+				h("button", { type: "button", className: "wb-ibtn", "aria-label": "下个月", onClick: function () { shift(1); } }, wbI("right")),
+				h("button", { type: "button", className: "wb-btn", onClick: function () { setMonth(todayKey.slice(0, 7)); setDay(todayKey); } }, "今天"));
+			let body;
+			if (tab === "work") {
+				const dd = days[day] || [];
+				const dd0 = new Date(day + "T00:00");
+				body = h(React.Fragment, null,
+					h("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+						h("span", { className: "wb-seg" }, [["month", "月视图"], ["week", "周视图"], ["person", "按人员"]].map(function (x) { return h("button", { key: x[0], type: "button", className: mode === x[0] ? "on" : "", onClick: function () { setMode(x[0]); } }, x[1]); })),
+						h("span", { style: { flex: 1 } }), head),
+					h("div", { className: "wb-layers" }, KINDS.map(function (k) {
+						const key = { order: "orders", opp: "opps", anniv: "anniv", plan: "plans", record: "records" }[k[0]];
+						return h("label", { key: k[0] }, h("input", { type: "checkbox", checked: layers.indexOf(key) >= 0, onChange: function () { toggle(key); } }), h("i", { className: "wb-dotc " + k[2] }), k[1]);
+					}), h("span", { style: { marginLeft: "auto" } }, j ? "" : "正在读取…")),
+					mode === "month" ? h("div", { className: "wb-calg2" },
+						["星期天", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"].map(function (w) { return h("div", { key: w, className: "w" }, w); }),
+						cells.map(function (d) {
+							const k = wbYmd(d);
+							const evs = days[k] || [];
+							return h("button", { key: k, type: "button", className: (d.getMonth() !== m - 1 ? "o " : "") + (k === todayKey ? "td " : "") + (k === day ? "sel" : ""), onClick: function () { setDay(k); } },
+								h("span", { className: "n wb-num" }, h("b", null, String(d.getDate())), h("small", null, lunarDay(d))),
+								KINDS.map(function (kk) { const c = evs.filter(function (e) { return e.kind === kk[0]; }).length; return c ? h("span", { key: kk[0], className: "k" }, h("i", { className: "wb-dotc " + kk[2] }), kk[1] + " " + c) : null; }));
+						}))
+						: mode === "week" ? h("div", { className: "wb-notes" }, cells.filter(function (d) { return d.getMonth() === m - 1; }).map(function (d) {
+							const k = wbYmd(d);
+							const evs = days[k] || [];
+							return h("button", { key: k, type: "button", style: { display: "flex", gap: 12, textAlign: "left", width: "100%", padding: "6px 0", borderBottom: ".5px solid var(--b1)" }, onClick: function () { setDay(k); } },
+								h("span", { className: "wb-num", style: { width: 96, flex: "none", color: k === todayKey ? "var(--accent)" : "var(--ink2)" } }, d.getDate() + " " + lunarDay(d) + "·星期" + "日一二三四五六".charAt(d.getDay())),
+								h("span", { style: { display: "flex", gap: 6, flexWrap: "wrap" } }, KINDS.map(function (kk) { const c = evs.filter(function (e) { return e.kind === kk[0]; }); return c.length ? h("span", { key: kk[0], className: "wb-pill grey" }, kk[1] + c.length) : null; })));
+						})) : h(WbEmpty, { icon: "people", title: "按人员", note: "按人员看每天的工作：订单各步的负责人在「今天」页看自己的。" }),
+					h("div", { className: "wb-dayd" },
+						h("div", { className: "hd" }, (dd0.getMonth() + 1) + "月" + String(dd0.getDate()).padStart(2, "0") + "日", h("small", null, "/星期" + "日一二三四五六".charAt(dd0.getDay()))),
+						dd.length ? KINDS.map(function (kk) {
+							const list = dd.filter(function (e) { return e.kind === kk[0]; });
+							if (!list.length) return null;
+							return h(React.Fragment, { key: kk[0] }, h("div", { className: "grp" }, h("i", { className: "wb-dotc " + kk[2] }), kk[1] + " " + list.length),
+								list.map(function (e, i) {
+									return h("button", { key: i, type: "button", className: "it", onClick: function () { open(e); } },
+										h("span", null, e.title || e.where || "—"),
+										h("small", null, [e.where && e.title ? e.where : "", e.slot, e.kind === "anniv" ? e.since.replace(/-/g, "/") + " 办的，第 " + e.years + " 年" : e.stage].filter(Boolean).join(" · ")));
+								}));
+						}) : h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "这天没有安排")));
+			} else if (tab === "orders") {
+				const cnt = Object.keys(days).reduce(function (n, k) { return n + days[k].filter(function (e) { return e.kind === "order"; }).length; }, 0);
+				body = h(React.Fragment, null,
+					h("div", { style: { display: "flex", gap: 8, alignItems: "center" } }, h("span", { className: "wb-seg" }, [["month", "按月"], ["year", "按年"], ["count", "统计"]].map(function (x) { return h("button", { key: x[0], type: "button", className: ov === x[0] ? "on" : "", onClick: function () { setOv(x[0]); } }, x[1]); })), h("span", { style: { flex: 1 } }), head),
+					ov === "month" ? h("div", { className: "wb-calg" },
+						["日", "一", "二", "三", "四", "五", "六"].map(function (w) { return h("div", { key: w, className: "w" }, "周" + w); }),
+						cells.map(function (d) {
+							const k = wbYmd(d);
+							const evs = (days[k] || []).filter(function (e) { return e.kind === "order" || e.kind === "opp"; });
+							return h("div", { key: k, className: "c" + (d.getMonth() !== m - 1 ? " o" : "") + (k === todayKey ? " td" : "") },
+								h("span", { className: "n wb-num" }, k === todayKey ? "今" : String(d.getDate())),
+								evs.slice(0, 3).map(function (e, i) {
+									return h("button", { key: i, type: "button", className: "wb-ev" + (e.kind === "opp" ? " opp" : "") + (e.archived ? " lost" : e.complete ? " past" : ""),
+										title: [e.title, e.where, e.slot, e.stage].filter(Boolean).join(" · "), onClick: function () { open(e); } }, (e.slot ? e.slot.charAt(0) + " " : "") + (e.title || e.where));
+								}),
+								evs.length > 3 ? h("span", { className: "wb-muted", style: { fontSize: 11 } }, "还有 " + (evs.length - 3) + " 条") : null);
+						})) : ov === "count" ? h("div", { className: "wb-stat4", style: { gridTemplateColumns: "repeat(2, minmax(0,1fr))" } }, h("div", null, h("span", null, "本月订单"), h("b", { className: "wb-num" }, String(cnt))), h("div", null, h("span", null, "本月订单金额"), h("b", { className: "wb-num", style: { color: "var(--ink3)" } }, "—")))
+							: h(WbEmpty, { icon: "cal", title: (todayKey.slice(0, 4)) + " 年", note: "快速看近期的订单：在「按月」里翻月份。" }));
+			} else body = h(WbEmpty, { icon: "cal", title: tab === "room" ? "房间安排" : "任务视图", note: tab === "room" ? "还没有房间资料。" : "还没有任务（ERPNext 的任务是空的）。订单各步的截止日在「今天」页。" });
+			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } },
+				h("div", { className: "wb-stabs", role: "tablist" }, [["work", "每日工作"], ["orders", "订单视图"], ["room", "房间安排"], ["task", "任务视图"]].map(function (t) {
+					return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]);
+				})),
+				h("div", { className: "wb-scroll" }, h("div", { className: "wb-cal" }, body)));
+		}
+
+		// ---- 仓库管理 ----
+		function WbStore(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const [mode, setMode] = React.useState("work");
+			const [tab, setTab] = React.useState("goods");
+			const [path, setPath] = React.useState("");
+			const [cat2, setCat2] = React.useState("");
+			const [qIn, setQIn] = React.useState("");
+			const [q, setQ] = React.useState("");
+			const [sort, setSort] = React.useState("recent");
+			const [show, setShow] = wbKeep("store-show", "tile");
+			const [page, setPage] = React.useState(1);
+			const [j, setJ] = React.useState(null);
+			const [open, setOpen] = React.useState(null);
+			const [form, setForm] = React.useState(null);
+			const [round, setRound] = React.useState(0);
+			React.useEffect(function () { if (props.want && props.want.item) setOpen(props.want.item); }, [props.want]);
+			React.useEffect(function () { const t = setTimeout(function () { setQ(qIn); setPage(1); }, 300); return function () { clearTimeout(t); }; }, [qIn]);
+			React.useEffect(function () { let live = true; wbCall("item_list", { path: path, cat2: cat2, q: q, sort: sort, page: page, size: 20 }).then(function (x) { if (live) setJ(x); }); return function () { live = false; }; }, [path, cat2, q, sort, page, round]);
+			const tree = (j && j.tree) || [];
+			const cat2s = (j && j.cat2s) || [];
+			const listTabs = [["goods", "物品管理"], ["purchase", "采购记录"], ["review", "采购入库审核"], ["io", "出入库记录"], ["info", "仓库信息"], ["shop", "物品商店"], ["log", "操作日志"], ["loss", "报损记录"], ["schedule", "物品查档"], ["count", "盘点记录"], ["ledger", "台账"]];
+			const admin = !!(j && j.admin);
+			const grid = !j ? h("div", { className: "wb-empty" }, "正在读取…") : !j.ok ? h("div", { className: "wb-err" }, j.error)
+				: !j.rows.length ? h(WbEmpty, { icon: "box", title: "暂无数据" })
+					: show === "table" ? h("div", { className: "wb-tbl" }, h("table", null,
+						h("thead", null, h("tr", null, ["物品名称", "类别1", "类别2", "数量", "单位", "使用价格", "是否耗材", "标签", "编码"].map(function (c) { return h("th", { key: c }, c); }))),
+						h("tbody", null, j.rows.map(function (g) {
+							return h("tr", { key: g.name, onClick: function () { setOpen(g.name); } }, h("td", null, h("div", { className: "wb-ell3" }, g.item_name)), h("td", null, g.group || "—"), h("td", null, g.cat2 || "—"),
+								h("td", { className: "wb-num" }, String(g.qty || 0)), h("td", null, g.unit || "—"), h("td", { className: "wb-num" }, "¥" + (g.use_price || 0)), h("td", null, g.consumable ? "耗材" : "非耗材"), h("td", null, g.tags || "—"), h("td", { className: "wb-num" }, g.name));
+						}))))
+						: h("div", { className: "wb-igrid" }, j.rows.map(function (g) {
+							return h("button", { key: g.name, type: "button", className: "wb-g wb-gcard", onClick: function () { setOpen(g.name); } },
+								h("div", { className: "ph" }, g.has_image ? h("img", { alt: "", loading: "lazy", src: wbImg("item", g.name, "t") }) : null, g.pinned ? h("div", { className: "ov", style: { top: 6, bottom: "auto" } }, h("span", { style: { background: "var(--red)" } }, "顶")) : null),
+								h("div", { className: "t" }, g.item_name), h("div", { className: "c" }, (g.color || g.group || "") + " · ¥" + (g.price || 0) + "（共" + (g.qty || 0) + (g.unit || "个") + "）"),
+								g.store ? h("div", { className: "c" }, g.store) : null);
+						}));
+			const filters = h("div", { className: "wb-filters" }, h("div", { className: "r1" },
+				h("select", { className: "wb-sel wb-treepick", value: path, "aria-label": "类别1", onChange: function (e) { setPath(e.target.value); setPage(1); } },
+					[h("option", { key: "", value: "" }, "全部（" + ((j && j.all) || 0) + "）")].concat(tree.map(function (t) { const depth = t.path.split("/").length - 1; return h("option", { key: t.path, value: t.path }, "　".repeat(depth) + t.path.split("/").pop() + "（" + t.count + "）"); }))),
+				h("select", { className: "wb-sel", value: cat2, "aria-label": "类别2", onChange: function (e) { setCat2(e.target.value); setPage(1); } }, [h("option", { key: "", value: "" }, "选择类别2")].concat(cat2s.map(function (c) { return h("option", { key: c, value: c }, c); }))),
+				h("select", { className: "wb-sel", value: sort, "aria-label": "排序", onChange: function (e) { setSort(e.target.value); setPage(1); } }, [["recent", "添加时间最近"], ["name", "物品名称"], ["qty", "数量最多"], ["price", "价格最高"]].map(function (o) { return h("option", { key: o[0], value: o[0] }, o[1]); })),
+				h("span", { className: "wb-search", style: { width: 180 } }, wbI("search", 14), h("input", { value: qIn, placeholder: "物品名称/物品编码", "aria-label": "搜索物品", onChange: function (e) { setQIn(e.target.value); } })),
+				h("span", { className: "end" }, h("select", { className: "wb-sel", value: show, "aria-label": "显示模式", onChange: function (e) { setShow(e.target.value); } }, h("option", { value: "tile" }, "方图模式"), h("option", { value: "table" }, "表格模式")))));
+			const goods = h("div", { className: "wb-store" },
+				h("nav", { className: "wb-tree", "aria-label": "物品分类" },
+					h("button", { type: "button", className: path === "" ? "on" : "", onClick: function () { setPath(""); setPage(1); } }, h("span", null, "全部"), h("span", { className: "wb-num" }, String((j && j.all) || ""))),
+					tree.map(function (t) {
+						const depth = t.path.split("/").length - 1;
+						return h("button", { key: t.path, type: "button", className: path === t.path ? "on" : "", style: { paddingLeft: 8 + depth * 12 }, onClick: function () { setPath(t.path); setPage(1); } },
+							h("span", { style: { overflow: "hidden", textOverflow: "ellipsis" } }, (depth === 0 ? "› " : "") + t.path.split("/").pop()), h("span", { className: "wb-num" }, String(t.count)));
+					})),
+				h("div", { className: "wb-list" }, filters,
+					h("div", { className: "wb-result" }, path ? path.split("/").join(" › ") + " · " : "", "共 ", h("span", { className: "wb-num" }, j && j.ok ? String(j.total) : "—"), " 条"),
+					h("div", { className: "wb-scroll" }, grid),
+					j && j.ok && j.total ? h(WbPager, { total: j.total, page: j.page, size: j.size, go: setPage }) : null));
+			let body;
+			if (mode === "work") body = h(React.Fragment, null,
+				h("div", { className: "wb-cards4" },
+					h("div", null, h("b", null, "物品查档"), h("span", { className: "wb-search", style: { background: "var(--base)" } }, wbI("search", 13), h("input", { placeholder: "查指定物品近期使用计划", onKeyDown: function (e) { if (e.key === "Enter") { setQIn(e.target.value); } } }))),
+					h("div", null, h("b", null, "采购入库审核 ›"), h("span", null, "当前待审核 ", h("span", { className: "red" }, "0"), " · 已审核记录 0")),
+					h("div", null, h("b", null, "出入库确认 ›"), h("span", null, "当前待确认 ", h("span", { className: "red" }, "0"), " · 已确认记录 0")),
+					h("div", { title: "没有出入库记录，所以每个物品都算闲置" }, h("b", null, "物品使用统计 ›"), h("span", null, "近一个月闲置率 100%"), h("span", null, "近三个月闲置率 100%"))),
+				h("div", { className: "wb-stabs" }, h("button", { type: "button", className: tab === "goods" ? "on" : "", onClick: function () { setTab("goods"); } }, "物品查看"), h("button", { type: "button", className: tab === "manage" ? "on" : "", onClick: function () { setTab("manage"); } }, "物品管理"),
+					h("span", { className: "end" }, h("button", { type: "button", className: "wb-btn", disabled: true, title: "采购还没有开" }, "新增采购"), h("button", { type: "button", className: "wb-btn", disabled: true, title: "出库还没有开" }, "申请出库"),
+						admin ? h("button", { type: "button", className: "wb-btn main", onClick: function () { setForm({}); } }, "新增物品") : null)),
+				goods);
+			else body = h(React.Fragment, null,
+				h("div", { className: "wb-stabs", role: "tablist" }, listTabs.map(function (t) { return h("button", { key: t[0], type: "button", className: tab === t[0] || (t[0] === "goods" && tab === "manage") ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]); })),
+				tab === "goods" || tab === "manage" ? goods : h(WbEmpty, { icon: "box", title: tab === "schedule" ? "查询物品使用档期" : "暂无数据",
+					note: tab === "info" ? "仓库的联系人、联系方式、地址还没有填。" : tab === "shop" ? "小程序商店还没有接入。" : tab === "schedule" ? "还没有出入库记录，查不到物品哪天被哪一场占用。" : "还没有记录。旧系统里这一页也是空的（没有在系统里做出入库）。" }));
+			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" } },
+				h("div", { className: "wb-stabs", style: { height: 38 } }, h("span", { className: "end", style: { marginLeft: 0 } },
+					h("span", { className: "wb-seg" }, h("button", { type: "button", className: mode === "work" ? "on" : "", onClick: function () { setMode("work"); setTab("goods"); } }, "工作模式"),
+						h("button", { type: "button", className: mode === "list" ? "on" : "", onClick: function () { setMode("list"); setTab("goods"); } }, "列表模式"))),
+					h("span", { className: "end" }, h("span", { title: "分类、单位、标签在 ERPNext 里管" }, "仓库设置"), h("span", null, "帮助"))),
+				body,
+				open ? h(WbItem, { cfg: cfg, name: open, close: function () { setOpen(null); } }) : null,
+				form ? h(WbItemForm, { cfg: cfg, close: function (name) { setForm(null); if (name) { setRound(round + 1); setOpen(name); } } }) : null);
+		}
+		function WbItemForm(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const keys = ["item_name", "group", "cat2", "unit", "qty", "consumable", "name", "length", "width", "height", "size_unit", "tags", "note"];
+			const [v, setV] = React.useState({ unit: "个", size_unit: "cm", consumable: "0" });
+			const [err, setErr] = React.useState("");
+			const labs = { item_name: "物品名称 *", group: "类别1 *", cat2: "类别2", unit: "单位", qty: "数量 *", consumable: "是否耗材", name: "编码（不填自动生成）", length: "长", width: "宽", height: "高", size_unit: "尺寸单位", tags: "标签", note: "备注" };
+			return h(WbSheet, { title: "添加物品", close: function () { props.close(null); }, tools: h("button", { type: "button", className: "wb-btn main", onClick: function () {
+				if (!v.item_name || !v.group || !v.qty) { setErr("请填写物品名称、类别1、数量。"); return; }
+				wbCall("item_save", { fields: v }).then(function (j) { if (!j.ok) { setErr(j.error); return; } props.close(j.record.name); });
+			} }, "确定") },
+				err ? h("div", { className: "wb-err", style: { margin: 0 } }, err) : null,
+				h("div", { className: "wb-form" }, keys.map(function (k) {
+					const on = function (e) { const x = e.target.value; setV(function (o) { const n = Object.assign({}, o); n[k] = x; return n; }); };
+					const input = k === "consumable" ? h("select", { value: v[k], onChange: on }, h("option", { value: "0" }, "非耗材"), h("option", { value: "1" }, "耗材"))
+						: k === "unit" ? h("select", { value: v[k], onChange: on }, ["个", "套", "米", "台", "朵", "串", "盒", "卷", "公斤", "张", "把", "袋", "平米", "元", "立方米"].map(function (u) { return h("option", { key: u }, u); }))
+							: k === "size_unit" ? h("select", { value: v[k], onChange: on }, h("option", null, "cm"), h("option", null, "m"))
+								: k === "note" ? h("textarea", { value: v[k] || "", onChange: on, placeholder: "请输入备注信息" }) : h("input", { value: v[k] || "", onChange: on, placeholder: "请输入" });
+					return h("label", { key: k, className: k === "note" ? "wide" : "" }, labs[k], input);
+				})),
+				h("div", { className: "wb-muted", style: { fontSize: 12 } }, "照片在 ERPNext 的物料里上传，这里会显示。"));
+		}
+		function WbItem(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			const [edit, setEdit] = React.useState(null);
+			const [tab, setTab] = React.useState("base");
+			const load = function () { return wbCall("item_get", { name: props.name }).then(setJ); };
+			React.useEffect(function () { load(); }, [props.name]);
+			if (!j) return h(WbSheet, { title: "…", close: props.close }, h("div", { className: "wb-muted" }, "正在读取…"));
+			if (!j.ok) return h(WbSheet, { title: "", close: props.close }, h("div", { className: "wb-err" }, j.error));
+			const r = j.record;
+			const editKeys = ["item_name", "group", "cat2", "qty", "unit", "tags", "color", "note"];
+			const tabs = [["base", "基本信息"], ["show", "物品详情展示"], ["parts", "物品组成"], ["cases", "相关案例"], ["use", "使用日志"], ["buy", "采购记录"], ["log", "操作日志"]];
+			let body;
+			if (tab === "base") body = h(React.Fragment, null,
+				r.has_image ? h("div", { className: "wb-photo" }, h("img", { alt: r.item_name || "", src: wbImg("item", r.name, "f") })) : null,
+				h("div", { style: { display: "flex", alignItems: "center", gap: 8 } }, h("span", { style: { fontSize: 17, fontWeight: 600 } }, r.item_name), h("span", { className: "wb-pill", style: { background: "transparent", border: ".5px solid var(--orange)", color: "var(--orange)" } }, r.consumable ? "耗材" : "非耗材")),
+				h("div", { className: "wb-notes" },
+					h("div", null, "• " + (r.path || r.group || "—") + (r.cat2 ? "/" + r.cat2 : "")),
+					h("div", null, "• 长*宽*高/" + (r.size_unit || "cm") + "：" + ((r.length || r.width || r.height) ? [r.length, r.width, r.height].join("*") : "--")),
+					h("div", null, "• 编码：" + r.name)),
+				h("div", { className: "wb-cards4", style: { padding: 0, gridTemplateColumns: "repeat(3, minmax(0,1fr))" } },
+					h("div", null, h("b", { className: "wb-num" }, String(r.qty || 0)), "数量/" + (r.unit || "个")), h("div", null, h("b", null, "全部在库"), "在库状态"), h("div", null, h("b", { className: "wb-num" }, "0"), "报损数")),
+				h("div", { className: "wb-fields" },
+					h("div", { className: "wide" }, h("span", null, "备注"), h("b", null, r.note || h("span", { className: "wb-emptyc" }, "暂无"))),
+					h("div", { className: "wide" }, h("span", null, "存储位置"), h("b", null, (r.store || "—") + " | " + (r.qty || 0) + (r.unit || "个"))),
+					h("div", null, h("span", null, "标签"), h("b", null, r.tags || h("span", { className: "wb-emptyc" }, "暂无"))), h("div", null, h("span", null, "颜色"), h("b", null, r.color || h("span", { className: "wb-emptyc" }, "暂无"))),
+					h("div", null, h("span", null, "单价"), h("b", null, "¥" + (r.price || 0))), h("div", null, h("span", null, "上架"), h("b", null, r.listed ? "是" : "否"))),
+				edit ? h(React.Fragment, null, h("div", { className: "wb-form" }, editKeys.map(function (k) {
+					return h("label", { key: k, className: k === "note" ? "wide" : "" }, wbL(cfg, "item." + k), h("input", { value: edit[k], onChange: function (ev) { const v = ev.target.value; setEdit(function (x) { const n = Object.assign({}, x); n[k] = v; return n; }); } }));
+				})), h("div", { className: "wb-acts" },
+					h("button", { type: "button", className: "wb-btn main", onClick: function () { wbCall("item_save", { name: r.name, fields: edit }).then(function (x) { if (!x.ok) { wbToast(x.error); return; } setEdit(null); setJ(x); }); } }, "保存"),
+					h("button", { type: "button", className: "wb-btn", onClick: function () { setEdit(null); } }, "取消"))) : null,
+				h("div", { className: "wb-acts" },
+					j.admin && !edit ? h("button", { type: "button", className: "wb-btn main", onClick: function () { const x = {}; editKeys.forEach(function (k) { x[k] = r[k] == null ? "" : String(r[k]); }); setEdit(x); } }, "编辑物品") : null,
+					h("button", { type: "button", className: "wb-btn", disabled: true, title: "出入库还没有开" }, "添加到订单"),
+					h("button", { type: "button", className: "wb-btn", onClick: function () { try { navigator.clipboard.writeText(r.item_name + "（" + r.name + "）"); wbToast("已复制物品名称和编码"); } catch (err) {} } }, "分享")));
+			else if (tab === "use") body = h(WbEmpty, { icon: "cal", title: "近期使用概览", note: "还没有出入库记录，每天都是「可用(" + (r.qty || 0) + ")」。" });
+			else body = h(WbEmpty, { icon: "box", title: "暂无数据" });
+			return h(WbSheet, { title: r.item_name || r.name, close: props.close },
+				h("div", { className: "wb-ptabs", style: { overflowX: "auto" } }, tabs.map(function (t) { return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", style: { whiteSpace: "nowrap" }, onClick: function () { setTab(t[0]); } }, t[1]); })),
+				body);
+		}
+		function WbTasks() {
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			const [view, setView] = React.useState("order");
+			React.useEffect(function () { wbCall("task_list", {}).then(setJ); }, []);
+			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } },
+				h("div", { className: "wb-filters" }, h("div", { className: "r1" },
+					h("span", { className: "wb-seg" }, [["order", "按订单"], ["date", "按日期"], ["person", "按人员"], ["list", "列表"]].map(function (x) { return h("button", { key: x[0], type: "button", className: view === x[0] ? "on" : "", onClick: function () { setView(x[0]); } }, x[1]); })),
+					h("label", { className: "wb-muted", style: { fontSize: 12, display: "inline-flex", gap: 4, alignItems: "center" } }, h("input", { type: "checkbox" }), "加急"),
+					h("label", { className: "wb-muted", style: { fontSize: 12, display: "inline-flex", gap: 4, alignItems: "center" } }, h("input", { type: "checkbox" }), "临时"),
+					h("span", { className: "end" }, h("span", { className: "wb-muted", style: { fontSize: 12 } }, "任务设置"), h("button", { type: "button", className: "wb-btn main", disabled: true, title: "任务在 ERPNext 里建" }, wbI("plus", 13), "临时任务")))),
+				!j ? h("div", { className: "wb-empty" }, "正在读取…") : !j.ok ? h("div", { className: "wb-err" }, j.error)
+					: !j.total ? h(WbEmpty, { icon: "doc", title: "暂无数据", note: "旧系统里 456 个订单的任务数都是 0。订单各步的待办在「今天」页。" })
+						: h("div", { className: "wb-tbl" }, h("table", null, h("thead", null, h("tr", null, ["任务标题", "关联订单", "执行人员", "完成状态", "任务期限", "任务类型"].map(function (c) { return h("th", { key: c }, c); }))),
+							h("tbody", null, j.rows.map(function (t) { return h("tr", { key: t.name }, h("td", null, t.subject), h("td", null, "—"), h("td", null, "—"), h("td", null, t.status), h("td", { className: "wb-num" }, t.exp_end_date || "—"), h("td", null, "—")); })))));
+		}
+		function WbTabsEmpty(props) {
+			const h = React.createElement;
+			const [tab, setTab] = React.useState(props.tabs[0][0]);
+			const cur = props.tabs.find(function (t) { return t[0] === tab; }) || props.tabs[0];
+			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } },
+				h("div", { className: "wb-stabs", role: "tablist" }, props.tabs.map(function (t) { return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]); })),
+				cur[4] ? cur[4]() : h(WbEmpty, { icon: props.icon, title: cur[2] || "暂无数据", note: cur[3] || props.note }));
+		}
+		function WbLocked(props) {
+			const h = React.createElement;
+			const card = function (title, lines) { return h("div", { key: title }, h("b", null, title), lines.join(" / ")); };
+			return h("div", { className: "wb-veil" },
+				h("div", { className: "under" },
+					h("div", { className: "wb-acts", style: { justifyContent: "flex-end" } }, ["添加收款", "我要借款", "申请还款", "发起报销"].map(function (x) { return h("span", { key: x, className: "wb-btn" + (x === "发起报销" ? " main" : "") }, x); })),
+					[["报销", [["报销", ["随手记", "我的报销记录", "报销被驳回"]], ["审核", ["待我审核", "我的待审核报销"]], ["打款", ["待我打款", "我的待支付报销"]]]],
+						["借款", [["借款", ["我的借款记录", "借款被驳回"]], ["审核", ["待我审核", "我的待审核借款"]], ["打款", ["待我打款", "我的待支付借款"]]]],
+						["还款", [["还款", ["所有待还借款", "还款待确认", "我的待还借款"]]]], ["回款", [["回款", ["我的回款记录", "回款被驳回", "待收回款"]], ["审核", ["待我审核", "我的待审核回款"]]]],
+						["收支记录", [["收支", ["查看财务收支记录", "发票开具记录"]]]]].map(function (sec) {
+						return h("div", { key: sec[0], className: "wb-secs" }, h("div", { className: "ttl" }, sec[0]), h("div", { className: "row" }, sec[1].map(function (c) { return card(c[0], c[1]); })));
+					})),
+				h("div", { className: "over" }, h("div", { className: "lockc" }, wbI("lock")), h("b", null, props.title + "未开通"),
+					h("small", null, "报销、借款、还款、回款、收支记录都在这里。旧系统里这个模块没有开通，订单的合同金额和回款也都是空的；要开的话，ERPNext 自带会计和收款，可以接上。")));
+		}
+		function WbPay() {
+			const h = React.createElement;
+			const salary = function () {
+				return h("div", { className: "wb-scroll" }, h("div", { style: { padding: "20px 16px", display: "flex", flexDirection: "column", gap: 14, alignItems: "center", textAlign: "center" } },
+					h("b", { style: { fontSize: 17 } }, "你尚未解锁薪酬功能模块"),
+					h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "薪酬涉及个人信息，旧系统的数据没有迁过来。要用的话，ERPNext 另装 HRMS。"),
+					h("div", { className: "wb-feat", style: { width: "100%", textAlign: "left" } },
+						[["系统自动核算员工提成", "按订单和岗位算提成"], ["员工线上核对工资", "员工能看自己当月的工资构成和提成明细"], ["提成自动生成报销", "预设好固定薪资结构和提成"]].map(function (x) { return h("div", { key: x[0] }, h("b", null, x[0]), x[1]); }))));
+			};
+			const att = function () {
+				return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } },
+					h("div", { className: "wb-filters" }, h("div", { className: "r1" }, h("span", { className: "wb-seg" }, ["考勤统计", "年假管理", "打卡规则"].map(function (x, i) { return h("button", { key: x, type: "button", className: i === 0 ? "on" : "" }, x); })),
+						h("span", { className: "wb-muted", style: { fontSize: 12 } }, "考勤规则和打卡在手机上设置"))),
+					h("div", { className: "wb-tbl" }, h("table", null, h("thead", null, h("tr", null, ["人员", "部门", "应打卡/实际打卡", "工作时长", "迟到", "早退", "缺卡", "旷工", "外勤", "请假", "外出", "备注"].map(function (c) { return h("th", { key: c }, c); }))))),
+					h(WbEmpty, { icon: "people", title: "暂无数据" }));
+			};
+			return h(WbTabsEmpty, { icon: "people", tabs: [["salary", "工资核算", "", "", salary], ["attend", "考勤表", "", "", att]] });
+		}
+		function WbFiles() {
+			const h = React.createElement;
+			const news = function () {
+				return h("div", { className: "wb-split" }, h("div", { className: "l" }, ["全部", "行政文档", "执行部文档", "策划部文档", "会议纪要", "学习参考网站", "财务制度"].map(function (x, i) { return h("button", { key: x, type: "button", className: i === 0 ? "on" : "" }, x); })),
+					h("div", { className: "r" }, h(WbEmpty, { icon: "doc", title: "暂无数据", note: "公司的制度、纪要放在公司盘的知识库里，助手能查。" })));
+			};
+			return h(WbTabsEmpty, { icon: "folder", tabs: [["feed", "动态", "暂无数据", "合作资源和同事发布的作品会出现在这里。"], ["news", "内部资讯", "", "", news], ["log", "日志/汇报", "暂无数据", "还没有人写汇报。"], ["order", "订单文件", "暂无数据", "订单文件在每一场的专属文件夹里（档期）。"]] });
+		}
+		function WbMessages() {
+			const h = React.createElement;
+			const [tab, setTab] = React.useState("all");
+			return h("div", { className: "wb-split" },
+				h("div", { className: "l", style: { width: 220 } },
+					h("span", { className: "wb-search", style: { margin: "2px 2px 6px" } }, wbI("search", 13), h("input", { placeholder: "关键字/按条件" })),
+					h("div", { className: "wb-ptabs", style: { margin: "0 4px 6px" } }, [["all", "全部"], ["order", "订单"], ["opp", "机会"]].map(function (t) { return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]); })),
+					h("div", { className: "wb-muted", style: { fontSize: 12, padding: 8 } }, "没有会话")),
+				h("div", { className: "r" }, h(WbEmpty, { icon: "msg", title: "没有消息", note: "同事之间的消息在右边的「聊天」里；订单各步到期的提醒，TDH助手每天会在聊天里发给负责人。" })));
+		}
+		// 今天's 「要跟进的客户」 and the morning message open a record in the ERP tab: the page reads the jump when it is
+		// shown (or right away when it already is).
+		let wbSelectFn = null;
+		let wbJump = null;
+		const wbJumpWatch = new Set();
+		function wbGoto(view, want) {
+			wbJump = { view: view, want: Object.assign({ at: Date.now() }, want || {}) };
+			wbJumpWatch.forEach(function (fn) { fn(); });
+			if (wbSelectFn) wbSelectFn();
+		}
+		function WbFollowCard() {
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			React.useEffect(function () {
+				let live = true;
+				const load = function () { wbCall("today", {}).then(function (x) { if (live) setJ(x); }); };
+				load();
+				const t = setInterval(function () { if (!document.hidden) load(); }, 60000);
+				return function () { live = false; clearInterval(t); };
+			}, []);
+			if (!j || !j.ok) return null;
+			const items = j.items || [];
+			const row = function (x, extra) {
+				return h("div", { key: x.kind + x.name, className: "cs-sc-row", role: "button", tabIndex: 0, onClick: function () { wbGoto("sales", { tab: x.kind, open: x.name }); } },
+					h("span", { className: "cs-today-box" }),
+					h("span", { className: "cs-sc-main" }, h("div", { className: "cs-sc-t" }, x.title), h("div", { className: "cs-sc-sub" }, x.sub || (x.kind === "lead" ? "客资" : "机会"))),
+					extra || null);
+			};
+			const sec = function (title, list, body) {
+				return h("section", { className: "cs-today-card" }, h("h3", null, title, h("small", null, list.length ? String(list.length) : "")), body);
+			};
+			return h(React.Fragment, null,
+				sec("要跟进的客户", items, items.length ? items.map(function (x) {
+					return row(x, h("span", { className: "cs-sc-due" + (x.late_days ? " is-late" : " is-today") }, x.late_days ? "已过 " + x.late_days + " 天" : "今天"));
+				}) : h("p", { className: "cs-today-empty" }, "今天没有要跟进的客户")),
+				(j.new || []).length ? sec("客户待分配", j.new, j.new.map(function (x) { return row(x, h("span", { className: "cs-sc-due is-late" }, "没人跟")); })) : null,
+				j.new_older ? h("p", { className: "cs-today-foot" }, "另有 " + j.new_older + " 条更早的没人跟，到「ERP → 销售管理 → 销售设置 → 旧数据清理」里一次清掉") : null,
+				(j.stalled || []).length ? sec("两周没签的机会", j.stalled, j.stalled.slice(0, 8).map(function (x) { return row(x, null); })) : null);
+		}
+		function WorkbenchPage() {
+			const h = React.createElement;
+			const state = useWbCfg();
+			React.useEffect(function () { wbStyle2(); }, []);
+			const cfg = state.cfg;
+			// The user (2026-12-03): the ERP tab opens on 工作台's first page, every time.
+			const [view, setView] = React.useState("home");
+			const [want, setWant] = React.useState(null);
+			const [menu, setMenu] = React.useState(false);
+			const go = function (v, w) { setView(v); setWant(w ? Object.assign({ at: Date.now() }, w) : null); };
+			React.useEffect(function () {
+				const take = function () { if (wbJump) { const x = wbJump; wbJump = null; setView(x.view); setWant(x.want); } };
+				take();
+				wbJumpWatch.add(take);
+				return function () { wbJumpWatch.delete(take); };
+			}, []);
+			const admin = !!(cfg && cfg.me && cfg.me.admin);
+			if (!cfg) {
+				return h("div", { className: "wb-root" }, h("div", { className: "wb-panel" }, state.err ? h(WbEmpty, { icon: state.code === "workbench-off" ? "box" : "lock", title: state.code === "workbench-off" ? "这个站点还没有开工作台" : "工作台没打开", note: state.err },
+					h("button", { type: "button", className: "wb-btn", onClick: function () { wbLoadCfg(true); } }, "重试")) : h("div", { className: "wb-empty" }, "正在打开工作台…")));
+			}
+			const menus = cfg.menus || [];
+			const cur = menus.some(function (m) { return m.id === view; }) ? view : (menus[0] || {}).id;
+			const label = (menus.find(function (m) { return m.id === cur; }) || {}).label || "";
+			let body;
+			if (!cfg.erp && ["sales", "store", "tasks"].indexOf(cur) >= 0) body = h(WbEmpty, { icon: "lock", title: "ERPNext 还没接好", note: "工作台的 ERPNext 账号还没建（服务器上跑一次 install-workbench.ps1）。订单和日历照常能用。" });
+			else if (cur === "home") body = h(WbHome, { cfg: cfg, go: go });
+			else if (cur === "sales") body = h(WbSales, { cfg: cfg, want: want, go: go });
+			else if (cur === "orders") body = h(WbOrders, { cfg: cfg, want: want, go: go });
+			else if (cur === "calendar") body = h(WbCalendar, { cfg: cfg, go: go });
+			else if (cur === "store") body = h(WbStore, { cfg: cfg, want: want });
+			else if (cur === "tasks") body = h(WbTasks, null);
+			else if (cur === "finance") body = h(WbLocked, { title: label });
+			else if (cur === "pay") body = h(WbPay, null);
+			else if (cur === "files") body = h(WbFiles, null);
+			else if (cur === "messages") body = h(WbMessages, null);
+			else body = h(WbEmpty, { title: label });
+			return h("div", { className: "wb-root", "data-company-workbench": cur },
+				h("nav", { className: "wb-pnav", "aria-label": cfg.title || "工作台" },
+					menus.map(function (m) {
+						return h("button", { key: m.id, type: "button", className: m.id === cur ? "on" : "", "aria-current": m.id === cur ? "page" : undefined, onClick: function () { go(m.id); } },
+							m.label, m.locked ? wbI("lock", 13, "lk") : null);
+					}),
+					h("span", { className: "end" },
+						h("button", { type: "button", className: "wb-ibtn", "aria-label": "设置", title: "设置", onClick: function () { setMenu(!menu); } }, wbI("gear")))),
+				menu ? h("div", { className: "wb-menu", style: { top: 46, right: 12 }, onMouseLeave: function () { setMenu(false); } },
+					admin ? h("button", { type: "button", onClick: function () { setMenu(false); if (wbErpFn) wbErpFn(); else wbToast("这里打不开 ERPNext。"); } }, "打开 ERPNext（管理员）") : null,
+					h("button", { type: "button", onClick: function () { setMenu(false); wbLoadCfg(true); go(cur); } }, "刷新")) : null,
+				h("div", { className: "wb-panel" + (cur === "home" ? " is-home" : "") }, body));
+		}
+
+		// ---- 案例 (its own tab) ----
+		function CasesPage() {
+			const h = React.createElement;
+			const state = useWbCfg();
+			React.useEffect(function () { wbStyle2(); }, []);
+			const cfg = state.cfg;
+			const [tab, setTab] = wbKeep("cases-tab", "cases");
+			const [kind, setKind] = React.useState("");
+			const [tag, setTag] = React.useState("");
+			const [color, setColor] = React.useState("");
+			const [moreTag, setMoreTag] = React.useState(false);
+			const [moreColor, setMoreColor] = React.useState(false);
+			const [qIn, setQIn] = React.useState("");
+			const [q, setQ] = React.useState("");
+			const [favOnly, setFavOnly] = React.useState(false);
+			const [favs, setFavs] = wbKeep("case-favs", []);
+			const [oldest, setOldest] = React.useState(false);
+			const [j, setJ] = React.useState(null);
+			const [open, setOpen] = React.useState(null);
+			const [form, setForm] = React.useState(null);
+			const [round, setRound] = React.useState(0);
+			React.useEffect(function () { const t = setTimeout(function () { setQ(qIn); }, 300); return function () { clearTimeout(t); }; }, [qIn]);
+			React.useEffect(function () { if (!cfg || !cfg.erp) return undefined; let live = true; wbCall("case_list", { kind: kind, tag: tag, color: color, q: q, size: 100 }).then(function (x) { if (live) setJ(x); }); return function () { live = false; }; }, [cfg, kind, tag, color, q, round]);
+			if (!cfg) return h("div", { className: "wb-root" }, h("div", { className: "wb-panel" }, state.err ? h(WbEmpty, { title: "案例没打开", note: state.err }, h("button", { type: "button", className: "wb-btn", onClick: function () { wbLoadCfg(true); } }, "重试")) : h("div", { className: "wb-empty" }, "正在打开…")));
+			const tabs = cfg.cases_tabs || [{ id: "cases", label: "案例" }];
+			const facet = function (label, list, cur, set, more, setMore, swatch) {
+				const shown = more ? list : list.slice(0, 7);
+				return h("div", { className: "wb-facet" }, h("span", { className: "k" }, label),
+					h("button", { type: "button", className: "wb-chip" + (!cur ? " on" : ""), onClick: function () { set(""); } }, "不限"),
+					shown.map(function (x) {
+						const name = typeof x === "string" ? x : x.name;
+						return h("button", { key: name, type: "button", className: "wb-chip" + (cur === name ? " on" : ""), onClick: function () { set(cur === name ? "" : name); } },
+							swatch ? h("i", { className: "wb-sw", style: { background: x.hex } }) : null, name);
+					}),
+					list.length > 7 && setMore ? h("button", { type: "button", className: "mo", onClick: function () { setMore(!more); } }, more ? "收起 ▴" : "更多 ▾") : null);
+			};
+			let rows = (j && j.rows) || [];
+			if (favOnly) rows = rows.filter(function (c) { return favs.indexOf(c.name) >= 0; });
+			if (oldest) rows = rows.slice().reverse();
+			const admin = !!(cfg.me && cfg.me.admin);
+			let grid;
+			if (!cfg.erp) grid = h(WbEmpty, { icon: "lock", title: "ERPNext 还没接好", note: "案例存在 ERPNext 里；工作台的 ERPNext 账号建好以后就能看。" });
+			else if (!j) grid = h("div", { className: "wb-empty" }, "正在读取…");
+			else if (!j.ok) grid = h("div", { className: "wb-err" }, j.error);
+			else if (!rows.length) grid = h(WbEmpty, { icon: "tiles", title: j.all ? "没有符合条件的案例" : "还没有案例", note: j.all ? "换一个类型、标签或颜色看看。" : "旧系统的案例在它的前台，导出后会出现在这里。" + (admin ? "也可以点右边的「上传」先加一个。" : "") });
+			else grid = h("div", { className: "wb-cgrid" }, rows.map(function (c) {
+				const fav = favs.indexOf(c.name) >= 0;
+				return h("div", { key: c.name, className: "wb-case" },
+					h("button", { type: "button", className: "ph", style: { width: "100%" }, onClick: function () { setOpen(c.name); } }, c.has_image ? h("img", { alt: "", loading: "lazy", src: wbImg("case", c.name, "t") }) : wbI("tiles", 28)),
+					h("div", { className: "t" }, h("b", null, c.title),
+						h("span", null,
+							h("button", { type: "button", "aria-label": fav ? "取消收藏" : "收藏", className: fav ? "on" : "", onClick: function () { setFavs(fav ? favs.filter(function (x) { return x !== c.name; }) : favs.concat([c.name])); } }, wbI("heart", 14)),
+							h("button", { type: "button", "aria-label": "查看", onClick: function () { setOpen(c.name); } }, wbI("eye", 14)))),
+					h("div", { className: "s" }, [c.kind, c.hotel, c.colors].filter(Boolean).join(" · ")));
+			}));
+			const content = tab === "cases" ? h("div", { className: "wb-cmain" },
+				h("div", { className: "wb-ctool" },
+					h("span", { className: "wb-seg" }, h("button", { type: "button", "aria-label": "文件夹视图", title: "文件夹视图（还没有资料夹）" }, wbI("folder", 14)), h("button", { type: "button", className: "on", "aria-label": "网格视图" }, wbI("tiles", 14))),
+					h("span", { className: "wb-search" }, wbI("search", 14), h("input", { value: qIn, placeholder: wbL(cfg, "case.title", "案例名称"), "aria-label": "搜索案例", onChange: function (e) { setQIn(e.target.value); } })),
+					h("span", { className: "cnt" },
+						h("button", { type: "button", className: !favOnly ? "on" : "", onClick: function () { setFavOnly(false); } }, "全部 ", h("b", { className: "wb-num" }, String((j && j.all) || 0))),
+						h("button", { type: "button", className: favOnly ? "on" : "", onClick: function () { setFavOnly(true); } }, "我的收藏 ", h("b", { className: "wb-num" }, String(favs.length))))),
+				h("div", { className: "wb-facets" },
+					facet(wbL(cfg, "case.kind", "案例类型"), cfg.case_kinds || [], kind, setKind),
+					facet(wbL(cfg, "case.tags", "案例标签"), cfg.case_tags || [], tag, setTag, moreTag, setMoreTag),
+					facet(wbL(cfg, "case.colors", "案例颜色"), cfg.case_colors || [], color, setColor, moreColor, setMoreColor, true)),
+				h("div", { className: "wb-scroll" }, grid))
+				: h("div", { className: "wb-cmain" }, h(WbEmpty, { icon: "tiles", title: "还没有" + ((tabs.find(function (t) { return t.id === tab; }) || {}).label || ""), note: "旧系统前台的这一栏还没有导出。" }));
+			return h("div", { className: "wb-root", "data-company-cases": tab },
+				h("div", { className: "wb-stabs wb-glass", role: "tablist", style: { borderRadius: 16, borderBottom: "1px solid var(--look-glass-line)" } },
+					tabs.map(function (t) { return h("button", { key: t.id, type: "button", className: tab === t.id ? "on" : "", onClick: function () { setTab(t.id); } }, t.label); }),
+					h("span", { className: "end" },
+						h("button", { type: "button", className: "wb-ibtn", "aria-label": "收藏", title: "只看收藏", onClick: function () { setTab("cases"); setFavOnly(!favOnly); } }, wbI("star")),
+						h("button", { type: "button", className: "wb-ibtn", "aria-label": "分享", title: "复制案例名称", onClick: function () { try { navigator.clipboard.writeText(rows.map(function (c) { return c.title; }).join("\n")); wbToast("已复制 " + rows.length + " 个案例名称"); } catch (err) {} } }, wbI("link")),
+						h("button", { type: "button", className: "wb-ibtn", "aria-label": "日历", title: "日历看板在 ERP 里" }, wbI("cal")))),
+				h("div", { className: "wb-panel" }, h("div", { className: "wb-cwrap" }, content,
+					h("aside", { className: "wb-crail", "aria-label": "工具" },
+						h("button", { type: "button", className: favOnly ? "on" : "", onClick: function () { setTab("cases"); setFavOnly(!favOnly); } }, wbI("heart"), "常用"),
+						h("button", { type: "button", title: "还没有资料夹" }, wbI("folder"), "资料夹"),
+						h("button", { type: "button", title: admin ? "加一个案例" : "只有管理员能上传", disabled: !admin, style: admin ? null : { opacity: .45 }, onClick: function () { if (admin) setForm({}); } }, wbI("upload"), "上传"),
+						h("button", { type: "button", title: "还没有可批量处理的案例", disabled: !rows.length, style: rows.length ? null : { opacity: .45 } }, wbI("stack"), "批量"),
+						h("button", { type: "button", className: oldest ? "on" : "", title: oldest ? "最早的在前" : "最新的在前", onClick: function () { setOldest(!oldest); } }, wbI("sort"), "排序"),
+						h("button", { type: "button", title: "没有新消息" }, wbI("msg"), "消息")))),
+				open ? h(WbCase, { cfg: cfg, name: open, close: function () { setOpen(null); }, edit: admin ? function (rec) { setOpen(null); setForm(rec); } : null }) : null,
+				form ? h(WbCaseForm, { cfg: cfg, rec: form.name ? form : null, close: function (name) { setForm(null); if (name) { setRound(round + 1); setOpen(name); } } }) : null);
+		}
+		function WbCase(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			React.useEffect(function () { wbCall("case_get", { name: props.name }).then(setJ); }, [props.name]);
+			if (!j) return h(WbSheet, { title: "…", close: props.close }, h("div", { className: "wb-muted" }, "正在读取…"));
+			if (!j.ok) return h(WbSheet, { title: "", close: props.close }, h("div", { className: "wb-err" }, j.error));
+			const r = j.record;
+			const keys = ["kind", "hotel", "price", "price_note", "tags", "colors", "venue_note", "description", "story"];
+			return h(WbSheet, { title: r.title, close: props.close, tools: props.edit ? h("button", { type: "button", className: "wb-btn", onClick: function () { props.edit(r); } }, "编辑") : null },
+				r.cover ? h("div", { className: "wb-photo" }, h("img", { alt: r.title, src: wbImg("case", r.name, "f") })) : null,
+				(j.images || []).length ? h("div", { className: "wb-cgrid", style: { padding: 0 } }, j.images.map(function (im) {
+					return h("div", { key: im.idx, className: "wb-case" }, h("div", { className: "ph" }, h("img", { alt: im.caption || "", loading: "lazy", src: wbImg("case", r.name + "~" + im.idx, "t") })), im.caption ? h("div", { className: "s" }, im.caption) : null);
+				})) : null,
+				h("div", { className: "wb-fields" }, keys.filter(function (k) { return r[k]; }).map(function (k) { return h("div", { key: k, className: /story|description|venue_note/.test(k) ? "wide" : "" }, h("span", null, wbL(cfg, "case." + k)), h("b", null, String(r[k]))); })));
+		}
+		function WbCaseForm(props) {
+			const cfg = props.cfg;
+			const h = React.createElement;
+			const rec = props.rec || {};
+			const keys = ["title", "kind", "hotel", "price", "price_note", "tags", "colors", "venue_note", "description", "story"];
+			const [v, setV] = React.useState(function () { const o = {}; keys.forEach(function (k) { o[k] = rec[k] == null ? "" : String(rec[k]); }); return o; });
+			const [err, setErr] = React.useState("");
+			return h(WbSheet, { title: rec.name ? "编辑案例" : "新增案例", close: function () { props.close(null); },
+				tools: h("button", { type: "button", className: "wb-btn main", onClick: function () {
+					wbCall("case_save", rec.name ? { name: rec.name, fields: v } : { fields: v }).then(function (j) { if (!j.ok) { setErr(j.error); return; } props.close(j.record.name); });
+				} }, "保存") },
+				err ? h("div", { className: "wb-err", style: { margin: 0 } }, err) : null,
+				h("div", { className: "wb-form" }, keys.map(function (k) {
+					const on = function (e) { const x = e.target.value; setV(function (o) { const n = Object.assign({}, o); n[k] = x; return n; }); };
+					const input = k === "kind" ? h("select", { value: v[k], onChange: on }, [h("option", { key: "", value: "" }, "—")].concat((cfg.case_kinds || []).map(function (x) { return h("option", { key: x, value: x }, x); })))
+						: /story|description|venue_note/.test(k) ? h("textarea", { value: v[k], onChange: on }) : h("input", { value: v[k], onChange: on, placeholder: k === "tags" || k === "colors" ? "多个用逗号隔开" : "" });
+					return h("label", { key: k, className: /story|description|venue_note/.test(k) ? "wide" : "" }, wbL(cfg, "case." + k), input);
+				})),
+				h("div", { className: "wb-muted", style: { fontSize: 12 } }, "图片先在 ERPNext 的案例单据里上传（TDH Case），这里会显示。"));
+		}
+		function WbGlyph(props) {
+			const size = (props && props.size) || 16;
+			return React.createElement("svg", { width: size, height: size, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinejoin: "round", strokeLinecap: "round", "aria-hidden": true },
+				React.createElement("rect", { x: 2, y: 2.5, width: 12, height: 11, rx: 1.5 }), React.createElement("path", { d: "M2 6h12M5 9h3M5 11h5" }));
+		}
+		function CaseGlyph(props) {
+			const size = (props && props.size) || 16;
+			return React.createElement("svg", { width: size, height: size, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinejoin: "round", strokeLinecap: "round", "aria-hidden": true },
+				React.createElement("rect", { x: 2, y: 2, width: 5, height: 5, rx: 1 }), React.createElement("rect", { x: 9, y: 2, width: 5, height: 5, rx: 1 }),
+				React.createElement("rect", { x: 2, y: 9, width: 5, height: 5, rx: 1 }), React.createElement("rect", { x: 9, y: 9, width: 5, height: 5, rx: 1 }));
+		}
+		exports.WorkbenchPage = WorkbenchPage;
+		exports.CasesPage = CasesPage;
 		// company-mail-v1: 邮箱 (the user, 2026-11-21: "在TDH做一个邮箱管理系统 放在左上角跟ERP 工件 插件 定时任务 放在一起
 		// 叫邮箱 ... 登陆多个企业邮箱 ... 可以可视化 也可以直接让AI帮忙管理邮件和回复邮件"). The person's mailboxes (every
 		// one for an admin) at the company server's mail layer (server/mail_api.py, over the provider's IMAP and SMTP),
@@ -10276,26 +12295,34 @@ window.__ModuleLoader__.load({
 		// showing the old ones it kept for a day.
 		function libImg(id, size) { return "/company/library/img?id=" + encodeURIComponent(id) + "&s=" + (size === "f" || size === "o" ? size : "t&v=34"); }
 		const LIB_CSS = [
-			".tl-root { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: " + T.base + "; color: " + T.label + "; font-family: " + FONT + "; font-size: 13px; }",
-			".tl-bar { flex: none; padding: 10px 16px 6px; border-bottom: 0.5px solid " + T.border1 + "; display: flex; flex-direction: column; gap: 7px; }",
+			// company-library-skin-v1 (the user, 2026-12-03: 「背景色要求跟皮肤颜色统一！」「我说的是！素材的背景皮肤」): the page lets
+			// the TDH wash show through (sky top left, apricot bottom right) like the 助手 page; the filters sit on a glass card
+			// and the pictures on glass, as the 今天 cards; light and dark follow body[data-ds-dark-theme]'s --look-* values.
+			".tl-root { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: transparent; color: var(--look-ink); font-family: " + FONT + "; font-size: 13px; }",
+			".tl-bar { flex: none; margin: 10px 14px 2px; padding: 12px 16px 10px; display: flex; flex-direction: column; gap: 8px; border-radius: 22px; background: var(--look-glass); border: 1px solid var(--look-glass-line);",
+			"  box-shadow: var(--look-shadow); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); }",
 			".tl-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }",
-			".tl-k { width: 38px; flex: none; color: " + T.label2 + "; font-size: 12px; }",
-			".tl-chip { border: 0.5px solid " + T.border2 + "; background: transparent; color: " + T.label + "; border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; font-family: inherit; }",
-			".tl-chip.on { background: " + tint(T.brand, 14) + "; border-color: " + T.brand + "; color: " + T.brand + "; }",
-			".tl-chip i { font-style: normal; color: " + T.label2 + "; margin-left: 3px; font-size: 11px; }",
-			".tl-sw { width: 20px; height: 20px; border-radius: 50%; border: 0.5px solid " + T.border2 + "; cursor: pointer; padding: 0; }",
-			".tl-sw.on { outline: 2px solid " + T.brand + "; outline-offset: 2px; }",
+			".tl-k { width: 38px; flex: none; color: var(--look-ink2); font-size: 12px; }",
+			".tl-chip { border: 1px solid var(--look-glass-line); background: var(--look-soft); color: var(--look-ink); border-radius: 999px; padding: 3px 11px; font-size: 12px; cursor: pointer; font-family: inherit; transition: background .2s, transform .3s " + LOOK_SPRING + "; }",
+			".tl-chip:hover { background: var(--look-card); }",
+			".tl-chip.on { background: var(--look-ink); border-color: transparent; color: var(--look-page); }",
+			".tl-chip i { font-style: normal; color: var(--look-ink3); margin-left: 3px; font-size: 11px; } .tl-chip.on i { color: inherit; opacity: .7; }",
+			".tl-sw { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--look-glass-line); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.12); cursor: pointer; padding: 0; }",
+			".tl-sw.on { outline: 2px solid var(--look-ink); outline-offset: 2px; }",
+			"body[data-ds-dark-theme] .tl-sw { box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }",
 			// company-library-grid-v1: rows that line up (the user, 2026-12-03: 「为什么对不齐」). The old masonry (CSS columns)
 			// inside a box one screen tall put one picture per column and ran off to the right; now a grid that scrolls
 			// down, every thumbnail cut to 3:4 (the whole picture is in the detail view), the label on one line.
-			".tl-grid { flex: 1; overflow: auto; padding: 12px 16px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); grid-auto-rows: max-content; gap: 12px; align-content: start; }",
+			".tl-grid { flex: 1; overflow: auto; padding: 12px 14px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); grid-auto-rows: max-content; gap: 12px; align-content: start; }",
 			".tl-grid > .tl-note { grid-column: 1 / -1; }",
-			".tl-card { border-radius: 10px; overflow: hidden; background: " + tint(T.label, 4) + "; cursor: zoom-in; position: relative; min-width: 0; }",
+			".tl-card { border-radius: 16px; overflow: hidden; background: var(--look-glass); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow); cursor: zoom-in; position: relative; min-width: 0;",
+			"  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); transition: transform .4s " + LOOK_SPRING + ", background .2s; }",
+			".tl-card:hover { transform: translateY(-2px); background: var(--look-card); }",
 			".tl-card img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; }",
-			".tl-cap { padding: 5px 8px 7px; font-size: 11.5px; color: " + T.label2 + "; display: flex; justify-content: space-between; align-items: center; gap: 6px; }",
+			".tl-cap { padding: 6px 10px 8px; font-size: 11.5px; color: var(--look-ink2); display: flex; justify-content: space-between; align-items: center; gap: 6px; }",
 			".tl-cap > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
 			".tl-dots { display: flex; gap: 2px; flex-shrink: 0; } .tl-dots span { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }",
-			".tl-view { position: fixed; inset: 0; background: rgba(12,12,14,.95); display: flex; z-index: 1700; font-family: " + FONT + "; font-size: 13px; color: " + T.label + "; }",
+			".tl-view { position: fixed; inset: 0; background: rgba(12,12,14,.95); display: flex; z-index: 1700; font-family: " + FONT + "; font-size: 13px; color: var(--look-ink); }",
 			// company-library-viewer-v1: the picture zooms (buttons, wheel, trackpad pinch, double click) and pans by dragging.
 			".tl-stage { flex: 1; position: relative; overflow: hidden; min-width: 0; cursor: grab; touch-action: none; user-select: none; }",
 			".tl-stage.drag { cursor: grabbing; }",
@@ -10307,10 +12334,13 @@ window.__ModuleLoader__.load({
 			".tl-pct { color: rgba(255,255,255,.8); min-width: 46px; text-align: center; font-size: 12px; }",
 			".tl-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 68px; border: 0; border-radius: 10px; background: rgba(28,28,32,.55); color: #fff; font-size: 26px; line-height: 1; cursor: pointer; z-index: 2; }",
 			".tl-nav:hover { background: rgba(28,28,32,.85); } .tl-nav.l { left: 14px; } .tl-nav.r { right: 14px; }",
-			".tl-side { width: 300px; flex: none; padding: 16px; background: " + T.base + "; overflow: auto; display: flex; flex-direction: column; gap: 10px; }",
-			".tl-btn { border: 0.5px solid " + T.border2 + "; background: transparent; color: " + T.label + "; border-radius: 8px; padding: 6px 10px; font-size: 12.5px; cursor: pointer; font-family: inherit; }",
-			".tl-btn.main { background: " + T.brand + "; color: #fff; border-color: " + T.brand + "; }",
-			".tl-note { font-size: 12px; color: " + T.label2 + "; line-height: 1.6; }"
+			".tl-side { width: 300px; flex: none; padding: 16px; background: var(--look-card); color: var(--look-ink); overflow: auto; display: flex; flex-direction: column; gap: 10px; }",
+			".tl-btn { border: 1px solid var(--look-glass-line); background: var(--look-glass); color: var(--look-ink); border-radius: 12px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; font-family: inherit;",
+			"  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); transition: transform .3s " + LOOK_SPRING + ", background .2s; }",
+			".tl-btn:hover { background: var(--look-card); } .tl-side .tl-btn { background: var(--look-soft); }",
+			".tl-btn.main { background: var(--look-ink); color: var(--look-page); border-color: transparent; font-weight: 600; }",
+			".tl-btn.main:hover { background: var(--look-ink); transform: translateY(-1px); }",
+			".tl-note { font-size: 12px; color: var(--look-ink2); line-height: 1.6; }"
 		].join("\n");
 		function LibGlyph(props) {
 			const size = (props && props.size) || 16;
@@ -11738,6 +13768,22 @@ window.__ModuleLoader__.load({
 					order: 33,
 					label: function () { return "素材库"; }
 				}, LibGlyph);
+			});
+
+			// company-workbench-v1: 工作台 (the ERP seat) and 案例; 设置 → ERPNext's own pages.
+			wbErpFn = function () { try { ctx.layout.selectPanel(ERP_PANEL); } catch (err) {} };
+			wbSelectFn = function () { try { ctx.layout.selectPanel(WB_PANEL); } catch (err) {} };
+			ctx.slots.inject("main", function () {
+				return ctx.slots.register({
+					name: "main",
+					key: WB_PANEL
+				}, WorkbenchPage);
+			});
+			ctx.slots.inject("main", function () {
+				return ctx.slots.register({
+					name: "main",
+					key: CASE_PANEL
+				}, CasesPage);
 			});
 
 			// company-chat-desk-v1: 聊天, the company chat (Tinode on the site). company-chat-dock-v1: in a column of

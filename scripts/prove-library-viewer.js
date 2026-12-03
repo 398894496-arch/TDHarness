@@ -60,4 +60,17 @@ assert.ok(page.includes('onPrev: function () { step(-1); }') && page.includes('i
 
 // What was there stays.
 for (const k of ['看原图', '取消点赞', '"淘汰"', '"放回库里"', 'retag(sel.id, { scene:', 'retag(sel.id, { zone:']) assert.ok(page.includes(k), 'kept: ' + k);
+// company-library-skin-v1: the page wears the TDH skin (「背景色要求跟皮肤颜色统一！」): no plain bg-base white, every colour a
+// --look-* value (light and dark follow body[data-ds-dark-theme]); the big picture keeps its dark ground.
+const css = src.slice(src.indexOf('const LIB_CSS = ['), src.indexOf('].join("\\n");', src.indexOf('const LIB_CSS = [')));
+assert.ok(css.length > 500, 'the 素材库 styles found');
+assert.ok(!/T\.(base|label|label2|border1|border2|brand)\b|tint\(|bg-base/.test(css), 'no design-system white or greys left in the 素材库 styles');
+assert.ok(/"\.tl-root \{[^"]*background: transparent;[^"]*color: var\(--look-ink\)/.test(css), 'the page lets the wash show through');
+assert.ok(/"\.tl-bar \{[^"]*background: var\(--look-glass\); border: 1px solid var\(--look-glass-line\)/.test(css) && /backdrop-filter: blur\(20px\)/.test(css) && /border-radius: 22px/.test(css), 'the filters on a glass card, rounded like the 今天 cards');
+assert.ok(/"\.tl-card \{[^"]*background: var\(--look-glass\)/.test(css) && /"\.tl-cap \{[^"]*color: var\(--look-ink2\)/.test(css), 'the pictures on glass, their labels in the skin ink');
+assert.ok(/"\.tl-view \{[^"]*background: rgba\(12,12,14,\.95\)/.test(css), 'the big picture keeps its dark ground');
+const looks = (css.match(/var\(--look-[a-z0-9-]+\)/g) || []).length;
+assert.ok(looks >= 20, 'the colours are --look-* values: ' + looks);
+const skin = src.slice(src.indexOf('const TODAY_CSS = ['), src.indexOf('const TODAY_CSS = [') + 3000);
+assert.ok(skin.includes('body[data-ds-dark-theme] { --look-page:') && skin.includes('--look-glass:') && skin.includes('--look-ink:'), 'dark values exist for the same names');
 console.log('LIBRARY_VIEWER_PROVE_OK=1');

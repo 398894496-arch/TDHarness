@@ -1,0 +1,11 @@
+# company-workbench-v1: 工作台 (server/workbench_api.py in the people service): the ERP tab's back office and the
+# showcase tab, with their pictures (GET .../img/*). Without this the site's catch-all file server answers desks that
+# reach the site from outside with 405 (as the library's did, BIGDAY, 2026-12-03).
+handle /company/ext/workbench/* {
+	reverse_proxy 127.0.0.1:4181 {
+		transport http {
+			read_timeout 120s
+			write_timeout 120s
+		}
+	}
+}

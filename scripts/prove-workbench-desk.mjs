@@ -1,0 +1,214 @@
+// Proof for company-workbench-v1, the desk's side of 工作台 and 案例 (desk/plugins/company-shell/lib/index.js and client.js).
+//
+// index.js: workbenchCall goes to the site's workbench pack only (company_ext pack "workbench", a route of letters),
+// passes the site's answer and status on, says so in Chinese when the site cannot be reached or has no pack; the desk's
+// /company/workbench/call needs the page's own header; its pictures are GET /company/workbench/img (item or case).
+// client.js, rendered for real (React 18 in jsdom; WB_NODE_MODULES: react, react-dom, jsdom) against the real people
+// service with a stand-in ERPNext (scripts/fixtures/workbench/serve_site.py: made-up people and records), each person a
+// page of their own, as the user asks (2026-12-03: 「ERP界面 直接就改成yowed界面」, ERPNext's own pages for admins only):
+//   the ERP seat opens on 工作台's first page, every time; 设置 has 「打开 ERPNext（管理员）」 for an admin only;
+//   销售管理: the preset filters with their counts, the pending line, the table, the 分类 board, a record's detail;
+//   amy sees her own opportunity only; 订单管理: the orders are the bookings, the step quick links; 日历看板 starts
+//   on Sunday; 仓库管理: the things with their pictures; 案例: the showcase, filtered by tag; the middle's switch puts the
+//   workbench in the ERP seat where the site lists it.
+// Prints WORKBENCH_DESK_PROVE_OK=1.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.join(here, "..");
+const lib = path.join(repo, "desk", "plugins", "company-shell", "lib");
+
+// ---- index.js: the door ----
+const shell = await import(pathToFileURL(path.join(lib, "index.js")).href);
+let asked = null;
+const call = (out) => async (args) => { asked = args; return out; };
+let r = await shell.workbenchCall("/opp_list", { preset: "open" }, call({ ok: true, status: 200, value: { ok: true, rows: [] } }));
+assert.deepEqual(asked, { pack: "workbench", route: "/opp_list", body: { preset: "open" } }, "the workbench pack, the route, the body");
+assert.deepEqual(r, { status: 200, value: { ok: true, rows: [] } });
+for (const bad of ["opp_list", "/../mail/send", "/Opp", "/x/y", "", null]) {
+	asked = null;
+	r = await shell.workbenchCall(bad, {}, call({ ok: true, status: 200, value: {} }));
+	assert.equal(r.status, 400, "refused: " + bad);
+	assert.equal(asked, null, "not sent: " + bad);
+}
+r = await shell.workbenchCall("/config", {}, async () => { throw new Error("down"); });
+assert.equal(r.status, 502);
+assert.match(r.value.error, /连不上公司服务器/);
+r = await shell.workbenchCall("/config", {}, call({ ok: false, error: "ext workbench answered 405 (not JSON; is the pack installed?)" }));
+assert.equal(r.status, 404, "a site without the pack's route: 404");
+assert.equal(r.value.code, "workbench-off");
+const indexSrc = fs.readFileSync(path.join(lib, "index.js"), "utf8");
+assert.ok(indexSrc.includes('path: "/company/workbench/call"') && indexSrc.includes('req.headers["x-tdh-workbench"] === "1"'), "the desk's route needs the page's header");
+assert.ok(indexSrc.includes('path: "/company/workbench/img"') && indexSrc.includes('"/company/ext/workbench/img/" + kind'), "pictures through the desk's host");
+const clientSrc = fs.readFileSync(path.join(lib, "client.js"), "utf8");
+assert.ok(clientSrc.includes('"X-TDH-Workbench": "1"'), "client.js sends the header");
+assert.ok(/\{ id: WB_PANEL, label: wbTabLabel\("tab"\), site: "workbench" \}/.test(clientSrc) && clientSrc.includes('{ id: CASE_PANEL, label: wbTabLabel("cases"), site: "cases" }'),
+	"the middle's switch: the workbench in the ERP seat, 案例");
+assert.ok(clientSrc.includes('x.site !== "workbench" && x.site !== "cases"'), "a site that lists no tabs (\"*\") keeps the tabs it had");
+console.log("ok   index.js door, header, pictures; the middle's switch");
+
+// ---- the site ----
+const mods = process.env.WB_NODE_MODULES;
+assert.ok(mods && fs.existsSync(path.join(mods, "jsdom")), "WB_NODE_MODULES must hold react, react-dom and jsdom");
+const req = createRequire(path.join(mods, "x.js"));
+const { JSDOM } = req("jsdom");
+const REACT = fs.readFileSync(path.join(mods, "react", "umd", "react.production.min.js"), "utf8");
+const REACT_DOM = fs.readFileSync(path.join(mods, "react-dom", "umd", "react-dom.production.min.js"), "utf8");
+const site = spawn(process.env.PROVE_PY || "python3", [path.join(here, "fixtures", "workbench", "serve_site.py")], { stdio: ["pipe", "pipe", "inherit"] });
+const first = await new Promise((res, rej) => {
+	const rl = readline.createInterface({ input: site.stdout });
+	rl.once("line", (l) => res(JSON.parse(l)));
+	site.once("exit", (c) => rej(new Error("the site stopped: " + c)));
+});
+const base = "http://127.0.0.1:" + first.port;
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const pages = [];
+try {
+	const post = async (p, body, token) => {
+		const res = await fetch(base + p, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, token ? { Authorization: "Bearer " + token } : {}), body: JSON.stringify(body || {}) });
+		return { status: res.status, body: await res.text() };
+	};
+	const tok = {};
+	for (const l of ["boss", "amy", "cat"]) tok[l] = JSON.parse((await post("/company/login", { username: l, password: "pw-" + l + "-123" })).body).gw_token;
+
+	const page = (who, which) => {
+		const dom = new JSDOM('<!doctype html><html><head></head><body><div id="col" style="width:760px"></div><div id="col2" style="width:760px"></div></body></html>', { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1:9/" });
+		const w = dom.window;
+		const seen = [];
+		w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+		w.fetch = async (u, opt) => {
+			const body = opt && opt.body ? JSON.parse(opt.body) : {};
+			seen.push({ u: String(u), body });
+			const reply = (status, obj) => ({ ok: status < 400, status, json: async () => obj, text: async () => JSON.stringify(obj) });
+			if (u === "/company/workbench/call") {
+				if ((opt.headers || {})["X-TDH-Workbench"] !== "1") return reply(403, { ok: false, error: "header" });
+				const out = await post("/company/ext/workbench" + body.route, body.body, tok[who]);
+				return reply(out.status, JSON.parse(out.body));
+			}
+			if (u === "/company/mailbox") return reply(200, { ok: true, tickets: [], people: [] });
+			return reply(404, {});
+		};
+		w.eval(REACT);
+		w.eval(REACT_DOM);
+		let mod = null;
+		w.__ModuleLoader__ = { load(m) { mod = m; } };
+		w.eval(clientSrc);
+		const any = new Proxy(function () { return null; }, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : any), apply: () => null });
+		const exp = mod.factory((n) => (n === "react" ? w.React : n === "react-dom" ? w.ReactDOM : any));
+		const rootEl = w.ReactDOM.createRoot(w.document.getElementById("col"));
+		const render = () => rootEl.render(w.React.createElement(which === "cases" ? exp.CasesPage : which === "today" ? exp.TodayPane : exp.WorkbenchPage, { key: Math.random() }));
+		render();
+		let root2 = null;
+		const p = {
+			w, seen, render,
+			text: () => w.document.getElementById("col").textContent,
+			all: (sel) => Array.from(w.document.querySelectorAll(sel)),
+			attr: (sel, a) => { const el = w.document.querySelector(sel); return el ? el.getAttribute(a) : null; },
+			async until(fn, what, ms = 9000) {
+				for (let t = 0; t < ms; t += 100) { if (fn()) return; await sleep(100); }
+				assert.fail(who + ": " + what + "\n" + p.text().slice(0, 1500));
+			},
+			click(text, sel = "button") {
+				const hit = p.all(sel).filter((e) => e.textContent.trim() === text || e.textContent.includes(text) || e.getAttribute("aria-label") === text);
+				assert.ok(hit.length, who + ": nothing to click with " + text);
+				hit[0].click();
+			},
+			mountWorkbench() { root2 = w.ReactDOM.createRoot(w.document.getElementById("col2")); root2.render(w.React.createElement(exp.WorkbenchPage)); },
+			close() { try { rootEl.unmount(); if (root2) root2.unmount(); } catch {} w.close(); },
+		};
+		pages.push(p);
+		return p;
+	};
+
+	// 1. The ERP seat opens on 工作台's first page; 设置 has ERPNext's own pages for an admin only.
+	const boss = page("boss"), amy = page("amy");
+	for (const p of [boss, amy]) await p.until(() => p.attr("[data-company-workbench]", "data-company-workbench") === "home" && p.text().includes("当前订单状态执行情况") && p.text().includes("销售简报"), "the first page");
+	await boss.until(() => /销售机会\s*3/.test(boss.text()), "the admin's 销售简报 counts the open opportunities");
+	assert.ok(boss.text().includes("仓库物品速查") && boss.all("img[src^='/company/workbench/img?k=item']").length >= 2, "the things with their pictures on the first page");
+	boss.click("设置", "button[aria-label=设置]");
+	await boss.until(() => boss.text().includes("打开 ERPNext（管理员）"), "the admin's 设置 menu");
+	amy.click("设置", "button[aria-label=设置]");
+	await amy.until(() => amy.text().includes("刷新"), "amy's 设置 menu");
+	assert.ok(!amy.text().includes("ERPNext"), "no ERPNext for an employee");
+	console.log("ok   the ERP seat opens on 工作台's first page; 打开 ERPNext（管理员） for the admin only");
+
+	// 2. 销售管理: presets, pending, table, board, a record.
+	boss.click("销售管理");
+	await boss.until(() => boss.all(".wb-presets > button").length >= 20 && boss.all(".wb-tbl tbody tr").length >= 3, "the opportunities list");
+	const presets = boss.all(".wb-presets > button").map((b) => b.textContent);
+	assert.ok(presets[0].startsWith("全部") && presets.some((t) => /^跟进中的客户\d+$/.test(t)) && presets.some((t) => t.startsWith("已经成单")), "the presets in the site's order, with counts");
+	assert.ok(boss.all(".wb-presets .wb-dotc.red").length >= 3 && boss.all(".wb-presets .wb-dotc.green").length >= 1, "each preset's dot");
+	assert.ok(/待分配\(1\)/.test(boss.text()) && /超期未跟进\(2\)/.test(boss.text()), "the pending line");
+	boss.click("分类", ".wb-seg button");
+	await boss.until(() => boss.all(".wb-bcol").length === 4 && boss.text().includes("未分类机会"), "the 分类 board");
+	boss.click("列表", ".wb-seg button");
+	await boss.until(() => boss.all(".wb-tbl tbody tr").length >= 3, "back to the list");
+	boss.all(".wb-tbl tbody tr")[0].click();
+	await boss.until(() => boss.text().includes("主要信息") && boss.text().includes("更多信息") && boss.text().includes("短信记录"), "a record's detail");
+	assert.ok(boss.all(".wb-infobar").length === 1 && boss.all(".wb-headcard").length === 1, "the info bar and the header card");
+	console.log("ok   销售管理: presets with counts and dots, the pending line, the 分类 board, a record's detail");
+	amy.click("订单管理");
+	await amy.until(() => amy.attr("[data-company-workbench]", "data-company-workbench") === "orders", "amy on 订单管理");
+	amy.render();
+	await amy.until(() => amy.attr("[data-company-workbench]", "data-company-workbench") === "home", "amy's page opens on the first page again");
+	await sleep(300);
+	amy.click("销售管理");
+	await amy.until(() => amy.all(".wb-tbl tbody tr").length >= 1, "amy's opportunities");
+	assert.equal(amy.all(".wb-tbl tbody tr").length, 1, "amy sees the one she follows");
+	console.log("ok   amy sees her own opportunity only; a page opened again starts on the first page");
+
+	// 3. 订单管理 (the bookings), 日历看板, 仓库管理.
+	boss.click("订单管理");
+	await boss.until(() => boss.text().includes("店内订单") && boss.all(".wb-quick button").length >= 5 && boss.all(".wb-tbl tbody tr").length >= 1, "the orders");
+	assert.ok(boss.text().includes("订单就是「今天」里的场次"), "the orders are the bookings");
+	// 改到某一步 in an order's detail (档期's advance with jump)
+	boss.w.confirm = () => true;
+	boss.all(".wb-tbl tbody tr")[0].click();
+	await boss.until(() => boss.all("select[aria-label=改到某一步]").length === 1, "the order's detail has 改到某一步");
+	const jumpSel = boss.all("select[aria-label=改到某一步]")[0];
+	const target = Array.from(jumpSel.options).find((o) => o.value && !o.disabled && o.textContent === "定制");
+	Object.getOwnPropertyDescriptor(boss.w.HTMLSelectElement.prototype, "value").set.call(jumpSel, target.value);
+	jumpSel.dispatchEvent(new boss.w.Event("change", { bubbles: true }));
+	await boss.until(() => boss.all(".wb-steps .n").some((e) => e.textContent.includes("定制")), "the order is now at 定制");
+	console.log("ok   订单详情: 改到某一步 (档期's jump)");
+	boss.all(".wb-sheet-h button[aria-label=返回]")[0].click();
+	boss.click("日历看板");
+	await boss.until(() => boss.all(".wb-calg2 .w").length === 7, "the calendar");
+	assert.equal(boss.all(".wb-calg2 .w")[0].textContent, "星期天", "the week starts on Sunday");
+	boss.click("仓库管理");
+	await boss.until(() => boss.text().includes("物品查档") && boss.all(".wb-igrid img").length >= 2, "the store");
+	assert.ok(boss.all(".wb-igrid img").every((i) => /^\/company\/workbench\/img\?k=item&n=.+&s=t$/.test(i.getAttribute("src"))), "small pictures through the desk's host");
+	console.log("ok   订单管理 (the bookings, the step links), 日历看板 (Sunday first), 仓库管理 (pictures)");
+
+	// 3b. 今天: 要跟进的客户 (the user, 2026-12-03: follow-ups in 今天, one click to the record).
+	const td = page("amy", "today");
+	await td.until(() => td.text().includes("要跟进的客户") && td.text().includes("甲&乙"), "amy's 今天 has her follow-up");
+	assert.ok(td.all(".cs-sc-due.is-late").some((e) => /已过 \d+ 天/.test(e.textContent)), "a late follow-up says how many days");
+	assert.ok(!td.text().includes("客户待分配"), "no admin lists for amy");
+	td.all(".cs-sc-row").find((e) => e.textContent.includes("甲&乙")).click();
+	td.mountWorkbench();
+	const col2 = () => td.w.document.getElementById("col2").textContent;
+	await td.until(() => td.attr("#col2 [data-company-workbench]", "data-company-workbench") === "sales" && col2().includes("主要信息") && col2().includes("甲&乙"), "the click opens the record in the ERP tab");
+	console.log("ok   今天: 要跟进的客户 (late ones say so), a click opens the record in 工作台");
+
+	// 4. 案例.
+	const cases = page("cat", "cases");
+	await cases.until(() => cases.text().includes("海边仪式") && cases.text().includes("案例类型"), "the showcase");
+	cases.click("法式", ".wb-facet button");
+	await cases.until(() => cases.text().includes("没有符合条件的案例"), "filtered by a tag none has");
+	cases.click("小众", ".wb-facet button");
+	await cases.until(() => cases.text().includes("海边仪式"), "filtered by its tag");
+	assert.ok(!cases.text().includes("上传") || cases.all(".wb-crail button[disabled]").some((b) => b.textContent.includes("上传")), "an employee cannot upload");
+	console.log("ok   案例: the showcase, filtered by tag; upload is an admin's");
+} finally {
+	for (const p of pages) p.close();
+	site.stdin.end();
+	await new Promise((res) => { site.once("exit", res); setTimeout(res, 5000); });
+}
+console.log("WORKBENCH_DESK_PROVE_OK=1");

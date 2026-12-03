@@ -1,0 +1,168 @@
+# 工作台：数据放在哪、怎么对应（company-workbench-v1）
+
+工作台占 TDH 中间那块：ERP 标签和案例标签。菜单、页面和字段的叫法照旧系统（Yo!Wed）一比一。代码是通用的，婚庆的叫法都在站点配置 `runtime/workbench.json` 里；样例配置在 `scripts/fixtures/workbench/wedding.json`。
+
+## 一、为什么这样分
+
+| 数据 | 放在哪 | 理由 |
+|---|---|---|
+| 客资 | ERPNext **线索**（Lead） | 现成单据，来源、电话、负责人都有。 |
+| 机会 | ERPNext **商机**（Opportunity） | 现成单据，以后接报价、销售订单、财务都顺。 |
+| 仓库物品 | ERPNext **物料**（Item） | 现成单据：类别对物料组，照片对物料图片，以后能做出入库。 |
+| 案例 | ERPNext 自建单据 **TDH Case**，图片放在子表 **TDH Case Image** | ERPNext 里没有现成的。 |
+| **订单 / 场次** | **TDH 档期**，即服务器 `runtime/schedule-data.json`，不放 ERPNext | 见下。 |
+
+订单不进 ERPNext 销售订单，原因有三：
+
+1. 用户要求「只能有一个数据源」。「今天」页的档期已经管着场次、十个阶段、时限、谁能看、专属文件夹和提醒，有 121 项证明。工作台的「订单管理」「日历看板」直接读写这一份。在这里推进一步，「今天」页马上看到，反过来也一样。
+2. 如果在 ERPNext 再存一份销售订单，就得双向同步，也会出现两边不一致的时候。
+3. 档期不依赖 ERPNext。ERPNext 在 WSL 的 Docker 里，停了的时候「今天」页照样能用。
+
+代价是：ERPNext 自带的销售报表看不到场次。以后开财务（收款、合同金额）时，在「签单」那一步给场次配一张销售订单，用场次的 `ext.opportunity` 和商机的 `tdh_booking` 互相指着。这两个字段现在已经有了。
+
+## 二、谁能看、谁能改
+
+- **ERP 标签**（用户 2026-12-03：「ERP界面 直接就改成yowed界面」）：打开就是工作台首页，每次都是。ERPNext 原页面只在工作台齿轮菜单「打开 ERPNext（管理员）」里，员工看不到。
+
+都按 TDH 花名册算，每次请求现查：
+
+- **管理员**（花名册里 role 是 admin）：看全部。
+- **其他人**：
+  - 机会和客资：只看自己跟进、接待或添加的；
+  - 订单：只看分给自己的场次（档期的 `sees` 规则）。
+  - 联系方式只给看得到这条记录的人。
+- **仓库物品、案例**：全公司都能看，只有管理员能改。
+- **员工自己能做的**：
+  - 新建机会或客资，自己就是跟进人；
+  - 写沟通记录；
+  - 标流失，会先进「流失待审核」，管理员确认后才算「已流失」；
+  - 机会生成订单；
+  - 推进自己场次的阶段。
+- **只有管理员能做的**：改跟进人、接待人和状态。
+
+为什么不用每个人自己的 ERPNext 账号：员工在 ERPNext 里还没有角色，而「谁看什么」本来就是 TDH 花名册说了算。
+
+所以读写 ERPNext 都用工作台自己的账号 `tdh-workbench@tdh-service.local`：
+
+- 角色：Sales Manager/User、Stock Manager/User、Item Manager、Projects Manager/User；
+- 密钥只存在 `runtime/workbench-erp.json`；
+- 不在员工的邮箱域里，花名册同步不会把它停掉。
+
+谁改了什么，记在两个地方：
+
+- 单据上的 `tdh_by`；
+- `runtime/workbench-audit.jsonl`，只记字段名，不记电话。
+
+## 三、字段对应
+
+ERPNext 的自定义字段都以 `tdh_` 开头，统一放在单据最下面一个叫「TDH」的分节里，标签照站点配置。
+
+### 客资 → 线索（Lead）
+
+| 旧系统列 | ERPNext 字段 |
+|---|---|
+| 客户姓名 | `first_name` |
+| 联系方式 | `mobile_no`（不像电话号码的值放进 `tdh_note`） |
+| 来源 | `utm_source`（来源表里没有的会自动补建） |
+| 状态（待分配 / 待跟进 / 已生成机会 / 流失待审核 / 已流失） | `tdh_state`；ERPNext 自己的 `status` 跟着映射：Lead / Open / Opportunity / Do Not Contact |
+| 跟进人 | `tdh_followers`（花名册账号，逗号分隔）；花名册里对不上的名字放 `tdh_followers_text` |
+| 类型、最近跟进情况、访问信息、备注、桌数、预算、来源备注、店铺 | `tdh_kind`、`tdh_last_note`、`tdh_visit`、`tdh_note`、`tdh_tables`、`tdh_budget`、`tdh_source_note`、`tdh_store` |
+| 下次跟进时间、最近跟进时间、添加日期、流失时间 | `tdh_next_contact`、`tdh_last_contact`、`tdh_added_at`、`tdh_lost_at` |
+| 跟进次数、添加人、流失原因 | `tdh_contacts`、`tdh_added_by`、`tdh_lost_reason` |
+| 是否已生成机会 / 订单 | `tdh_opportunity` / `tdh_order`（生成后写入对方的单号） |
+| （列表归属） | `tdh_list`：`lead` 是客资；`party` 是机会的往来方，不出现在客资列表里 |
+
+### 机会 → 商机（Opportunity）
+
+ERPNext 规定商机必须挂一个往来方，所以每条机会都配一条自己的线索当往来方（`tdh_list=party`）。客资生成机会时，往来方就是那条客资本身。
+
+| 旧系统列 | ERPNext 字段 |
+|---|---|
+| 机会标题 | `title` |
+| 来源 | `utm_source` |
+| 订单状态（跟进中 / 待跟进 / 待分配 / 生成订单 / 流失待审核 / 已流失） | `tdh_state`；`status` 跟着映射：Open / Converted / Lost |
+| 宴会日期、时段 | `tdh_event_date`、`tdh_slot`（旧表写成「2026-11-16（晚上）」，导入时拆开） |
+| 宴会场地 | `tdh_venue` |
+| 跟进人、接待人 | `tdh_followers` / `tdh_followers_text`、`tdh_receptionist` / `tdh_receptionist_text` |
+| 下次跟进时间、最后跟进时间 | `tdh_next_contact`、`tdh_last_contact` |
+| 客户姓名、联系方式、类型、预算 | `tdh_customer`、`tdh_phone`、`tdh_kind`、`tdh_budget`（去掉「(预算)」） |
+| 订单分类、标签、沟通次数 | `tdh_category`（「已到店」）、`tdh_tags`、`tdh_contacts` |
+| 添加日期、生成订单时间、流失时间、流失原因 | `tdh_added_at`、`tdh_converted_at`、`tdh_lost_at`、`tdh_lost_reason` |
+| 店铺、来源备注、添加人 | `tdh_store`、`tdh_source_note`、`tdh_added_by` |
+| （新加）计划到店时间 | `tdh_visit_at`。用于「今天要到店」「近 7 天要到店」两个预设筛选 |
+| （新加）生成的订单 | `tdh_booking`（档期场次的 id） |
+| （新加，新增机会的表单）宴会厅、新郎称呼、新郎电话、新娘称呼、新娘电话、策划师、宴会桌数、场景、新郎行业、新娘行业、其他联系方式、来宾说明 | `tdh_hall`、`tdh_groom`、`tdh_groom_phone`、`tdh_bride`、`tdh_bride_phone`、`tdh_planner`、`tdh_tables`、`tdh_scene`、`tdh_groom_job`、`tdh_bride_job`、`tdh_other_contact`、`tdh_guests_note`；电话类只给看得到这条的人 |
+| 沟通记录 | ERPNext 的**评论**（Comment），内容开头带写的人的账号 |
+
+### 订单 → 档期场次（不在 ERPNext）
+
+| 旧系统列 | 场次 |
+|---|---|
+| 宴会日期 | `date` |
+| 新娘、新郎（都没写就拆「客户姓名」） | `fields.bride`、`fields.groom` |
+| 宴会场地 | `fields.venue` |
+| 新郎电话、新娘电话 | `fields.phone`，写成「新郎 …… / 新娘 ……」；这是联系方式，只给这场的人和管理员看 |
+| 宴会桌数 | `fields.guests` |
+| 岗位人员（「销售:甲；策划:乙」） | `team`，岗位对档期的分工：销售→主负责、策划→策划、设计→设计、执行/搭建/撤场→执行、统筹→秘书、督导→顾问；对不上花名册的人留在 `ext.posts` |
+| 订单状态（旧流程） | `ext.legacy_status`；已过的场次放在「完成」 |
+| 服务状态「已流失」 | 场次归档（`archived`），流失原因写进 `archive_reason` |
+| 标签、订单类型、合同金额（多是预算）、来源、来源说明、宴会厅、策划师（备注）、城市、负责人员、添加人、添加日期、最近 / 下次跟进时间、沟通次数、转订单时间、流失时间、流失原因 | `ext.*`。工作台显示这些字段，「今天」页不显示 |
+| 订单 ID | `src = "yowed:<订单ID>"`，用来认出重复导入 |
+
+导入的历史订单**不建专属文件夹**。文件夹只在档期新建场次、或者给场次派人的时候才建。
+
+### 仓库物品 → 物料（Item）
+
+| 旧系统列 | ERPNext 字段 |
+|---|---|
+| 物品编码 | `item_code`（就是单据名） |
+| 物品名称 | `item_name` |
+| 类别1 | `item_group`。都挂在根物料组「仓库物品」下面；名字里的「/」换成全角「／」 |
+| 单位 | `stock_uom`（计量单位表里没有的会补建） |
+| 备注 | `description` |
+| 主图 | `image`（原图，私有文件） |
+| （新加）小图 | `tdh_thumb`：360 像素的缩略图，也是私有文件，给网格用 |
+| 类别2、数量、单价、使用价、耗材 / 非耗材、是否上架、所属店铺、长宽高、尺寸单位、规格、标签、是否置顶 | `tdh_cat2`、`tdh_qty`、`tdh_price`、`tdh_use_price`、`tdh_consumable`、`tdh_listed`、`tdh_store`、`tdh_length` / `tdh_width` / `tdh_height`、`tdh_size_unit`、`tdh_spec`、`tdh_tags`、`tdh_pinned` |
+| 分类树里的位置 | `tdh_path`，例如「珠海仓库/花艺/粉色」，左侧分类树按它画 |
+| 颜色 | `tdh_color`：类别1 或类别2 是颜色词（配置里的 `item_colors`）时填进去 |
+
+数量暂时只是一个字段，没有走 ERPNext 的库存。旧系统也没在用出入库：闲置率 100%，流水是 0。
+
+### 案例 → TDH Case
+
+字段：`title` 名称、`kind` 类型、`hotel` 酒店、`price` 价格、`price_note` 价格说明、`description` 案例说明、`venue_note` 场地说明、`tags` 标签（逗号分隔）、`colors` 颜色（逗号分隔）、`story` 故事、`cover` 封面、`cover_thumb` 封面小图、`published` 日期、`images` 图片子表（`image`、`thumb`、`caption`）。
+
+案例数据要等主会话从旧系统前台导出。导出前，页面显示的是真实的空状态。
+
+## 四、导入
+
+```
+python server/workbench_import.py setup --runtime D:\dsh\runtime
+python server/workbench_import.py run   --runtime D:\dsh\runtime --source <YoWed导出> --company D:\dsh\company --as <管理员账号>
+python server/workbench_import.py check --runtime ... --source ...      只数，不写
+python server/workbench_import.py undo  --runtime ... --only lead,opp,item,order [--yes]
+```
+
+- 可以重复跑：
+  - 每条记录带 `tdh_src`（场次是 `src`），值是 `yowed:<旧系统 id>`；
+  - 重复跑只补还空着的字段，不改别人后来动过的值。
+- 先导 Numbers 档期表（`schedule_csv`，走档期自己的导入逻辑），再导旧订单。
+  - 判断重复的标准：同一天、同名。旧订单如果和导入前就有的场次重复，以场次为准，跳过旧订单。
+  - 旧系统里自己的两张重复订单，因为 id 不一样，都会保留。
+- 人名对花名册：
+  - 先按花名册的名字或账号对，不分大小写；
+  - 再查 `runtime/workbench-aliases.json`，格式是 `{"旧系统里的名字": "账号"}`；
+  - 还对不上的，名字原样留着，并列在 `NAMES_NOT_ON_ROSTER` 里。
+- 物品缩略图在导入前先做好，放在 `04 仓库物品/缩略图/<照片同名>.jpg`。服务器的 Python 没有 Pillow。
+
+## 五、上线顺序（发版时）
+
+1. 把 `scripts/fixtures/workbench/wedding.json` 放到服务器 `D:\dsh\runtime\workbench.json`。档期配置 `schedule.json` 照档期的交接放好。
+2. 跑 `server\workbench\install-workbench.ps1`。它会：
+   - 装 Caddy 路由；
+   - 建 ERPNext 字段和账号；
+   - 重启 4181。
+   
+   最后打印 `WORKBENCH_INSTALL_OK=1` 就是装好了。在发版脚本 `C:\tdh-setup\upgrade-branch.ps1` 里加一行挂钩，照素材库的 `hook-library.ps1`，以后每次发版都会自动跑。
+3. `runtime\brand\tabs.txt` 改成 `workbench,library,cases`（ERP 那格是工作台、素材库、案例），然后发客户端。
+4. 跑导入（见第四节），再跑 `secure-folders.ps1 -Apply`：Numbers 表里分了人的场次会建文件夹。

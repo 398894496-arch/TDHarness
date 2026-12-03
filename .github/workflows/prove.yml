@@ -284,6 +284,14 @@ jobs:
         run: |
           npm install --no-save --no-fund --no-audit --prefix "$RUNNER_TEMP/sched" react@18.3.1 react-dom@18.3.1 jsdom@25.0.1
           SCHED_NODE_MODULES="$RUNNER_TEMP/sched/node_modules" node scripts/prove-schedule-desk.mjs
+      - name: 工作台 against a stand-in ERPNext; sales, orders as 档期's bookings, the store, the showcase, the import (company-workbench-v1)
+        if: runner.os == 'Linux'
+        run: python3 scripts/prove-workbench.py
+      - name: 工作台 and 案例 on the desk, rendered per person against the real people service and a stand-in ERPNext (company-workbench-v1; react 18.3.1, jsdom 25.0.1)
+        if: runner.os == 'Linux'
+        run: |
+          npm install --no-save --no-fund --no-audit --prefix "$RUNNER_TEMP/wb" react@18.3.1 react-dom@18.3.1 jsdom@25.0.1
+          WB_NODE_MODULES="$RUNNER_TEMP/wb/node_modules" node scripts/prove-workbench-desk.mjs
       - name: Prove task-card reminders (due soon, overdue, the admins' page, WeCom against a fake)
         run: python scripts/prove-task-notify.py
       - name: Prove task cards (share reach, no self-approval, damaged board, body limits)

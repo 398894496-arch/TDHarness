@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+"""Proof for company-workbench-v1 (server/workbench_api.py, workbench_erp.py, workbench_import.py through people-api.py).
+
+A stand-in ERPNext (scripts/fixtures/workbench/fake_erp.py: Frappe's REST shape, roles per doctype) and the people
+service on a throwaway root with the site's config (scripts/fixtures/workbench/wedding.json, the bookings' from
+scripts/fixtures/schedule/wedding.json) and made-up people and records (no customer's data). Proved:
+  1  setup: the custom fields and the showcase DocTypes are made once (a second run makes none); the pack's own ERPNext
+     user gets the sales / stock / projects roles and a key kept in runtime only; the roster sync's user cannot read
+     opportunities, the pack's user can;
+  2  import from an exported folder: enquiries, opportunities (each with a party of its own, not in the enquiries list),
+     things with their picture and small copy, past orders as done bookings (lost ones archived, no folders, the
+     won opportunity linked), a bookings table through 档期's own import; counts equal the tables; a second run adds
+     nothing and never overwrites what someone changed since; names not on the roster are kept and listed; undo;
+  3  who sees what: an admin everything; an employee the opportunities and enquiries they follow, receive or added,
+     the bookings they are on; a thing or a showcase is everyone's, changed by an admin only;
+  4  the preset filters count as the site says (open, overdue, never followed, lost, won, no follower: a name not on
+     the roster still counts as someone); filters, search, paging;
+  5  writing: a new opportunity (an employee's follows it), a 沟通记录 (counts up, now its last contact), lost by an
+     employee is 流失待审核 until an admin confirms, 生成订单 makes a booking in 档期's own store (one store: 档期's
+     list has it, the order list has it, a step moved here is moved there), an enquiry made an opportunity;
+  6  the calendar (orders and open opportunities on their day), the first page's numbers, 销售统计, tasks, pictures;
+  7  through the people service: a site without runtime/workbench.json has no 工作台; the routes with a desk token
+     (none: 401); a picture by GET; the Caddy route and install script are there (ASCII, installs the route, sets up
+     ERPNext, restarts 4181), the site's brand patch knows the workbench and cases tabs.
+Ends with WORKBENCH_PROVE_OK=1.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from contextlib import redirect_stdout
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+API = ROOT / "server" / "people-api.py"
+CFG = HERE / "fixtures" / "workbench" / "wedding.json"
+SCFG = HERE / "fixtures" / "schedule" / "wedding.json"
+sys.path.insert(0, str(ROOT / "server"))
+sys.path.insert(0, str(HERE / "fixtures" / "workbench"))
+import schedule_api  # noqa: E402
+import workbench_api as wa  # noqa: E402
+import workbench_erp as we  # noqa: E402
+import workbench_import as wi  # noqa: E402
+from fake_erp import FakeErp  # noqa: E402
+from wb_site import JPEG, NOW, d, make_export, runtime_for, write_csv  # noqa: E402,F401
+
+FAILS: list = []
+TODAY = NOW.date()
+
+
+def check(ok, what: str) -> None:
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok:
+        FAILS.append(what)
+
+
+def quiet(fn, *a):
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = fn(*a)
+    return rc, buf.getvalue()
+
+
+def report_of(out: str) -> dict:
+    rep = {}
+    for line in out.splitlines():
+        k, _, v = line.partition(" ")
+        if k in ("LEAD", "OPP", "ITEM", "SCHEDULE", "ORDER"):
+            rep[k.lower()] = json.loads(v)
+        if k == "NAMES_NOT_ON_ROSTER":
+            rep["names"] = dict(json.loads(v))
+    return rep
+
+
+def prove_module(root: Path, erp: FakeErp) -> tuple:
+    rt, company = runtime_for(root, erp)
+    people = wi.roster(rt)
+    boss = dict(people["boss"], login="boss")
+    st, body, _ = wa.handle("config", {}, boss, people, rt, company, erp=None)
+    check(st == 404 and body.get("code") == "workbench-off", "no runtime/workbench.json: no 工作台 (%s)" % st)
+    shutil.copy(CFG, rt / "workbench.json")
+    cfg = wa.load_config(rt)
+
+    # 1. setup
+    rc, out = quiet(wi.main, ["setup", "--runtime", str(rt)])
+    first = json.loads(out.splitlines()[0])
+    check(rc == 0 and first["schema"]["fields_made"] == sum(len(v) + 1 for v in we.FIELDS.values()) and first["schema"]["doctypes_made"] == 2,
+          "setup makes the custom fields (%d) and the showcase DocTypes" % first["schema"]["fields_made"])
+    labels = {f["fieldname"]: f["label"] for f in erp.all("Custom Field") if f["dt"] == "Opportunity"}
+    check(labels.get("tdh_event_date") == cfg["labels"]["opp.event_date"] and labels.get("tdh_venue") == cfg["labels"]["opp.venue"],
+          "the fields carry the site's labels")
+    rc, out = quiet(wi.main, ["setup", "--runtime", str(rt)])
+    again = json.loads(out.splitlines()[0])
+    check(again["schema"]["fields_made"] == 0 and again["schema"]["doctypes_made"] == 0 and not again["user"].get("created"),
+          "a second setup changes nothing")
+    u = erp.docs["User"][we.SERVICE_USER]
+    check({r["role"] for r in u["roles"]} == set(we.SERVICE_ROLES), "the pack's ERPNext user has the sales, stock and projects roles")
+    key = json.loads((rt / we.KEY_FILE).read_text(encoding="utf-8"))
+    check(bool(key.get("key") and key.get("secret")) and key["secret"] not in (rt / "workbench.json").read_text(encoding="utf-8"),
+          "its key is kept in runtime/%s" % we.KEY_FILE)
+    sync = we.setup_erp(rt)
+    st, _ = sync.call("GET", "/api/resource/Opportunity")
+    svc = we.service_erp(rt)
+    st2, _ = svc.call("GET", "/api/resource/Opportunity")
+    check(st == 403 and st2 == 200, "the roster sync's user cannot read opportunities (%s), the pack's user can (%s)" % (st, st2))
+    check(we.service_erp(rt) is svc, "one ERPNext client per site and key (the lists' cache holds across requests)")
+
+    # 2. import
+    src = root / "export" / "old"
+    make_export(src, cfg)
+    erp.fail_status_on_insert["Opportunity"] = {"Converted"}
+    rc, out = quiet(wi.main, ["run", "--runtime", str(rt), "--source", str(src), "--company", str(company), "--as", "boss"])
+    rep = report_of(out)
+    check("IMPORT_OK=1" in out, "the import runs through")
+    check(rep["lead"]["made"] == 3 and rep["lead"]["erp_count"] == 3, "3 enquiries in, 3 in ERPNext")
+    check(rep["opp"]["made"] == 5 and rep["opp"]["party_made"] == 5 and rep["opp"]["erp_count"] == 5, "5 opportunities, each with its own party")
+    check(rep["item"]["made"] == 3 and rep["item"]["photos"] == 2 and rep["item"]["thumbs"] == 2 and rep["item"]["erp_with_image"] == 2,
+          "3 things, 2 with their picture and small copy")
+    check(rep["schedule"]["new"] == 2 and rep["schedule"]["assigned"] == 1, "the bookings table through 档期's own import (2, one assigned)")
+    check(rep["order"]["made"] == 2 and rep["order"]["no_date"] == 1 and rep["order"]["same_day_and_names"] == 1 and rep["order"]["lost"] == 1
+          and rep["order"]["linked_opps"] == 1, "past orders: 2 in, 1 without a day, 1 already in the table (the table wins), 1 lost")
+    check("旧同事" in rep.get("names", {}) and "阿美" not in rep.get("names", {}), "names not on the roster are listed, those on it matched")
+    leads = {x["tdh_src"]: x for x in erp.all("Lead") if x.get("tdh_src")}
+    check(leads["yowed:L2"]["tdh_followers"] == "bob" and leads["yowed:L1"]["tdh_added_by"] == "amy", "people matched to logins by name")
+    check("mobile_no" not in leads["yowed:L3"] and "1" in leads["yowed:L3"]["tdh_note"], "a contact that is not a phone number is kept in the note")
+    opps = {x["tdh_src"]: x for x in erp.all("Opportunity")}
+    o1 = opps["yowed:O1"]
+    check(o1["tdh_event_date"] == d(30) and o1["tdh_slot"] == "晚上" and o1["tdh_followers"] == "amy" and o1["tdh_followers_text"] == "旧同事"
+          and o1["tdh_budget"] == "5-6w", "an opportunity's day and part of day, its followers, its budget")
+    check(opps["yowed:W1"]["status"] == "Open" and opps["yowed:W1"]["tdh_state"] == "生成订单",
+          "ERPNext refused 'Converted' on a new one: kept Open, the state is ours")
+    items = {x["tdh_src"]: x for x in erp.all("Item")}
+    i2 = items["yowed:I2"]
+    check(i2["item_group"] == "绿色／绿植" and i2["tdh_path"] == "主仓库/花艺/绿色／绿植" and i2["tdh_consumable"] == 1,
+          "a category with a slash is one level (its group and path)")
+    check(erp.files.get(items["yowed:I1"]["image"], b"").endswith("full-白色花架_1.jpeg".encode()) and erp.files.get(items["yowed:I1"]["tdh_thumb"], b"").endswith("thumb-白色花架_1.jpeg".encode()),
+          "the picture and its small copy are the thing's files")
+    data = schedule_api.load(rt)
+    w1 = next(b for b in data["bookings"] if b.get("src") == "yowed:W1")
+    w2 = next(b for b in data["bookings"] if b.get("src") == "yowed:W2")
+    check(w1["stage"] == "done" and w1["fields"].get("bride") == "丁" and w1["ext"]["slot"] == "中午" and w1["ext"]["opportunity"] == opps["yowed:W1"]["name"]
+          and w1["team"] == [{"login": "amy", "role": "lead"}] and not w1.get("folder"), "a past order: done, its names, its old fields, its post matched, no folder")
+    check(w2.get("archived") and w2.get("archive_reason") == "取消了", "a lost order is archived with its reason")
+    check(erp.docs["Opportunity"][opps["yowed:W1"]["name"]].get("tdh_booking") == w1["id"], "the won opportunity points at its booking")
+    # someone changes things, then the import runs again
+    erp.docs["Opportunity"][o1["name"]]["tdh_venue"] = "改过的地点"
+    erp.docs["Opportunity"][o1["name"]]["tdh_tags"] = ""
+    rc, out = quiet(wi.main, ["run", "--runtime", str(rt), "--source", str(src), "--company", str(company), "--as", "boss"])
+    rep2 = report_of(out)
+    check(all(rep2[k]["made"] == 0 for k in ("lead", "opp", "item", "order")) and rep2["schedule"]["new"] == 0, "a second import adds nothing")
+    check(erp.docs["Opportunity"][o1["name"]]["tdh_venue"] == "改过的地点", "and never overwrites what someone changed since")
+    check(len(schedule_api.load(rt)["bookings"]) == 4, "the bookings: 2 from the table, 2 past orders (no copies)")
+    rc, out = quiet(wi.main, ["undo", "--runtime", str(rt), "--only", "lead,opp,item,order"])
+    u = json.loads(out.splitlines()[0])
+    check(u == {"order": 2, "opp": 5, "lead": 8, "item": 3} and "UNDO_DRY=1" in out, "undo says what it would remove (without --yes, nothing)")
+    erp.fail_status_on_insert.clear()
+    return rt, company, people, src
+
+
+def call(rt, company, people, login, route, p=None, now=None):
+    row = dict(people[login], login=login)
+    st, body, ctx = wa.handle(route, p or {}, row, people, rt, company, erp=we.service_erp(rt), now=now)
+    return st, body
+
+
+def prove_routes(rt: Path, company: Path, people: dict) -> None:
+    cfg = wa.load_config(rt)
+    st, c = call(rt, company, people, "boss", "config")
+    check(st == 200 and [m["label"] for m in c["menus"]][:3] == ["工作台", "销售管理", "订单管理"] and c["me"]["admin"] and c["erp"] and c["schedule"]
+          and [s["name"] for s in c["stages"]][-1] == "完成", "config: the menus, me, ERPNext and 档期 on, the steps")
+    # 3. who sees what
+    st, a = call(rt, company, people, "boss", "opp_list", {"size": 100})
+    st, m = call(rt, company, people, "amy", "opp_list", {"size": 100})
+    st, b = call(rt, company, people, "bob", "opp_list", {"size": 100})
+    st, ct = call(rt, company, people, "cat", "opp_list", {"size": 100})
+    check(a["total"] == 5 and m["total"] == 1 and m["rows"][0]["title"] == "海边那场" and b["total"] == 1 and b["rows"][0]["title"] == "草坪那场"
+          and ct["total"] == 0, "an admin sees all 5 opportunities; amy the one she follows, bob the one he added; cat none")
+    st, x = call(rt, company, people, "cat", "opp_get", {"name": a["rows"][0]["name"]})
+    check(st == 404, "someone else's opportunity is not read (%s)" % st)
+    st, la = call(rt, company, people, "boss", "lead_list", {"size": 100})
+    st, lb = call(rt, company, people, "bob", "lead_list", {"size": 100})
+    check(la["total"] == 3 and lb["total"] == 1 and lb["rows"][0]["customer"] == "访客二", "enquiries: all for an admin (no parties among them), bob's for bob")
+    st, oa = call(rt, company, people, "amy", "order_list", {"service": "all", "size": 100})
+    check(st == 200 and [r["src"] for r in oa["rows"]] == ["", "yowed:W1"][::-1] or sorted(r["src"] for r in oa["rows"]) == ["", "yowed:W1"],
+          "orders: amy has the bookings she is on (the table's one and a past one)")
+    st, ib = call(rt, company, people, "cat", "item_list")
+    check(st == 200 and ib["total"] == 3, "the store's things are everyone's")
+    st, x = call(rt, company, people, "cat", "item_save", {"name": "C001", "fields": {"qty": 9}})
+    check(st == 403, "an employee does not change a thing (%s)" % st)
+    # 4. presets
+    st, a = call(rt, company, people, "boss", "opp_list", {"preset": "open"})
+    counts = {p["id"]: p["count"] for p in a["presets"]}
+    check(a["total"] == 3 and counts["all"] == 5 and counts["open"] == 3 and counts["lost"] == 1 and counts["won"] == 1, "presets: all, open, lost, won")
+    check(counts["overdue"] == 2 and counts["never"] == 2 and counts["stale7"] == 3 and counts["no_follower"] == 1 and counts["visited"] == 1
+          and counts["budget2"] == 1 and counts["week_call"] == 1, "presets: overdue, never followed, 7 days, no follower (a name off the roster counts), visited, budget, next 7 days")
+    check([(p["label"], p["count"], p["preset"]) for p in a["pending"]] == [("待分配", 1, "no_follower"), ("超期未跟进", 2, "overdue")], "the pending line: 待分配, 超期未跟进 (each opens its preset)")
+    st, f = call(rt, company, people, "boss", "opp_list", {"q": "海边"})
+    st, g = call(rt, company, people, "boss", "opp_list", {"source": "小红书"})
+    st, h = call(rt, company, people, "boss", "opp_list", {"size": 15, "page": 2})
+    check(f["total"] == 1 and g["total"] == 1 and h["rows"] == [] and h["page"] == 2, "search, a filter, paging")
+    st, la = call(rt, company, people, "boss", "lead_list", {"preset": "open"})
+    check(la["total"] == 2 and {p["id"]: p["count"] for p in la["presets"]}["lost"] == 1, "enquiry presets")
+    # 5. writing
+    st, n = call(rt, company, people, "bob", "opp_save", {"fields": {"customer": "新客", "event_date": d(100), "venue": "新酒店", "phone": "13600000000",
+                                                                     "followers": "cat", "state": "已流失"}})
+    rec = n.get("record") or {}
+    check(st == 200 and rec.get("followers") == "bob" and rec.get("state") == "跟进中" and rec.get("title") == d(100).replace("-", "/") + "新酒店",
+          "an employee's new opportunity: they follow it, open, its title from day and place (followers and state not theirs to set)")
+    st, b = call(rt, company, people, "bob", "opp_list")
+    check(b["total"] == 2, "and bob now sees it")
+    st, fl = call(rt, company, people, "bob", "opp_follow", {"name": rec["name"], "note": "打了电话，周末来店", "next_contact": d(3, "%Y-%m-%d %H:%M"), "visited": True})
+    r2 = fl.get("record") or {}
+    check(st == 200 and r2.get("contacts") == 1 and r2.get("last_contact") and r2.get("category") == cfg["visited"] and fl["notes"][0]["text"] == "打了电话，周末来店"
+          and fl["notes"][0]["who"] == "bob", "a 沟通记录: counted, last contact now, visited, the note with who")
+    st, lo = call(rt, company, people, "bob", "opp_lose", {"name": rec["name"], "reason": "预算不够"})
+    check(st == 200 and lo["record"]["state"] == "流失待审核", "lost by an employee: 流失待审核 first")
+    st, lo = call(rt, company, people, "boss", "opp_lose", {"name": rec["name"], "reason": "预算不够"})
+    check(lo["record"]["state"] == "已流失" and erp.docs["Opportunity"][rec["name"]]["status"] == "Lost", "an admin confirms: 已流失 (ERPNext Lost)")
+    st, lo = call(rt, company, people, "boss", "opp_lose", {"name": rec["name"], "back": True})
+    check(lo["record"]["state"] == "跟进中", "and can take it back")
+    st, cv = call(rt, company, people, "bob", "opp_convert", {"name": rec["name"]})
+    bid = cv.get("booking")
+    sst, slist, _ = schedule_api.handle("list", {}, dict(people["bob"], login="bob"), people, rt, company)
+    check(st == 200 and bid and any(x["id"] == bid and x["title"] == "新客" and x["where"] == "新酒店" for x in slist["bookings"]),
+          "生成订单: a booking in 档期's own store (bob's 今天 has it)")
+    check(cv["record"]["state"] == "生成订单" and cv["record"]["booking"] == bid, "the opportunity is won and points at it")
+    st, again = call(rt, company, people, "bob", "opp_convert", {"name": rec["name"]})
+    check(st == 409, "not twice")
+    st, ol = call(rt, company, people, "bob", "order_list", {"q": "新客"})
+    check(ol["total"] == 1 and ol["rows"][0]["id"] == bid and ol["rows"][0]["ext"].get("opportunity") == rec["name"], "the order list has the same booking")
+    st, adv = call(rt, company, people, "bob", "order_advance", {"id": bid})
+    sst, sget, _ = schedule_api.handle("get", {"id": bid}, dict(people["bob"], login="bob"), people, rt, company)
+    check(st == 200 and adv["order"]["stage"] == sget["booking"]["stage"] == "intent", "a step moved here is moved in 档期 (one store)")
+    # 改到某一步 (档期's advance with jump, the user 2026-12-03): forward and back from the order page, the same booking
+    st, jf = call(rt, company, people, "bob", "order_advance", {"id": bid, "to": "make", "jump": True})
+    sst, sget, _ = schedule_api.handle("get", {"id": bid}, dict(people["bob"], login="bob"), people, rt, company)
+    check(st == 200 and jf["order"]["stage"] == sget["booking"]["stage"] == "make" and any("直接改到" in (h.get("what") or "") for h in sget["booking"]["history"]),
+          "改到某一步 forward: 档期 has it, its history says so")
+    st, jb = call(rt, company, people, "bob", "order_advance", {"id": bid, "to": "intent", "jump": True})
+    check(st == 200 and jb["order"]["stage"] == "intent", "改到某一步 back")
+    st, sv = call(rt, company, people, "bob", "order_save", {"id": bid, "ext": {"hall": "一号厅", "legacy_status": "改不了"}})
+    check(st == 200 and sv["order"]["ext"].get("hall") == "一号厅" and "legacy_status" not in sv["order"]["ext"], "an order's own fields (not the old system's)")
+    st, x = call(rt, company, people, "cat", "order_get", {"id": bid})
+    check(st == 404, "someone not on it does not read it (%s)" % st)
+    st, lc = call(rt, company, people, "boss", "lead_convert", {"name": la["rows"][0]["name"]})
+    lead_after = erp.docs["Lead"][la["rows"][0]["name"]]
+    check(st == 200 and lc.get("opportunity") and lead_after["tdh_opportunity"] == lc["opportunity"] and lead_after["tdh_state"] == "已生成机会"
+          and erp.docs["Opportunity"][lc["opportunity"]]["party_name"] == la["rows"][0]["name"], "an enquiry made an opportunity (it is the party)")
+    st, nl = call(rt, company, people, "amy", "lead_save", {"fields": {"customer": "", "phone": ""}})
+    check(st == 400, "a new enquiry needs a name or a phone")
+    st, nl = call(rt, company, people, "amy", "lead_save", {"fields": {"phone": "13511112222", "source": "新来源"}})
+    check(st == 200 and nl["record"]["followers"] == "amy" and "新来源" in erp.docs["UTM Source"], "an employee's new enquiry (a new source is made)")
+    st, x = call(rt, company, people, "boss", "opp_save", {"name": cv["record"]["name"], "fields": {"followers": "nobody"}})
+    check(st == 400, "followers must be on the roster")
+    # 6. calendar, home, stats, items, cases, tasks
+    st, cal = call(rt, company, people, "boss", "calendar", {"month": d(30)[:7]})
+    kinds = {e["kind"] for e in cal["days"].get(d(30), [])}
+    check(st == 200 and "opp" in kinds, "the calendar has an open opportunity on its day")
+    st, cal = call(rt, company, people, "boss", "calendar", {"month": d(100)[:7]})
+    check(any(e["kind"] == "order" and e["id"] == bid for e in cal["days"].get(d(100), [])) and not any(e["kind"] == "opp" for e in cal["days"].get(d(100), [])),
+          "and the order on its day (its won opportunity not twice)")
+    st, h = call(rt, company, people, "boss", "home")
+    check(st == 200 and h["sales"]["open"] == 4 and h["sales"]["new"] == 2 and len(h["items"]) == 3 and sum(h["exec"].values()) >= 1,
+          "the first page: open opportunities, 待分配 (O3 and the enquiry an admin made one, nobody on it), recent things, orders by how they stand")
+    st, sts = call(rt, company, people, "boss", "stats")
+    check(st == 200 and sts["total"] == 7 and any(x["name"] == "小红书" for x in sts["by_source"]), "销售统计 by source")
+    st, il = call(rt, company, people, "amy", "item_list", {"path": "主仓库/花艺"})
+    check(il["total"] == 1 and il["rows"][0]["item_name"] == "小绿叶" and any(t["path"] == "主仓库/花艺/绿色／绿植" for t in il["tree"]), "things by their place in the tree")
+    st, il = call(rt, company, people, "amy", "item_list", {"q": "花架"})
+    check(il["total"] == 1, "things by name")
+    st, isv = call(rt, company, people, "boss", "item_save", {"name": "C001", "fields": {"qty": 9, "group": "新类别"}})
+    check(st == 200 and isv["record"]["qty"] == 9 and "新类别" in erp.docs["Item Group"], "an admin changes a thing (a new group is made)")
+    st, cs = call(rt, company, people, "boss", "case_save", {"fields": {"title": "海边仪式", "kind": "婚礼", "tags": "户外婚礼,小众", "colors": "白色", "hotel": "海边酒店", "price": "88000"}})
+    check(st == 200 and cs["record"]["title"] == "海边仪式", "an admin adds a showcase")
+    st, cl = call(rt, company, people, "cat", "case_list", {"tag": "小众"})
+    st, cl2 = call(rt, company, people, "cat", "case_list", {"color": "金色"})
+    check(cl["total"] == 1 and cl2["total"] == 0, "the showcase by tag and colour, for everyone")
+    st, x = call(rt, company, people, "cat", "case_save", {"fields": {"title": "x"}})
+    check(st == 403, "an employee does not add one")
+    st, tl = call(rt, company, people, "boss", "task_list")
+    check(st == 200 and tl["total"] == 0, "tasks: ERPNext's, none yet")
+    sst, ct, data = wa.image("item", "C001", "t", rt, {}, we.service_erp(rt))
+    sst2, ct2, data2 = wa.image("item", "C001", "f", rt, {}, we.service_erp(rt))
+    check(sst == 200 and data.endswith("thumb-白色花架_1.jpeg".encode()) and ct == "image/jpeg" and data2.endswith("full-白色花架_1.jpeg".encode()), "pictures: the small copy and the full one")
+    # 新增订单 (a booking in 档期's store), 订单统计, the calendar's layers, 沟通类型, the statistics' numbers
+    last_year = (TODAY.replace(year=TODAY.year - 1) if not (TODAY.month == 2 and TODAY.day == 29) else TODAY.replace(year=TODAY.year - 1, day=28)).isoformat()
+    st, oc = call(rt, company, people, "amy", "order_create", {"fields": {"kind": "婚礼", "date": last_year, "groom": "新郎乙", "bride": "新娘甲", "groom_phone": "13511110000",
+                                                                         "venue": "去年的酒店", "hall": "二号厅", "source": "直客", "planner": "阿美的方案"}})
+    o = oc.get("order") or {}
+    sst, sl, _ = schedule_api.handle("list", {}, dict(people["amy"], login="amy"), people, rt, company)
+    check(st == 200 and o.get("title") == "新娘甲&新郎乙" and o["ext"].get("hall") == "二号厅" and o["ext"].get("planner_note") == "阿美的方案"
+          and any(m["login"] == "amy" for m in o["team"]) and any(b["id"] == o["id"] for b in sl["bookings"]),
+          "新增订单: a booking in 档期 (amy is on it, her 今天 has it), its own fields beside it")
+    check("13511110000" in str((o.get("fields") or {}).get("phone")), "the order's phone is the booking's contact field")
+    st, x = call(rt, company, people, "amy", "order_create", {"fields": {"kind": "婚礼", "source": "直客", "groom": "x"}})
+    check(st == 400, "a new order needs its day")
+    st, ost = call(rt, company, people, "boss", "order_stats", {"service": "all"})
+    check(st == 200 and ost["total"] >= 4 and any(x["name"] == "婚礼" for x in ost["by_kind"]) and any(x["name"] == TODAY.strftime("%Y") for x in ost["by_year"]),
+          "订单统计: by kind, by year")
+    st, cal = call(rt, company, people, "boss", "calendar", {"month": TODAY.strftime("%Y-%m"), "layers": ["anniv", "plans"]})
+    ann = [e for e in cal["days"].get(TODAY.isoformat(), []) if e["kind"] == "anniv"]
+    check(st == 200 and ann and ann[0]["years"] == 1 and ann[0]["title"] == "新娘甲&新郎乙", "the calendar's 纪念日: last year's booking on today's date")
+    st, cal = call(rt, company, people, "boss", "calendar", {"month": d(-2)[:7], "layers": ["plans"]})
+    check(any(e["kind"] == "plan" and e["title"] == "甲&乙" for e in cal["days"].get(d(-2), [])), "the calendar's 计划: an open opportunity's next contact")
+    amys = call(rt, company, people, "amy", "opp_list", {"size": 100})[1]["rows"]
+    st, fl = call(rt, company, people, "amy", "opp_follow", {"name": amys[0]["name"], "note": "约了下周见", "types": ["意向沟通", "销售跟进"]})
+    check(st == 200 and fl["notes"][0]["types"] == ["意向沟通", "销售跟进"] and fl["notes"][0]["text"] == "约了下周见", "a 沟通记录 with its types")
+    st, sts = call(rt, company, people, "boss", "stats", {"days": 0})
+    check(st == 200 and sts["kpis"]["new"] == sts["total"] and sts["kpis"]["won"] == sts["won"] and sts["kpis"]["amount"] is None and len(sts["new_rows"]) == sts["total"],
+          "销售统计: the numbers (no amounts: finance is off), the new list")
+    st, al = call(rt, company, people, "boss", "opp_list", {"preset": "all", "all": True})
+    check(st == 200 and len(al["rows"]) == al["total"] and al["totals"]["count"] == al["total"] and "budget" in al["summary"] and "visited" in al["summary"],
+          "the board's list: every row; 结果统计 by budget, kind, state, source, visited, tags")
+    st, dl = call(rt, company, people, "boss", "opp_list", {"preset": "all", "date_by": "added_at", "from": d(-3), "to": d(0)})
+    check(st == 200 and dl["total"] >= 2, "filter by another date (添加日期)")
+    st, c = call(rt, company, people, "boss", "config")
+    check(st == 200 and c.get("roles") and c.get("note_types") and any(p["admin"] for p in c["people"]), "config: the roles (按人员), 沟通类型, who is an admin")
+    prove_follow_up(rt, company, people)
+    audit = (rt / wa.AUDIT_NAME).read_text(encoding="utf-8")
+    check('"do": "convert"' in audit and "13600000000" not in audit, "the audit has the changes, never a phone")
+
+
+def prove_follow_up(rt: Path, company: Path, people: dict) -> None:
+    """The user, 2026-12-03 (1-3): clear the old ones, follow up on a rhythm (the same day, 48 hours, day 5, weekly) through
+    今天 and the chat, and let the assistant write it down."""
+    now = NOW
+    def handle(login, route, p):
+        return wa.handle(route, p, dict(people[login], login=login), people, rt, company, erp=we.service_erp(rt), now=now)
+    # a new one: first contact the same day; the admin put amy on it: amy is told right away
+    st, b, ctx = handle("boss", "opp_save", {"fields": {"customer": "节奏甲", "event_date": d(80), "venue": "某酒店", "followers": "amy", "source": "直客"}})
+    rec = b["record"]
+    check(st == 200 and rec["next_contact"][:10] == d(0) and rec["state"] == "跟进中", "a new opportunity: its first contact is today")
+    told = ctx.get("notify") or []
+    check(len(told) == 1 and told[0][0] == "amy" and "节奏甲" in told[0][1] and "今天先联系一次" in told[0][1], "the one put on it is told in the chat right away")
+    st, b, ctx = handle("bob", "opp_save", {"fields": {"customer": "自己的客户", "event_date": d(90)}})
+    check(st == 200 and not ctx.get("notify"), "nobody is told about their own new one")
+    # the rhythm: no next contact given -> 2 days after the first, 3 after the second, then weekly
+    st, b, _ = handle("amy", "opp_follow", {"name": rec["name"], "note": "第一次电话"})
+    n1 = b["record"]["next_contact"][:10]
+    st, b, _ = handle("amy", "opp_follow", {"name": rec["name"], "note": "第二次"})
+    n2 = b["record"]["next_contact"][:10]
+    st, b, _ = handle("amy", "opp_follow", {"name": rec["name"], "note": "第三次"})
+    n3 = b["record"]["next_contact"][:10]
+    check((n1, n2, n3) == (d(2), d(3), d(7)), "the rhythm: 2 days after the first, 3 after the second, then a week (%s %s %s)" % (n1, n2, n3))
+    st, b, _ = handle("amy", "opp_follow", {"name": rec["name"], "note": "约好了", "next_contact": d(1, "%Y-%m-%d 10:00")})
+    check(b["record"]["next_contact"].startswith(d(1)), "a next contact the person names wins")
+    # an admin assigns an unassigned one: due today, the person told
+    o3 = next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O3")
+    st, b, ctx = handle("boss", "opp_save", {"name": o3["name"], "fields": {"followers": "cat"}})
+    check(st == 200 and b["record"]["state"] == "跟进中" and (ctx.get("notify") or [("",)])[0][0] == "cat", "an admin assigns 待分配: it is open, cat is told")
+    # 今天: cat has it (it was due yesterday), the admin has the ones nobody has and the stalled ones
+    st, t, _ = handle("cat", "today", {})
+    check(st == 200 and any(x["name"] == o3["name"] for x in t["items"]) and "new" not in t, "今天: cat's own follow-ups (no admin lists)")
+    st, t, _ = handle("boss", "today", {})
+    check(st == 200 and isinstance(t.get("new"), list) and isinstance(t.get("stalled"), list), "今天 for an admin: 待分配 and two weeks without an order")
+    st, t, _ = handle("amy", "today", {})
+    check(not any(x["name"] == rec["name"] for x in t["items"]), "a follow-up done (next one tomorrow) is not in today's list")
+    # the morning message: each person their own, due today or late
+    r = wa.reminders(rt, people, we.service_erp(rt), now)
+    check("今天要跟进的客户" in r.get("cat", "") and "节奏甲" not in r.get("amy", ""), "the morning lines: cat's due ones; amy's done one not there")
+    # 清理: the dry run counts, the run closes with the reason and a batch, the undo brings them back
+    st, old, _ = handle("boss", "opp_save", {"fields": {"customer": "早就办完了", "event_date": d(-30), "followers": "bob"}})
+    check(st == 200 and old["record"]["state"] == "跟进中", "an open one whose day has passed (never followed)")
+    st, x, _ = handle("amy", "cleanup", {})
+    check(st == 403, "only an admin cleans up")
+    st, dry, _ = handle("boss", "cleanup", {"dry": True})
+    rules = {r["id"]: r for r in dry["rules"]}
+    check(st == 200 and set(rules) == {"opp_past", "opp_nodate", "lead_old"}, "the site's three rules")
+    past = rules["opp_past"]["count"]
+    check(past >= 1, "an open opportunity whose day has passed and nobody followed for 90 days is found (%d)" % past)
+    st, run, _ = handle("boss", "cleanup", {"rule": "opp_past", "dry": False})
+    closed = [r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("batch") == run["batch"]]
+    check(st == 200 and run["closed"] == past == len(closed) and all(r["state"] == "已流失" and r["lost_reason"] == "婚期已过" and r["prev_state"] for r in closed),
+          "cleaned: lost with the rule's reason, the state before kept")
+    st, dry2, _ = handle("boss", "cleanup", {"dry": True})
+    check({r["id"]: r for r in dry2["rules"]}["opp_past"]["count"] == 0 and any(b["batch"] == run["batch"] for b in dry2["batches"]), "nothing left for that rule; the batch is listed")
+    st, und, _ = handle("boss", "cleanup_undo", {"batch": run["batch"]})
+    back = [r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r["name"] in {c["name"] for c in closed}]
+    check(st == 200 and und["restored"] == past and all(r["state"] == c["prev_state"] and not r.get("batch") for r, c in zip(sorted(back, key=lambda r: r["name"]), sorted(closed, key=lambda r: r["name"]))),
+          "the batch undone: each back to the state it had")
+
+
+class Site:
+    def __init__(self, port: int):
+        self.port = port
+
+    def req(self, path: str, body=None, token: str = "", method: str = "POST") -> tuple:
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), method=method,
+                                     data=json.dumps(body).encode("utf-8") if body is not None else None)
+        req.add_header("Content-Type", "application/json")
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                raw = r.read()
+                return r.status, r.headers.get("Content-Type") or "", raw
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get("Content-Type") or "", e.read()
+
+    def login(self, who: str) -> str:
+        st, _, raw = self.req("/company/login", {"username": who, "password": "pw-" + who + "-123"})
+        j = json.loads(raw)
+        assert st == 200 and j.get("ok"), (who, st, j)
+        return j["gw_token"]
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def start(root: Path, port: int):
+    env = dict(os.environ, TDH_ROOT=str(root), TDH_PEOPLE_PORT=str(port), DSH_LEASE_DIR=str(root / "runtime" / "lease"),
+               TDH_SMB_LEDGER=str(root / "smb.jsonl"), TDH_NOTIFY_EVERY="0", TDH_CHAT_PROVISION="0", TDH_KB_ORGANIZE="0",
+               TDH_DAILY_REPORT="0", TDH_CHAT_ASSIST="0", TDH_CHAT_ARCHIVE="0", TDH_CHAT_VOICE="0", TDH_CHAT_CALL="0",
+               TDH_PUSH="0", TDH_ERP_SYNC="0", TDH_SCHEDULE_NOTIFY="0")
+    proc = subprocess.Popen([sys.executable, str(API)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            return proc
+        except OSError:
+            time.sleep(0.1)
+    proc.kill()
+    raise SystemExit("WORKBENCH_PROVE_FAIL people-api did not start")
+
+
+def prove_service(root: Path, rt: Path) -> None:
+    cfg_file = rt / "workbench.json"
+    saved = cfg_file.read_bytes()
+    cfg_file.unlink()
+    port = free_port()
+    proc = start(root, port)
+    try:
+        site = Site(port)
+        boss = site.login("boss")
+        st, _, raw = site.req("/company/ext/workbench/config", {}, boss)
+        check(st == 404 and json.loads(raw).get("code") == "workbench-off", "through the people service: no config, no 工作台 (%s)" % st)
+    finally:
+        proc.terminate()
+        proc.wait(5)
+    cfg_file.write_bytes(saved)
+    port = free_port()
+    proc = start(root, port)
+    try:
+        site = Site(port)
+        boss, cat = site.login("boss"), site.login("cat")
+        st, _, raw = site.req("/company/ext/workbench/config", {}, "dsh_not_a_token")
+        check(st == 401, "no token: 401 (%s)" % st)
+        st, _, raw = site.req("/company/ext/workbench/opp_list", {"preset": "open"}, boss)
+        j = json.loads(raw)
+        check(st == 200 and j["total"] >= 3, "a desk token lists the opportunities (%s)" % st)
+        st, _, raw = site.req("/company/ext/workbench/opp_list", {}, cat)
+        check(st == 200 and json.loads(raw)["total"] == 1, "cat's list is cat's (the one the admin gave him)")
+        st, ctype, raw = site.req("/company/ext/workbench/img/item/C001?s=t", None, cat, method="GET")
+        check(st == 200 and ctype == "image/jpeg" and raw.endswith("thumb-白色花架_1.jpeg".encode()), "a picture by GET with a desk token (%s)" % st)
+        st, _, raw = site.req("/company/ext/workbench/img/item/C001?s=t", None, "", method="GET")
+        check(st == 401, "and not without one (%s)" % st)
+        st, _, raw = site.req("/company/ext/workbench/img/item/NOPE?s=t", None, cat, method="GET")
+        check(st == 404, "a thing that is not there: 404 (%s)" % st)
+        log = (root / "logs" / "workbench.log").read_text(encoding="utf-8")
+        check("opp_list" in log and "boss" in log, "the service logs who asked what")
+    finally:
+        proc.terminate()
+        proc.wait(5)
+
+
+def prove_files() -> None:
+    skill = (ROOT / "desk" / "pack" / "common" / "skills" / "company-workbench" / "SKILL.md").read_text(encoding="utf-8")
+    check(skill.startswith("---\nname: company-workbench\n") and "`pack` 填 `workbench`" in skill and "/opp_follow" in skill and "截图" in skill,
+          "the pack carries the assistant's skill (follow-ups, screenshots)")
+    caddy = (ROOT / "server" / "workbench" / "workbench.caddy").read_text(encoding="utf-8")
+    check("handle /company/ext/workbench/*" in caddy and "127.0.0.1:4181" in caddy, "the Caddy route sends /company/ext/workbench/* to the people service")
+    inst = (ROOT / "server" / "workbench" / "install-workbench.ps1").read_bytes()
+    check(all(b < 128 for b in inst), "install-workbench.ps1 is ASCII (Windows PowerShell 5.1)")
+    t = inst.decode("ascii")
+    check("skills\\company-workbench" in t and "caddy\\ext\\workbench.caddy" in t and "workbench_import.py'), 'setup'" in t and "Autostart-PeopleApi" in t and "WORKBENCH_INSTALL_OK=1" in t,
+          "the install script puts the route in, sets up ERPNext, restarts the people service")
+    sys.path.insert(0, str(ROOT / "server" / "site-patches"))
+    import patch_site_brand as b  # noqa: E402
+    tmp = Path(tempfile.mkdtemp(prefix="tdh-wb-brand-"))
+    (tmp / "tabs.txt").write_text("workbench, library cases", encoding="utf-8")
+    src = '\t\tconst SITE_TABS = "*";\n'
+    out, _ = b.patch(src, tmp)
+    check('SITE_TABS = "workbench,library,cases"' in out, "the site's tabs know workbench and cases (%s)" % out.strip())
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main() -> None:
+    erp = FakeErp().start()
+    erp.add_key("sync-key", "sync-secret", "tdh-sync@tdh-service.local", {"System Manager"})
+    globals()["erp"] = erp
+    root = Path(tempfile.mkdtemp(prefix="tdh-workbench-"))
+    try:
+        rt, company, people, _src = prove_module(root, erp)
+        prove_routes(rt, company, people)
+        prove_service(root, rt)
+        prove_files()
+    finally:
+        erp.stop()
+    if FAILS:
+        print("WORKBENCH_PROVE_FAIL %d: %s" % (len(FAILS), "; ".join(FAILS[:5])))
+        sys.exit(1)
+    shutil.rmtree(root, ignore_errors=True)
+    print("WORKBENCH_PROVE_OK=1")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1646 @@
+"""company-workbench-v1: 工作台, a company's back office in the desk's middle (the ERP tab) and its showcase (a tab of
+its own): sales (enquiries and opportunities), orders and their calendar, the store's things, the showcase, and the
+modules a company has not got data in yet, each with its real empty state.
+
+Where the data is (server/workbench_erp.py has the ERPNext side): enquiries, opportunities, the store's things and the
+showcase in ERPNext; the orders are the company's bookings (server/schedule_api.py, runtime/schedule-data.json), the
+same ones the 今天 page shows, so an order moved a step here is moved there (one store, never two). A booking keeps what
+an older system knew about it in "ext" (shown here, not on 今天).
+
+Who sees what (TDH's roster, every answer made fresh): an admin sees everything; anyone else the enquiries and
+opportunities they follow, receive or added, and the bookings they are on (schedule_api.sees). The store's things and
+the showcase are the whole company's; an admin changes them. A contact field (phone) goes only to those who see the
+record. Every change is a line in runtime/workbench-audit.jsonl (who, when, what record, which fields; never a phone).
+
+The site's words, menus, preset filters, columns and states: runtime/workbench.json (else an industry branch's
+server/industry/workbench.json; neither: the pack is off). This file knows records, fields, people and dates, never a
+trade. Keys in the config (the proof's: scripts/fixtures/workbench/):
+  title, tab, cases_tab, menus [{id, label, locked?}], sales_tabs, cases_tabs, labels {"opp.venue": "..."},
+  opp_states / lead_states {open: [...], won, lost, review, new, converted, all: [...]}, visited (the category word),
+  kinds, sources, slots, tags, lost_reasons, opp_columns / lead_columns / order_columns,
+  opp_presets / lead_presets [{id, label, warn?, group?, where: [[field, op, value], ...]}], opp_pending / lead_pending,
+  item_root, item_colors, case_kinds, case_tags, case_colors [{name, hex}], import {...} (server/workbench_import.py).
+  where ops: eq ne in nin empty filled lte gt (numbers), day N (that day, today + N), days [a, b] (today+a..today+b),
+  past (before now), older N (empty or N days ago or more), money_gt X (the largest sum in the text, 万/w counted).
+  Values: "$me" (the person), "$open" "$lost" "$won" "$review" "$new" "$converted" (the states), "$visited".
+
+POST /company/ext/workbench/<route> with the person's desk token:
+  config   {}                                       the words, menus, presets' names; who I am; the people (to assign)
+  home     {scope?: mine|all}                       the first page's numbers, today's chips, recent things
+  opp_list / lead_list {preset?, who?, state?, visited?, q?, source?, kind?, from?, to?, sort?, desc?, page?, size?}
+  opp_get / lead_get {name}                         one, with its 沟通记录 (ERPNext comments)
+  opp_save / lead_save {name?, fields}              new or changed (an admin also sets followers / receptionist)
+  opp_follow / lead_follow {name, note, next_contact?, visited?}   a 沟通记录: counts up, last contact now
+  opp_lose / lead_lose {name, reason, back?}        lost (anyone else: to review first; an admin confirms)
+  opp_convert {name}                                an order: a booking made from it (schedule_api create)
+  lead_convert {name}                               an opportunity with this enquiry as its party
+  order_list {stage?, service?, q?, tag?, page?, size?, sort?}    the bookings I see, as orders; counts per step
+  order_get {id}  order_advance {id, to?, back?, jump?}  order_save {id, ext}   (jump: 改到某一步, 档期's own)
+  calendar {month: YYYY-MM, layers?: [orders, opps]}
+  item_list {path?, group?, q?, sort?, page?, size?}  item_get {name}  item_save {name?, fields} (admin)
+  case_list {kind?, tag?, color?, q?, page?, size?}   case_get {name}  case_save {name?, fields} (admin)
+  task_list {}  customer_list {}  stats {days?}
+GET /company/ext/workbench/img/<item|case>/<name>?s=t|f   a thing's or a showcase's picture (people-api.py serves it)
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import schedule_api
+import workbench_erp as we
+
+CONFIG_NAME = "workbench.json"
+INDUSTRY = Path(__file__).resolve().parent / "industry"
+AUDIT_NAME = "workbench-audit.jsonl"
+CACHE_S = 15
+PAGE_SIZES = (15, 30, 50, 100)
+FIELD_MAX = 500
+_MU = threading.RLock()
+_CACHE: dict = {}
+
+# A record's fields: key -> ERPNext fieldname (the rest are tdh_<key>).
+STD = {
+    "lead": {"customer": "first_name", "phone": "mobile_no", "source": "utm_source", "status": "status", "added_on": "creation"},
+    "opp": {"title": "title", "source": "utm_source", "party": "party_name", "status": "status", "added_on": "creation"},
+    "item": {"name": "name", "item_name": "item_name", "group": "item_group", "unit": "stock_uom", "note": "description",
+             "image": "image", "added_on": "creation", "disabled": "disabled"},
+}
+CUSTOM = {"lead": [k for k, *_ in we.FIELDS["Lead"]], "opp": [k for k, *_ in we.FIELDS["Opportunity"]],
+          "item": [k for k, *_ in we.FIELDS["Item"]]}
+DOCTYPE = {"lead": "Lead", "opp": "Opportunity", "item": "Item"}
+PEOPLE_KEYS = ("followers", "receptionist")
+CONTACT_KEYS = ("phone", "groom_phone", "bride_phone", "other_contact")
+NUM_KEYS = {"contacts", "qty", "price", "use_price", "length", "width", "height", "tables_n"}
+CHECK_KEYS = {"consumable", "listed", "pinned"}
+DT_KEYS = {"next_contact", "last_contact", "visit_at", "added_at", "converted_at", "lost_at"}
+DATE_KEYS = {"event_date"}
+# What a person may set on a record (the rest the pack keeps itself).
+EDIT = {
+    "lead": {"customer", "phone", "kind", "source", "next_contact", "note", "tables", "budget", "source_note", "last_note", "visit"},
+    "opp": {"title", "tags", "category", "event_date", "slot", "venue", "next_contact", "visit_at", "customer", "phone", "kind",
+            "budget", "source", "source_note", "note", "hall", "groom", "groom_phone", "bride", "bride_phone", "planner", "tables",
+            "scene", "groom_job", "bride_job", "other_contact", "guests_note"},
+    "item": {"item_name", "group", "cat2", "qty", "unit", "price", "use_price", "consumable", "listed", "length", "width", "height",
+             "size_unit", "spec", "tags", "note", "pinned", "color", "path", "disabled"},
+}
+ADMIN_EDIT = {"lead": {"followers", "state"}, "opp": {"followers", "receptionist", "state"}, "item": set()}
+ORDER_EXT = ("tags", "slot", "hall", "kind", "budget", "source", "source_note", "legacy_status", "service", "owner", "posts",
+             "added_by", "added_at", "store", "city", "planner_note", "tables", "last_follow", "next_follow", "talks",
+             "converted_at", "lost_at", "lost_reason", "signed_at", "opportunity", "scene", "groom_job", "bride_job", "other_contact",
+             "guests_note")
+ORDER_EDIT = {"tags", "slot", "hall", "kind", "budget", "source", "source_note", "planner_note", "tables", "next_follow", "scene",
+              "groom_job", "bride_job", "other_contact", "guests_note"}
+CASE_KEYS = ("title", "kind", "hotel", "price", "price_note", "description", "venue_note", "tags", "colors", "story", "published")
+
+
+class Refused(Exception):
+    def __init__(self, text: str, status: int = 400, **extra):
+        super().__init__(text)
+        self.status = status
+        self.extra = extra
+
+
+# ---------- the site's config ----------
+
+def load_config(runtime: Path) -> dict:
+    for f in (Path(runtime) / CONFIG_NAME, INDUSTRY / CONFIG_NAME):
+        try:
+            raw = json.loads(f.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(raw, dict) and isinstance(raw.get("menus"), list) and raw["menus"]:
+            raw.setdefault("labels", {})
+            for k in ("opp_states", "lead_states"):
+                s = raw.get(k) if isinstance(raw.get(k), dict) else {}
+                s.setdefault("open", [])
+                s.setdefault("all", list(s["open"]))
+                raw[k] = s
+            return raw
+    return {}
+
+
+def label(cfg: dict, kind: str, key: str, default: str = "") -> str:
+    return str(cfg["labels"].get(kind + "." + key) or default or key)
+
+
+# ---------- small helpers ----------
+
+def _admin(row: dict) -> bool:
+    return str((row or {}).get("role") or "") == "admin"
+
+
+def _now(ctx: dict) -> datetime:
+    return ctx.get("now") or datetime.now()
+
+
+def _today(ctx: dict) -> date:
+    return _now(ctx).date()
+
+
+def _as_dt(v) -> datetime | None:
+    s = str(v or "").strip().replace("/", "-")
+    if not s:
+        return None
+    for fmt, n in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d %H:%M", 16), ("%Y-%m-%d", 10)):
+        try:
+            return datetime.strptime(s[:n], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _as_day(v) -> date | None:
+    d = _as_dt(v)
+    return d.date() if d else None
+
+
+def _logins(v) -> list:
+    return [x for x in re.split(r"[,，;；\s]+", str(v or "")) if x]
+
+
+def _names(people: dict, logins) -> str:
+    return "/".join(str((people.get(x) or {}).get("name") or x) for x in logins)
+
+
+def money(text) -> float:
+    """The largest sum written in a budget's text, 万 / w / W counted; a bare small number is taken as 万."""
+    s = str(text or "")
+    best = 0.0
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(万|w|W|千|k|K)?", s):
+        n = float(m.group(1))
+        unit = m.group(2) or ""
+        if unit in ("万", "w", "W") or (not unit and n < 1000 and re.search(r"[万wW]", s)):
+            n *= 10000
+        elif unit in ("千", "k", "K"):
+            n *= 1000
+        elif not unit and n < 1000:
+            n *= 10000
+        best = max(best, n)
+    return best
+
+
+def _audit(ctx: dict, do: str, kind: str, name: str, keys=None) -> None:
+    line = {"at": _now(ctx).isoformat(timespec="seconds"), "who": ctx["row"]["login"], "do": do, "kind": kind, "name": name}
+    if keys:
+        line["fields"] = sorted(keys)
+    try:
+        with (Path(ctx["runtime"]) / AUDIT_NAME).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+# ---------- records from ERPNext ----------
+
+def _erp(ctx: dict):
+    if ctx.get("erp") is None:
+        raise Refused("ERPNext 还没接好（工作台的 ERPNext 账号还没建），请找管理员。", 409, code="erp-not-ready")
+    return ctx["erp"]
+
+
+def _fields(kind: str) -> list:
+    out = ["name", "modified"] + list(STD[kind].values()) + ["tdh_" + k for k in CUSTOM[kind]]
+    return list(dict.fromkeys(f for f in out if f != "name" or True))
+
+
+def rows(ctx: dict, kind: str) -> list:
+    """Every record of a kind as {key: value} (a few seconds' cache; a change here empties it)."""
+    erp = _erp(ctx)
+    key = (id(erp), kind)
+    with _MU:
+        hit = _CACHE.get(key)
+        if hit and time.time() - hit[0] < CACHE_S:
+            return hit[1]
+    try:
+        raw = erp.all(DOCTYPE[kind], _fields(kind))
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没有回答（%s）。" % exc.why[:120] if exc.why else "ERPNext 没有回答（%s）。" % exc.status, 502) from None
+    out = [_record(kind, r) for r in raw]
+    if kind == "lead":
+        out = [r for r in out if r.get("list") != "party"]
+    with _MU:
+        _CACHE[key] = (time.time(), out)
+    return out
+
+
+def _drop_cache(ctx: dict, kind: str) -> None:
+    with _MU:
+        _CACHE.pop((id(ctx.get("erp")), kind), None)
+
+
+def _record(kind: str, doc: dict) -> dict:
+    r = {"name": doc.get("name"), "modified": doc.get("modified")}
+    for k, f in STD[kind].items():
+        r[k] = doc.get(f)
+    for k in CUSTOM[kind]:
+        r[k] = doc.get("tdh_" + k)
+    return r
+
+
+def _to_doc(kind: str, fields: dict) -> dict:
+    doc = {}
+    for k, v in fields.items():
+        if k in STD[kind]:
+            if k in ("name", "added_on"):
+                continue
+            doc[STD[kind][k]] = v
+        elif k in CUSTOM[kind]:
+            doc["tdh_" + k] = v
+    return doc
+
+
+def _clean(kind: str, raw, allowed: set) -> dict:
+    if not isinstance(raw, dict):
+        raise Refused("fields 要是一组字段。")
+    out = {}
+    for k, v in raw.items():
+        if k not in allowed:
+            continue
+        if k in CHECK_KEYS:
+            out[k] = 1 if v in (1, True, "1", "true", "是") else 0
+        elif k in NUM_KEYS:
+            try:
+                out[k] = float(v) if v not in (None, "") else 0
+            except (TypeError, ValueError):
+                raise Refused("「%s」要写数字。" % k) from None
+        elif k in DT_KEYS:
+            d = _as_dt(v)
+            if v not in (None, "") and d is None:
+                raise Refused("时间要写成 YYYY-MM-DD HH:MM：%s" % str(v)[:20])
+            out[k] = d.strftime("%Y-%m-%d %H:%M:%S") if d else None
+        elif k in DATE_KEYS:
+            d = _as_day(v)
+            if v not in (None, "") and d is None:
+                raise Refused("日期要写成 YYYY-MM-DD：%s" % str(v)[:20])
+            out[k] = d.isoformat() if d else None
+        elif k in PEOPLE_KEYS:
+            out[k] = ",".join(_logins(v) if not isinstance(v, list) else [str(x) for x in v if str(x).strip()])
+        else:
+            out[k] = str(v if v is not None else "").strip()[:FIELD_MAX]
+    return out
+
+
+def _sees(row: dict, r: dict) -> bool:
+    if _admin(row):
+        return True
+    me = row.get("login")
+    return me in _logins(r.get("followers")) or me in _logins(r.get("receptionist")) or r.get("added_by") == me
+
+
+def _view(ctx: dict, kind: str, r: dict) -> dict:
+    v = dict(r)
+    people = ctx["people"]
+    for k in PEOPLE_KEYS:
+        if k in v:
+            names = _names(people, _logins(v.get(k)))
+            extra = str(v.get(k + "_text") or "")
+            v[k + "_names"] = "/".join(x for x in (names, extra) if x)
+    if kind in ("lead", "opp") and not _sees(ctx["row"], r):
+        for k in CONTACT_KEYS:
+            v.pop(k, None)
+    v["can_edit"] = _sees(ctx["row"], r)
+    return v
+
+
+# ---------- preset filters ----------
+
+def _value(cfg: dict, kind: str, v, me: str):
+    states = cfg.get("opp_states" if kind == "opp" else "lead_states") or {}
+    if isinstance(v, str) and v.startswith("$"):
+        k = v[1:]
+        if k == "me":
+            return me
+        if k == "visited":
+            return str(cfg.get("visited") or "")
+        return states.get(k, "")
+    return v
+
+
+def matches(cfg: dict, kind: str, r: dict, where, me: str, now: datetime) -> bool:
+    today = now.date()
+    for cond in where or []:
+        if not isinstance(cond, list) or len(cond) < 2:
+            continue
+        field, op = str(cond[0]), str(cond[1])
+        val = _value(cfg, kind, cond[2], me) if len(cond) > 2 else None
+        got = r.get(field)
+        if field in PEOPLE_KEYS:
+            got_list = _logins(got)
+        if op == "eq":
+            ok = (val in got_list) if field in PEOPLE_KEYS else str(got or "") == str(val or "")
+        elif op == "ne":
+            ok = (val not in got_list) if field in PEOPLE_KEYS else str(got or "") != str(val or "")
+        elif op == "in":
+            ok = str(got or "") in [str(x) for x in (val if isinstance(val, list) else [val])]
+        elif op == "nin":
+            ok = str(got or "") not in [str(x) for x in (val if isinstance(val, list) else [val])]
+        elif op in ("empty", "filled"):
+            # someone not on the roster (kept as text from an import) is still someone
+            has = bool(str(got or "").strip()) or (field in PEOPLE_KEYS and bool(str(r.get(field + "_text") or "").strip()))
+            ok = has if op == "filled" else not has
+        elif op in ("lte", "gt"):
+            try:
+                n = float(got or 0)
+            except (TypeError, ValueError):
+                n = 0
+            ok = n <= float(val) if op == "lte" else n > float(val)
+        elif op == "day":
+            d = _as_day(got)
+            ok = d is not None and d == today + timedelta(days=int(val or 0))
+        elif op == "days":
+            d = _as_day(got)
+            a, b = (val or [0, 0])[:2]
+            ok = d is not None and today + timedelta(days=int(a)) <= d <= today + timedelta(days=int(b))
+        elif op == "past":
+            d = _as_dt(got)
+            ok = d is not None and d < now
+        elif op == "older":
+            d = _as_dt(got)
+            ok = d is None or d <= now - timedelta(days=int(val or 0))
+        elif op == "money_gt":
+            ok = money(got) > float(val or 0)
+        else:
+            ok = True
+        if not ok:
+            return False
+    return True
+
+
+def _filtered(ctx: dict, kind: str, p: dict) -> tuple:
+    """(the records this person sees, after the list's own filters; the presets' counts over what they see)."""
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    me = row.get("login")
+    mine = [r for r in rows(ctx, kind) if _sees(row, r)]
+    presets = cfg.get(kind + "_presets") or [{"id": "all", "label": "全部"}]
+    states = cfg.get(kind + "_states") or {}
+    out = mine
+    pid = str(p.get("preset") or "all")
+    pre = next((x for x in presets if x.get("id") == pid), None)
+    if pre is None and pid != "all":
+        raise Refused("没有这个筛选：%s" % pid[:30])
+    if pre:
+        out = [r for r in out if matches(cfg, kind, r, pre.get("where"), me, now)]
+    who = str(p.get("who") or "")
+    if who == "follow":
+        out = [r for r in out if me in _logins(r.get("followers"))]
+    elif who == "added":
+        out = [r for r in out if r.get("added_by") == me]
+    elif who == "recv":
+        out = [r for r in out if me in _logins(r.get("receptionist"))]
+    st = str(p.get("state") or "")
+    if st == "open":
+        out = [r for r in out if r.get("state") in states.get("open", [])]
+    elif st == "lost":
+        out = [r for r in out if r.get("state") in (states.get("lost"), states.get("review"))]
+    elif st == "won":
+        out = [r for r in out if r.get("state") in (states.get("won"), states.get("converted"))]
+    elif st:
+        out = [r for r in out if r.get("state") == st]
+    vis = str(p.get("visited") or "")
+    if vis in ("yes", "no"):
+        word = str(cfg.get("visited") or "")
+        out = [r for r in out if (r.get("category") == word) == (vis == "yes")]
+    for k in ("source", "kind", "tags"):
+        if p.get(k):
+            out = [r for r in out if str(p[k]) in str(r.get(k) or "")]
+    if p.get("follower"):
+        out = [r for r in out if str(p["follower"]) in _logins(r.get("followers"))]
+    if p.get("venue"):
+        out = [r for r in out if str(p["venue"]) in str(r.get("venue") or "")]
+    if p.get("receptionist"):
+        out = [r for r in out if str(p["receptionist"]) in _logins(r.get("receptionist"))]
+    if p.get("added_by"):
+        out = [r for r in out if str(r.get("added_by") or "") == str(p["added_by"])]
+    if p.get("budget"):
+        out = [r for r in out if str(p["budget"]) in str(r.get("budget") or "")]
+    date_keys = ("event_date", "added_at", "converted_at", "last_contact", "next_contact", "lost_at", "visit_at")
+    date_key = str(p.get("date_by") or "") if str(p.get("date_by") or "") in date_keys else ("event_date" if kind == "opp" else "added_at")
+    if p.get("from"):
+        out = [r for r in out if (_as_day(r.get(date_key)) or date.min) >= (_as_day(p["from"]) or date.min)]
+    if p.get("to"):
+        out = [r for r in out if (_as_day(r.get(date_key)) or date.max) <= (_as_day(p["to"]) or date.max)]
+    q = str(p.get("q") or "").strip().lower()
+    if q:
+        keys = ("customer", "phone", "venue", "title", "note", "source_note", "followers_text")
+        out = [r for r in out if any(q in str(r.get(k) or "").lower() for k in keys)
+               or q in _names(ctx["people"], _logins(r.get("followers"))).lower()]
+    counts = [{"id": x.get("id"), "label": x.get("label"), "warn": bool(x.get("warn")), "group": x.get("group") or "", "dot": x.get("dot") or "",
+               "count": sum(1 for r in mine if matches(cfg, kind, r, x.get("where"), me, now))} for x in presets]
+    pending = [{"label": x.get("label"), "preset": x.get("preset") or "", "count": sum(1 for r in mine if matches(cfg, kind, r, x.get("where"), me, now))}
+               for x in cfg.get(kind + "_pending") or []]
+    return out, counts, pending, (pre or {}).get("label") or (presets[0].get("label") if presets else "")
+
+
+def _page(p: dict, items: list, sort_key: str, desc: bool = True) -> tuple:
+    key = str(p.get("sort") or sort_key)
+    d = bool(p.get("desc", desc))
+    items = sorted(items, key=lambda r: (str(r.get(key) or "") == "", str(r.get(key) or "")), reverse=False)
+    filled = [r for r in items if str(r.get(key) or "")]
+    empty = [r for r in items if not str(r.get(key) or "")]
+    filled.sort(key=lambda r: str(r.get(key) or ""), reverse=d)
+    items = filled + empty
+    size = int(p.get("size") or PAGE_SIZES[0])
+    if size not in PAGE_SIZES:
+        size = PAGE_SIZES[0]
+    page = max(1, int(p.get("page") or 1))
+    return items[(page - 1) * size: page * size], page, size
+
+
+# ---------- routes: config, home ----------
+
+def r_config(ctx, p):
+    cfg, row = ctx["cfg"], ctx["row"]
+    keep = ("title", "tab", "cases_tab", "menus", "sales_tabs", "cases_tabs", "labels", "opp_states", "lead_states", "visited", "kinds",
+            "sources", "slots", "tags", "lost_reasons", "opp_columns", "lead_columns", "order_columns", "item_colors", "case_kinds",
+            "case_tags", "case_colors", "note_types", "scenes", "budgets")
+    out = {k: cfg.get(k) for k in keep if k in cfg}
+    out.update(ok=True, me={"login": row.get("login"), "name": row.get("name") or row.get("login"), "admin": _admin(row)},
+               erp=ctx.get("erp") is not None, schedule=bool(ctx.get("scfg")),
+               presets={k: [{"id": x.get("id"), "label": x.get("label"), "warn": bool(x.get("warn")), "group": x.get("group") or "", "dot": x.get("dot") or ""}
+                            for x in cfg.get(k + "_presets") or []] for k in ("opp", "lead")},
+               page_sizes=list(PAGE_SIZES))
+    if ctx.get("scfg"):
+        sc = ctx["scfg"]
+        out["stages"] = [{"id": s["id"], "name": s["name"]} for s in sc["stages"]]
+        out["roles"] = sc.get("roles") or []
+        out["noun"] = sc.get("noun") or ""
+    out["people"] = [{"login": k, "name": str(v.get("name") or k), "admin": str(v.get("role") or "") == "admin"} for k, v in sorted(ctx["people"].items())
+                     if (v.get("status") or "active") == "active"]
+    return out
+
+
+def _bookings(ctx: dict) -> list:
+    sc = ctx.get("scfg")
+    if not sc:
+        return []
+    with schedule_api._MU:
+        data = schedule_api.load(ctx["runtime"])
+    return [b for b in data["bookings"] if schedule_api.sees(ctx["row"], b)]
+
+
+def _exec_state(sc: dict, b: dict, today: date) -> str:
+    """执行中 / 已超期 / 即将超期 / 未开始 for an order still going ("" when over)."""
+    cur = schedule_api._idx(sc, b.get("stage"))
+    if b.get("archived") or cur >= len(sc["stages"]) - 1:
+        return ""
+    steps = schedule_api.steps_of(sc, b, today)
+    now = [s for s in steps if s.get("open")]
+    if any(s.get("late") for s in now):
+        return "late"
+    soon = [s for s in now if s.get("due") and date.fromisoformat(s["due"]) <= today + timedelta(days=3)]
+    if soon:
+        return "soon"
+    if now and all(s.get("remind") and date.fromisoformat(s["remind"]) > today for s in now):
+        return "waiting"
+    return "doing"
+
+
+def r_home(ctx, p):
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    today = now.date()
+    me = row.get("login")
+    mine_only = str(p.get("scope") or "") == "mine" or not _admin(row)
+    out = {"ok": True, "day": today.isoformat(), "weekday": today.isoweekday()}
+    sc = ctx.get("scfg")
+    bk = _bookings(ctx)
+    if mine_only:
+        bk = [b for b in bk if any(m.get("login") == me for m in b.get("team") or [])]
+    ex = {"doing": 0, "late": 0, "soon": 0, "waiting": 0}
+    if sc:
+        for b in bk:
+            s = _exec_state(sc, b, today)
+            if s:
+                ex[s] += 1
+    out["exec"] = ex
+    md = today.strftime("-%m-%d")
+    chips = {"orders_today": sum(1 for b in bk if b.get("date") == today.isoformat() and not b.get("archived")),
+             "anniversary": sum(1 for b in bk if str(b.get("date") or "").endswith(md) and str(b.get("date") or "") < today.isoformat()
+                                and not b.get("archived"))}
+    sales = {"open": None, "overdue": None, "new": None, "review": None}
+    period = {}
+    if ctx.get("erp") is not None:
+        try:
+            opps = [r for r in rows(ctx, "opp") if _sees(row, r)]
+            if mine_only:
+                opps = [r for r in opps if me in _logins(r.get("followers")) or r.get("added_by") == me or me in _logins(r.get("receptionist"))]
+            st = cfg.get("opp_states") or {}
+            open_ = [r for r in opps if r.get("state") in st.get("open", [])]
+            sales = {"open": len(open_), "overdue": sum(1 for r in open_ if (_as_dt(r.get("next_contact")) or now) < now),
+                     "new": sum(1 for r in opps if r.get("state") == st.get("new")),
+                     "review": sum(1 for r in opps if r.get("state") == st.get("review"))}
+            chips["opps_today"] = sum(1 for r in open_ if r.get("event_date") == today.isoformat())
+            chips["plans_today"] = sum(1 for r in open_ if (_as_day(r.get("next_contact")) == today))
+            days = 30 if str(p.get("days") or "") == "30" else 7
+            since = now - timedelta(days=days)
+            until = None
+            if p.get("from"):
+                since = _as_dt(p["from"]) or since
+                until = (_as_dt(p.get("to")) or now) + timedelta(days=1)
+                days = 0
+            within = lambda v: since <= (_as_dt(v) or datetime.min) and (until is None or (_as_dt(v) or datetime.min) < until)
+            won = [r for r in opps if r.get("state") == st.get("won") and within(r.get("converted_at"))]
+            visited_word = str(cfg.get("visited") or "")
+            period = {"days": days, "visits": None, "signed": len(won), "received": sum(
+                1 for r in opps if r.get("category") == visited_word and within(r.get("visit_at") or r.get("last_contact"))),
+                "amount": None}
+            chips["notes_today"] = _comments_today(ctx, today)
+            items = sorted(rows(ctx, "item"), key=lambda r: str(r.get("added_on") or ""), reverse=True)
+            out["items"] = [{"name": r["name"], "item_name": r.get("item_name"), "group": r.get("group"), "cat2": r.get("cat2"),
+                             "has_image": bool(r.get("image") or r.get("thumb"))} for r in items[:int(p.get("items") or 12)]]
+        except Refused as exc:
+            out["erp_error"] = str(exc)
+    out["chips"] = chips
+    out["sales"] = sales
+    out["period"] = period
+    return out
+
+
+def _comments_today(ctx: dict, today: date) -> int:
+    try:
+        return _erp(ctx).count("Comment", [["comment_type", "=", "Comment"], ["reference_doctype", "in", ["Lead", "Opportunity"]],
+                                           ["creation", ">=", today.isoformat()]])
+    except (we.ErpError, Refused):
+        return 0
+
+
+# ---------- routes: opportunities and enquiries ----------
+
+def _list(ctx, p, kind):
+    out, counts, pending, title = _filtered(ctx, kind, p)
+    page_rows, page, size = _page(p, out, "next_contact" if kind == "opp" else "added_at")
+    visited_word = str(ctx["cfg"].get("visited") or "")
+    summary = {"budget": {}, "kind": {}, "state": {}, "source": {}, "visited": {}, "tags": {}}
+    for r in out:
+        for k in ("budget", "kind", "state", "source"):
+            v = str(r.get(k) or "")
+            summary[k][v] = summary[k].get(v, 0) + 1
+        v = "已到店" if visited_word and r.get("category") == visited_word else "未到店"
+        summary["visited"][v] = summary["visited"].get(v, 0) + 1
+        for t in [x for x in re.split(r"[,，、]", str(r.get("tags") or "")) if x.strip()] or [""]:
+            summary["tags"][t.strip()] = summary["tags"].get(t.strip(), 0) + 1
+    totals = {"count": len(out), "budget": sum(money(r.get("budget")) for r in out),
+              "contacts": sum(int(float(r.get("contacts") or 0)) for r in out)}
+    if p.get("all"):
+        page_rows, page, size = out[:2000], 1, len(out[:2000]) or 1
+    return {"ok": True, "total": len(out), "page": page, "size": size, "rows": [_view(ctx, kind, r) for r in page_rows],
+            "presets": counts, "pending": pending, "title": title, "summary": summary, "totals": totals}
+
+
+def r_opp_list(ctx, p):
+    return _list(ctx, p, "opp")
+
+
+def r_lead_list(ctx, p):
+    return _list(ctx, p, "lead")
+
+
+def _one(ctx, kind, name) -> dict:
+    name = str(name or "")
+    r = next((x for x in rows(ctx, kind) if x["name"] == name), None)
+    if r is None:
+        _drop_cache(ctx, kind)
+        r = next((x for x in rows(ctx, kind) if x["name"] == name), None)
+    if r is None or (kind in ("lead", "opp") and not _sees(ctx["row"], r)):
+        raise Refused("没有这一条，或者它没有分给你。", 404)
+    return r
+
+
+def _comments(ctx, kind, name) -> list:
+    try:
+        got = _erp(ctx).all("Comment", ["name", "content", "creation", "comment_email", "owner"],
+                            [["reference_doctype", "=", DOCTYPE[kind]], ["reference_name", "=", name], ["comment_type", "=", "Comment"]],
+                            order_by="creation desc")
+    except we.ErpError:
+        return []
+    out = []
+    for c in got[:100]:
+        text = re.sub(r"<[^>]+>", "", str(c.get("content") or ""))
+        m = re.match(r"^\[([a-z0-9._-]{1,64})\]\s*", text)
+        who = m.group(1) if m else ""
+        body = text[m.end():] if m else text
+        t = re.match(r"^【([^】]{1,80})】", body)
+        out.append({"at": c.get("creation"), "who": who, "who_name": _names(ctx["people"], [who]) if who else "",
+                    "types": t.group(1).split("、") if t else [], "text": body[t.end():] if t else body})
+    return out
+
+
+def r_opp_get(ctx, p):
+    r = _one(ctx, "opp", p.get("name"))
+    return {"ok": True, "record": _view(ctx, "opp", r), "notes": _comments(ctx, "opp", r["name"])}
+
+
+def r_lead_get(ctx, p):
+    r = _one(ctx, "lead", p.get("name"))
+    return {"ok": True, "record": _view(ctx, "lead", r), "notes": _comments(ctx, "lead", r["name"])}
+
+
+def _company(ctx) -> str:
+    if ctx["cfg"].get("company"):
+        return str(ctx["cfg"]["company"])
+    got = _erp(ctx).all("Company", ["name"])
+    if not got:
+        raise Refused("ERPNext 里还没有公司。", 409)
+    return got[0]["name"]
+
+
+def _erp_status(cfg, kind, state) -> str:
+    st = cfg.get(kind + "_states") or {}
+    if kind == "opp":
+        return "Converted" if state == st.get("won") else "Lost" if state == st.get("lost") else "Open"
+    return {st.get("lost"): "Do Not Contact", st.get("converted"): "Opportunity"}.get(state, "Lead" if state == st.get("new") else "Open")
+
+
+def _write(ctx, kind, name, changes: dict) -> dict:
+    erp = _erp(ctx)
+    doc = _to_doc(kind, changes)
+    doc["tdh_by"] = ctx["row"]["login"]
+    try:
+        got = erp.update(DOCTYPE[kind], name, doc) if name else erp.insert(DOCTYPE[kind], doc)
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status), 502 if exc.status >= 500 else 400) from None
+    _drop_cache(ctx, kind)
+    return got
+
+
+def _ensure_source(ctx, v: str) -> None:
+    if not v:
+        return
+    try:
+        we.ensure_names(_erp(ctx), "UTM Source", [v])
+    except we.ErpError:
+        pass
+
+
+CADENCE = {"after": [2, 3, 7], "stall_days": 14, "stall_window": 60, "remind_hour": 9}
+
+
+def cadence(cfg: dict) -> dict:
+    c = dict(CADENCE)
+    if isinstance(cfg.get("cadence"), dict):
+        c.update({k: v for k, v in cfg["cadence"].items() if k in CADENCE})
+    return c
+
+
+def next_after(cfg: dict, contacts: int, now: datetime) -> str:
+    """The next contact the cadence gives after this many (the user, 2026-12-03: the same day, 48 hours, day 5, then weekly)."""
+    after = [int(x) for x in cadence(cfg)["after"]] or [7]
+    days = after[min(max(contacts, 1), len(after)) - 1]
+    return (now + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _tell(ctx, kind: str, r: dict, logins, why: str) -> None:
+    """A chat line to each person newly on a record (people-api.py sends it from TDH助手): right away, not tomorrow."""
+    me = ctx["row"].get("login")
+    for x in logins:
+        if x == me or x not in ctx["people"]:
+            continue
+        what = str(ctx["cfg"]["labels"].get(kind) or ("机会" if kind == "opp" else "客资"))
+        name = r.get("customer") or r.get("title") or r.get("phone") or r.get("name")
+        bits = [str(b) for b in (r.get("event_date"), r.get("venue"), r.get("source")) if b]
+        ctx.setdefault("notify", []).append((x, "🔔 %s分给你了：%s%s。%s今天先联系一次，在 TDH「ERP → 销售管理」或右栏「今天」里写沟通记录。"
+                                              % (what, name, "（" + " · ".join(bits) + "）" if bits else "", why)))
+
+
+def r_opp_save(ctx, p):
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    me = row["login"]
+    allowed = EDIT["opp"] | (ADMIN_EDIT["opp"] if _admin(row) else set())
+    f = _clean("opp", p.get("fields") or {}, allowed)
+    st = cfg.get("opp_states") or {}
+    if f.get("state") and f["state"] not in st.get("all", []):
+        raise Refused("没有这个状态：%s" % f["state"])
+    for k in PEOPLE_KEYS:
+        if k in f and any(x not in ctx["people"] for x in _logins(f[k])):
+            raise Refused("花名册里没有这个人：%s" % ",".join(x for x in _logins(f[k]) if x not in ctx["people"]))
+    _ensure_source(ctx, f.get("source", ""))
+    if p.get("name"):
+        r = _one(ctx, "opp", p["name"])
+        if not _sees(row, r):
+            raise Refused("这一条没有分给你。", 403)
+        if "state" in f:
+            f["status"] = _erp_status(cfg, "opp", f["state"])
+        added = [x for x in _logins(f.get("followers")) if x not in _logins(r.get("followers"))] if "followers" in f else []
+        if added:
+            if (_as_dt(r.get("next_contact")) or datetime.min) < now and "next_contact" not in f:
+                f["next_contact"] = now.strftime("%Y-%m-%d %H:%M:%S")
+            if r.get("state") == st.get("new") and "state" not in f:
+                f["state"] = (st.get("open") or [""])[0]
+                f["status"] = _erp_status(cfg, "opp", f["state"])
+        _write(ctx, "opp", r["name"], f)
+        _audit(ctx, "update", "opp", r["name"], f.keys())
+        _tell(ctx, "opp", dict(r, **f), added, "")
+        return r_opp_get(ctx, {"name": r["name"]})
+    if not f.get("customer") and (f.get("groom") or f.get("bride")):
+        f["customer"] = "&".join(x for x in (f.get("groom"), f.get("bride")) if x)
+    if not any(f.get(k) for k in ("customer", "venue", "event_date", "phone", "groom_phone", "bride_phone")):
+        raise Refused("至少写上%s、%s或%s。" % (label(cfg, "opp", "customer", "客户"), label(cfg, "opp", "event_date", "日期"), label(cfg, "opp", "venue", "地点")))
+    party = _write(ctx, "lead", "", {"customer": f.get("customer") or f.get("venue") or f.get("event_date") or "—", "list": "party",
+                                     "phone": f.get("phone") or None, "added_by": me, "added_at": now.strftime("%Y-%m-%d %H:%M:%S")})
+    f.setdefault("followers", "" if _admin(row) else me)
+    f.setdefault("state", (st.get("open") or [""])[0] if f["followers"] else st.get("new", ""))
+    if not f.get("title"):
+        f["title"] = (f.get("event_date") or "").replace("-", "/") + (f.get("venue") or f.get("customer") or "")
+    f.setdefault("next_contact", now.strftime("%Y-%m-%d %H:%M:%S"))         # 首跟: the same day
+    doc = dict(f, party=party["name"], added_by=me, added_at=now.strftime("%Y-%m-%d %H:%M:%S"), contacts=0)
+    erp_doc = _to_doc("opp", doc)
+    erp_doc.update({"opportunity_from": "Lead", "party_name": party["name"], "company": _company(ctx),
+                    "transaction_date": now.date().isoformat(), "status": _erp_status(cfg, "opp", f["state"]),
+                    "opportunity_type": "Sales", "tdh_by": me})
+    try:
+        got = _erp(ctx).insert("Opportunity", erp_doc)
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status)) from None
+    _drop_cache(ctx, "opp")
+    _drop_cache(ctx, "lead")
+    _audit(ctx, "create", "opp", got.get("name", ""), f.keys())
+    _tell(ctx, "opp", f, _logins(f.get("followers")), "")
+    return r_opp_get(ctx, {"name": got["name"]})
+
+
+def r_lead_save(ctx, p):
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    me = row["login"]
+    allowed = EDIT["lead"] | (ADMIN_EDIT["lead"] if _admin(row) else set())
+    f = _clean("lead", p.get("fields") or {}, allowed)
+    st = cfg.get("lead_states") or {}
+    if f.get("state") and f["state"] not in st.get("all", []):
+        raise Refused("没有这个状态：%s" % f["state"])
+    if "followers" in f and any(x not in ctx["people"] for x in _logins(f["followers"])):
+        raise Refused("花名册里没有这个人。")
+    _ensure_source(ctx, f.get("source", ""))
+    if p.get("name"):
+        r = _one(ctx, "lead", p["name"])
+        if "state" in f:
+            f["status"] = _erp_status(cfg, "lead", f["state"])
+        added = [x for x in _logins(f.get("followers")) if x not in _logins(r.get("followers"))] if "followers" in f else []
+        if added:
+            if (_as_dt(r.get("next_contact")) or datetime.min) < now and "next_contact" not in f:
+                f["next_contact"] = now.strftime("%Y-%m-%d %H:%M:%S")
+            if r.get("state") == st.get("new") and "state" not in f and len(st.get("open") or []) > 1:
+                f["state"] = st["open"][1]
+                f["status"] = _erp_status(cfg, "lead", f["state"])
+        _write(ctx, "lead", r["name"], f)
+        _audit(ctx, "update", "lead", r["name"], f.keys())
+        _tell(ctx, "lead", dict(r, **f), added, "")
+        return r_lead_get(ctx, {"name": r["name"]})
+    if not f.get("customer") and not f.get("phone"):
+        raise Refused("至少写上%s或%s。" % (label(cfg, "lead", "customer", "姓名"), label(cfg, "lead", "phone", "电话")))
+    f.setdefault("customer", f.get("phone"))
+    f.setdefault("followers", "" if _admin(row) else me)
+    f.setdefault("state", (st.get("open") or ["", ""])[1] if f["followers"] and len(st.get("open") or []) > 1 else st.get("new", ""))
+    f.setdefault("next_contact", now.strftime("%Y-%m-%d %H:%M:%S"))         # 首跟: the same day
+    f.update(list="lead", added_by=me, added_at=now.strftime("%Y-%m-%d %H:%M:%S"), contacts=0, status=_erp_status(cfg, "lead", f["state"]))
+    got = _write(ctx, "lead", "", f)
+    _audit(ctx, "create", "lead", got.get("name", ""), f.keys())
+    _tell(ctx, "lead", f, _logins(f.get("followers")), "")
+    return r_lead_get(ctx, {"name": got["name"]})
+
+
+def _follow(ctx, p, kind):
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    r = _one(ctx, kind, p.get("name"))
+    note = str(p.get("note") or "").strip()[:2000]
+    if not note:
+        raise Refused("写一句这次沟通的内容。")
+    types = [str(t).strip()[:12] for t in (p.get("types") if isinstance(p.get("types"), list) else []) if str(t).strip()][:6]
+    try:
+        _erp(ctx).insert("Comment", {"comment_type": "Comment", "reference_doctype": DOCTYPE[kind], "reference_name": r["name"],
+                                     "content": "[%s] %s%s" % (row["login"], "【%s】" % "、".join(types) if types else "", note)})
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status)) from None
+    ch = {"contacts": int(float(r.get("contacts") or 0)) + 1, "last_contact": now.strftime("%Y-%m-%d %H:%M:%S")}
+    if kind == "lead":
+        ch["last_note"] = note[:200]
+    if p.get("next_contact"):
+        ch.update(_clean(kind, {"next_contact": p["next_contact"]}, {"next_contact"}))
+    else:                                               # the cadence: 48 hours after the first, day 5 after the second
+        ch["next_contact"] = next_after(cfg, ch["contacts"], now)
+    st = cfg.get(kind + "_states") or {}
+    if r.get("state") == st.get("new") and len(st.get("open") or []) > 1:
+        ch["state"] = st["open"][0] if kind == "opp" else st["open"][1]
+    if kind == "opp" and p.get("visited"):
+        ch["category"] = str(cfg.get("visited") or "")
+    if not _logins(r.get("followers")) and not _admin(row):
+        ch["followers"] = row["login"]
+    _write(ctx, kind, r["name"], ch)
+    _audit(ctx, "follow", kind, r["name"], ch.keys())
+    return (r_opp_get if kind == "opp" else r_lead_get)(ctx, {"name": r["name"]})
+
+
+def r_opp_follow(ctx, p):
+    return _follow(ctx, p, "opp")
+
+
+def r_lead_follow(ctx, p):
+    return _follow(ctx, p, "lead")
+
+
+def _lose(ctx, p, kind):
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    r = _one(ctx, kind, p.get("name"))
+    st = cfg.get(kind + "_states") or {}
+    if p.get("back"):
+        if not _admin(row):
+            raise Refused("只有管理员能把流失的改回来。", 403)
+        ch = {"state": (st.get("open") or [""])[0], "lost_at": None}
+    else:
+        reason = str(p.get("reason") or "").strip()[:300]
+        if not reason:
+            raise Refused("写上流失原因。")
+        ch = {"state": st.get("lost") if _admin(row) or not st.get("review") else st.get("review"), "lost_reason": reason,
+              "lost_at": now.strftime("%Y-%m-%d %H:%M:%S")}
+    ch["status"] = _erp_status(cfg, kind, ch["state"])
+    _write(ctx, kind, r["name"], ch)
+    _audit(ctx, "lose" if not p.get("back") else "unlose", kind, r["name"], ch.keys())
+    return (r_opp_get if kind == "opp" else r_lead_get)(ctx, {"name": r["name"]})
+
+
+def r_opp_lose(ctx, p):
+    return _lose(ctx, p, "opp")
+
+
+def r_lead_lose(ctx, p):
+    return _lose(ctx, p, "lead")
+
+
+def r_opp_convert(ctx, p):
+    """生成订单: a booking (the company's 档期) made from the opportunity; the opportunity is then won."""
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    sc = ctx.get("scfg")
+    if not sc:
+        raise Refused("这个站点没有开档期，订单无处可建。", 409)
+    r = _one(ctx, "opp", p.get("name"))
+    if r.get("booking"):
+        raise Refused("这条已经生成过订单了。", 409, booking=r["booking"])
+    if not r.get("event_date"):
+        raise Refused("先写上%s再生成订单。" % label(cfg, "opp", "event_date", "日期"))
+    names = [x.strip() for x in re.split(r"[&＆、/]", str(r.get("customer") or "")) if x.strip()]
+    fields = {}
+    for i, k in enumerate(sc["title"]):
+        if i < len(names):
+            fields[k] = names[i]
+    if not fields:
+        fields[sc["title"][0]] = r.get("customer") or r.get("title") or r.get("venue") or "—"
+    where = str(sc.get("where") or "")
+    if where and r.get("venue"):
+        fields[where] = r["venue"]
+    if r.get("phone") and any(f["key"] == "phone" for f in sc["fields"]):
+        fields["phone"] = r["phone"]
+    body = {"date": r["event_date"], "fields": fields, "signed": True}
+    if _admin(row) and _logins(r.get("followers")):
+        body["team"] = [{"login": x, "role": sc["roles"][0]["id"]} for x in _logins(r.get("followers")) if x in ctx["people"]]
+    status, res, sctx = schedule_api.handle("create", body, row, ctx["people"], ctx["runtime"], ctx.get("company"), today=_today(ctx))
+    if status != 200:
+        raise Refused(res.get("error") or "订单没建成。", status)
+    bid = res.get("booking", {}).get("id") or res.get("id")
+    ctx["folders_changed"] = bool(sctx.get("folders_changed"))
+    if bid:
+        _order_ext(ctx, bid, {"kind": r.get("kind"), "tags": r.get("tags"), "slot": r.get("slot"), "budget": r.get("budget"),
+                              "source": r.get("source"), "source_note": r.get("source_note"), "opportunity": r["name"],
+                              "converted_at": now.strftime("%Y-%m-%d %H:%M"), "added_by": row["login"]}, quiet=True)
+    _write(ctx, "opp", r["name"], {"state": (cfg.get("opp_states") or {}).get("won"), "status": "Converted", "booking": bid or "",
+                                   "converted_at": now.strftime("%Y-%m-%d %H:%M:%S")})
+    _audit(ctx, "convert", "opp", r["name"], ["booking"])
+    return {"ok": True, "booking": bid, "record": _view(ctx, "opp", _one(ctx, "opp", r["name"]))}
+
+
+def r_lead_convert(ctx, p):
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    r = _one(ctx, "lead", p.get("name"))
+    if r.get("opportunity"):
+        raise Refused("这条已经生成过机会了。", 409, opportunity=r["opportunity"])
+    st = cfg.get("opp_states") or {}
+    followers = r.get("followers") or ("" if _admin(row) else row["login"])
+    f = {"customer": r.get("customer"), "phone": r.get("phone"), "source": r.get("source"), "source_note": r.get("source_note"),
+         "kind": r.get("kind"), "budget": r.get("budget"), "followers": followers, "state": (st.get("open") or [""])[0] if followers else st.get("new", ""),
+         "added_by": row["login"], "added_at": now.strftime("%Y-%m-%d %H:%M:%S"), "contacts": 0, "title": r.get("customer") or "",
+         "next_contact": now.strftime("%Y-%m-%d %H:%M:%S")}
+    doc = _to_doc("opp", f)
+    doc.update({"opportunity_from": "Lead", "party_name": r["name"], "company": _company(ctx), "transaction_date": now.date().isoformat(),
+                "status": "Open", "opportunity_type": "Sales", "tdh_by": row["login"]})
+    try:
+        got = _erp(ctx).insert("Opportunity", doc)
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status)) from None
+    lst = cfg.get("lead_states") or {}
+    _write(ctx, "lead", r["name"], {"opportunity": got["name"], "state": lst.get("converted") or r.get("state")})
+    _drop_cache(ctx, "opp")
+    _audit(ctx, "convert", "lead", r["name"], ["opportunity"])
+    return {"ok": True, "opportunity": got["name"]}
+
+
+# ---------- routes: orders (the company's bookings) ----------
+
+def _order_view(ctx, b) -> dict:
+    sc = ctx["scfg"]
+    v = schedule_api.view(sc, b, ctx["row"], ctx["people"], _today(ctx), ctx.get("company") or "")
+    ext = b.get("ext") if isinstance(b.get("ext"), dict) else {}
+    v["ext"] = {k: ext.get(k) for k in ORDER_EXT if ext.get(k) not in (None, "")}
+    v["src"] = b.get("src") or ""
+    v["owner_names"] = "/".join(m["name"] for m in v["team"]) or v["ext"].get("owner", "")
+    v["exec"] = _exec_state(sc, b, _today(ctx))
+    v["created_at"] = b.get("created_at") or ""
+    return v
+
+
+def _scfg(ctx):
+    if not ctx.get("scfg"):
+        raise Refused("这个站点没有开档期（订单就是档期的场次）。", 404, code="schedule-off")
+    return ctx["scfg"]
+
+
+def r_order_list(ctx, p):
+    sc = _scfg(ctx)
+    bk = _bookings(ctx)
+    views = [_order_view(ctx, b) for b in bk]
+    service = str(p.get("service") or "on")
+    stages = [{"id": s["id"], "name": s["name"], "count": sum(1 for v in views if v["stage"] == s["id"] and not v["archived"])} for s in sc["stages"]]
+    counts = {"on": sum(1 for v in views if not v["archived"]), "lost": sum(1 for v in views if v["archived"]), "review": 0, "all": len(views),
+              "exec": {k: sum(1 for v in views if v["exec"] == k) for k in ("doing", "late", "soon", "waiting")}}
+    if service == "on":
+        views = [v for v in views if not v["archived"]]
+    elif service == "lost":
+        views = [v for v in views if v["archived"]]
+    elif service == "review":
+        views = []
+    if p.get("stage"):
+        views = [v for v in views if v["stage"] == p["stage"]]
+    if p.get("exec"):
+        views = [v for v in views if v["exec"] == p["exec"]]
+    if p.get("tag"):
+        views = [v for v in views if str(p["tag"]) in str(v["ext"].get("tags") or "")]
+    dkey = (lambda v: str(v["ext"].get("added_at") or v["created_at"] or "")[:10]) if p.get("date_by") == "added" else (lambda v: v["date"] or "")
+    if p.get("from"):
+        views = [v for v in views if dkey(v) >= str(p["from"])]
+    if p.get("to"):
+        views = [v for v in views if (dkey(v) or "9999") <= str(p["to"])]
+    if p.get("mine"):
+        views = [v for v in views if v["mine"]]
+    q = str(p.get("q") or "").strip().lower()
+    if q:
+        views = [v for v in views if q in (v["title"] + " " + v["where"] + " " + str(v["ext"].get("hall") or "") + " " + v["owner_names"]).lower()]
+    desc = bool(p.get("desc", True))
+    views.sort(key=lambda v: (v["date"] or "", v["title"]), reverse=desc)
+    size = int(p.get("size") or 15)
+    size = size if size in PAGE_SIZES else 15
+    page = max(1, int(p.get("page") or 1))
+    if p.get("all"):
+        page, size = 1, max(1, min(len(views), 2000))
+    return {"ok": True, "total": len(views), "page": page, "size": size, "rows": views[(page - 1) * size: page * size],
+            "stages": stages, "counts": counts}
+
+
+def r_order_get(ctx, p):
+    _scfg(ctx)
+    status, res, _ = schedule_api.handle("get", {"id": p.get("id")}, ctx["row"], ctx["people"], ctx["runtime"], ctx.get("company"),
+                                         today=_today(ctx))
+    if status != 200:
+        raise Refused(res.get("error") or "没有这一场。", status)
+    with schedule_api._MU:
+        data = schedule_api.load(ctx["runtime"])
+    b = next((x for x in data["bookings"] if x["id"] == res["booking"]["id"]), None)
+    v = _order_view(ctx, b)
+    v["history"] = res["booking"].get("history") or []
+    return {"ok": True, "order": v, "files": res.get("files") or []}
+
+
+def r_order_advance(ctx, p):
+    _scfg(ctx)
+    body = {k: p[k] for k in ("id", "to", "from", "back", "jump") if k in p}
+    status, res, sctx = schedule_api.handle("advance", body, ctx["row"], ctx["people"], ctx["runtime"], ctx.get("company"), today=_today(ctx))
+    ctx["folders_changed"] = bool(sctx.get("folders_changed"))
+    if status != 200:
+        raise Refused(res.get("error") or "没推进成。", status)
+    return r_order_get(ctx, {"id": p.get("id")})
+
+
+def _order_ext(ctx, bid: str, ext: dict, quiet: bool = False) -> None:
+    sc = ctx["scfg"]
+    with schedule_api._MU:
+        data = schedule_api.load(ctx["runtime"])
+        b = next((x for x in data["bookings"] if x["id"] == bid), None)
+        if b is None or not schedule_api.sees(ctx["row"], b):
+            raise Refused("没有这一场，或者它没有分给你。", 404)
+        cur = b.setdefault("ext", {})
+        changed = []
+        for k, v in ext.items():
+            if k in ORDER_EXT and v not in (None,) and str(cur.get(k) or "") != str(v or ""):
+                cur[k] = str(v)[:FIELD_MAX] if v != "" else ""
+                changed.append(k)
+        if not changed:
+            return
+        b["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        b["updated_by"] = ctx["row"]["login"]
+        schedule_api.save(ctx["runtime"], data)
+        if not quiet:
+            schedule_api.audit(ctx["runtime"], ctx["row"]["login"], bid, "update",
+                               "改了 " + "、".join(label(ctx["cfg"], "order", k) for k in changed))
+    del sc
+
+
+def r_order_save(ctx, p):
+    _scfg(ctx)
+    ext = p.get("ext") if isinstance(p.get("ext"), dict) else {}
+    _order_ext(ctx, str(p.get("id") or ""), {k: v for k, v in ext.items() if k in ORDER_EDIT})
+    if isinstance(p.get("fields"), dict) or p.get("date"):
+        body = {"id": p.get("id")}
+        if isinstance(p.get("fields"), dict):
+            body["fields"] = p["fields"]
+        if p.get("date"):
+            body["date"] = p["date"]
+        status, res, _ = schedule_api.handle("update", body, ctx["row"], ctx["people"], ctx["runtime"], ctx.get("company"), today=_today(ctx))
+        if status != 200:
+            raise Refused(res.get("error") or "没改成。", status)
+    _audit(ctx, "update", "order", str(p.get("id") or ""), list(ext.keys()) + list((p.get("fields") or {}).keys()))
+    return r_order_get(ctx, {"id": p.get("id")})
+
+
+def r_order_create(ctx, p):
+    """新增订单: a booking in 档期's store (signed), with the order's own fields kept beside it."""
+    sc, row, now = _scfg(ctx), ctx["row"], _now(ctx)
+    f = p.get("fields") if isinstance(p.get("fields"), dict) else {}
+    day = _as_day(f.get("date"))
+    if not day:
+        raise Refused("写上%s。" % label(ctx["cfg"], "order", "date", "日期"))
+    keys = {x["key"] for x in sc["fields"]}
+    fields = {}
+    for k in ("bride", "groom"):
+        if k in keys and str(f.get(k) or "").strip():
+            fields[k] = str(f[k]).strip()[:schedule_api.FIELD_MAX]
+    if not any(fields.get(k) for k in sc["title"]) and str(f.get("customer") or "").strip():
+        fields[sc["title"][0]] = str(f["customer"]).strip()[:schedule_api.FIELD_MAX]
+    where = str(sc.get("where") or "")
+    if where and str(f.get("venue") or "").strip():
+        fields[where] = str(f["venue"]).strip()[:schedule_api.FIELD_MAX]
+    phones = " / ".join(x for x in (" ".join(str(f.get(a) or "").strip() for a in pair).strip()
+                                    for pair in (("groom", "groom_phone"), ("bride", "bride_phone"))) if any(ch.isdigit() for ch in x))
+    if phones and "phone" in keys:
+        fields["phone"] = phones[:schedule_api.FIELD_MAX]
+    if str(f.get("tables") or "").strip() and "guests" in keys:
+        fields["guests"] = str(f["tables"]).strip()[:schedule_api.FIELD_MAX]
+    body = {"date": day.isoformat(), "fields": fields, "signed": True}
+    status, res, sctx = schedule_api.handle("create", body, row, ctx["people"], ctx["runtime"], ctx.get("company"), today=_today(ctx))
+    if status != 200:
+        raise Refused(res.get("error") or "订单没建成。", status)
+    bid = res["booking"]["id"]
+    ctx["folders_changed"] = bool(sctx.get("folders_changed"))
+    ext = {k: f.get(k) for k in ("kind", "slot", "hall", "budget", "source", "source_note", "tables", "scene", "groom_job", "bride_job",
+                                 "other_contact", "guests_note") if str(f.get(k) or "").strip()}
+    if str(f.get("planner") or "").strip():
+        ext["planner_note"] = f["planner"]
+    ext.update(added_by=row["login"], added_at=now.strftime("%Y-%m-%d %H:%M"))
+    _order_ext(ctx, bid, ext, quiet=True)
+    _audit(ctx, "create", "order", bid, list(ext.keys()) + list(fields.keys()))
+    return r_order_get(ctx, {"id": bid})
+
+
+def r_order_stats(ctx, p):
+    """订单统计: the bookings this person sees, by step (going ones, late or not), kind, source, person, year."""
+    sc = _scfg(ctx)
+    today = _today(ctx)
+    views = [_order_view(ctx, b) for b in _bookings(ctx)]
+    if str(p.get("service") or "on") == "on":
+        views = [v for v in views if not v["archived"]]
+    elif p.get("service") == "lost":
+        views = [v for v in views if v["archived"]]
+    if p.get("from"):
+        views = [v for v in views if (v["date"] or "") >= str(p["from"])]
+    if p.get("to"):
+        views = [v for v in views if (v["date"] or "9999") <= str(p["to"])]
+
+    def count(vals):
+        out: dict = {}
+        for v in vals:
+            out[v or "（未填）"] = out.get(v or "（未填）", 0) + 1
+        return [{"name": k, "count": n} for k, n in sorted(out.items(), key=lambda x: -x[1])]
+    going = [v for v in views if not v["complete"] and not v["archived"]]
+    by_stage = [{"name": s["name"], "normal": sum(1 for v in going if v["stage"] == s["id"] and v["exec"] != "late"),
+                 "late": sum(1 for v in going if v["stage"] == s["id"] and v["exec"] == "late")} for s in sc["stages"][:-1]]
+    people = []
+    for v in views:
+        people.extend([m["name"] for m in v["team"]] or [""])
+    return {"ok": True, "total": len(views), "by_stage": by_stage, "by_kind": count(v["ext"].get("kind") for v in views),
+            "by_source": count(v["ext"].get("source") for v in views), "by_person": count(people),
+            "by_venue": count(v["where"] for v in views)[:15],
+            "by_year": count(str(v["date"] or "")[:4] for v in views), "today": today.isoformat()}
+
+
+def r_calendar(ctx, p):
+    month = str(p.get("month") or _today(ctx).strftime("%Y-%m"))
+    if not re.fullmatch(r"\d{4}-\d{2}", month):
+        raise Refused("month 要写成 YYYY-MM。")
+    layers = p.get("layers") if isinstance(p.get("layers"), list) else ["orders", "opps"]
+    days: dict = {}
+    if "orders" in layers and ctx.get("scfg"):
+        for b in _bookings(ctx):
+            if str(b.get("date") or "").startswith(month):
+                v = _order_view(ctx, b)
+                days.setdefault(v["date"], []).append({"kind": "order", "id": v["id"], "title": v["title"], "where": v["where"],
+                                                        "slot": v["ext"].get("slot", ""), "stage": v["stage_name"], "status": v["status"],
+                                                        "archived": v["archived"], "complete": v["complete"], "mine": v["mine"]})
+    if "anniv" in layers and ctx.get("scfg"):
+        md = month[5:]
+        for b in _bookings(ctx):
+            d = str(b.get("date") or "")
+            if d[5:7] == md and d[:4] < month[:4] and not b.get("archived"):
+                day = month + d[7:10]
+                try:
+                    date.fromisoformat(day)
+                except ValueError:
+                    continue
+                days.setdefault(day, []).append({"kind": "anniv", "id": b["id"], "title": schedule_api.title_of(ctx["scfg"], b),
+                                                  "where": str((b.get("fields") or {}).get(str(ctx["scfg"].get("where") or "")) or ""),
+                                                  "years": int(month[:4]) - int(d[:4]), "since": d})
+    if ("plans" in layers or "records" in layers) and ctx.get("erp") is not None:
+        st = ctx["cfg"].get("opp_states") or {}
+        seen = {}
+        for kind in ("opp", "lead"):
+            for r in rows(ctx, kind):
+                if _sees(ctx["row"], r):
+                    seen[r["name"]] = (kind, r)
+        if "plans" in layers:
+            for name, (kind, r) in seen.items():
+                nc = str(r.get("next_contact") or "")
+                if nc.startswith(month) and r.get("state") in (st.get("open", []) if kind == "opp" else (ctx["cfg"].get("lead_states") or {}).get("open", [])):
+                    days.setdefault(nc[:10], []).append({"kind": "plan", "of": kind, "id": name, "title": r.get("customer") or r.get("title") or "",
+                                                         "where": r.get("venue") or "", "slot": nc[11:16], "stage": "客户跟进"})
+        if "records" in layers:
+            try:
+                got = _erp(ctx).all("Comment", ["reference_doctype", "reference_name", "creation"],
+                                    [["comment_type", "=", "Comment"], ["reference_doctype", "in", ["Lead", "Opportunity"]],
+                                     ["creation", ">=", month + "-01"], ["creation", "<=", month + "-31 23:59:59"]])
+            except we.ErpError:
+                got = []
+            for c in got:
+                hit = seen.get(c.get("reference_name"))
+                if hit:
+                    days.setdefault(str(c.get("creation"))[:10], []).append({"kind": "record", "of": hit[0], "id": c.get("reference_name"),
+                                                                              "title": hit[1].get("customer") or hit[1].get("title") or "",
+                                                                              "where": hit[1].get("venue") or "", "slot": str(c.get("creation"))[11:16]})
+    if "opps" in layers and ctx.get("erp") is not None:
+        st = ctx["cfg"].get("opp_states") or {}
+        for r in rows(ctx, "opp"):
+            if not _sees(ctx["row"], r) or not str(r.get("event_date") or "").startswith(month) or r.get("booking"):
+                continue
+            if r.get("state") not in st.get("open", []):
+                continue
+            days.setdefault(r["event_date"], []).append({"kind": "opp", "id": r["name"], "title": r.get("customer") or r.get("title") or "",
+                                                         "where": r.get("venue") or "", "slot": r.get("slot") or "", "stage": r.get("state") or ""})
+    return {"ok": True, "month": month, "days": days}
+
+
+# ---------- routes: the store's things, the showcase ----------
+
+def r_item_list(ctx, p):
+    items = [r for r in rows(ctx, "item") if not int(r.get("disabled") or 0)]
+    tree: dict = {}
+    for r in items:
+        path = str(r.get("path") or r.get("group") or "")
+        parts = [x for x in path.split("/") if x]
+        for i in range(1, len(parts) + 1):
+            k = "/".join(parts[:i])
+            tree[k] = tree.get(k, 0) + 1
+    out = items
+    if p.get("path"):
+        pre = str(p["path"]).strip("/")
+        out = [r for r in out if str(r.get("path") or r.get("group") or "") == pre or str(r.get("path") or "").startswith(pre + "/")]
+    if p.get("group"):
+        out = [r for r in out if r.get("group") == p["group"]]
+    if p.get("cat2"):
+        out = [r for r in out if str(r.get("cat2") or "") == str(p["cat2"])]
+    if p.get("color"):
+        out = [r for r in out if str(p["color"]) in (str(r.get("color") or "") + str(r.get("group") or "") + str(r.get("cat2") or ""))]
+    q = str(p.get("q") or "").strip().lower()
+    if q:
+        out = [r for r in out if q in (str(r.get("item_name") or "") + " " + str(r.get("name") or "") + " " + str(r.get("note") or "")
+                                        + " " + str(r.get("tags") or "")).lower()]
+    sort = str(p.get("sort") or "recent")
+    if sort == "name":
+        out = sorted(out, key=lambda r: str(r.get("item_name") or ""))
+    elif sort == "price":
+        out = sorted(out, key=lambda r: -float(r.get("price") or 0))
+    elif sort == "qty":
+        out = sorted(out, key=lambda r: -float(r.get("qty") or 0))
+    else:
+        out = sorted(out, key=lambda r: (not int(r.get("pinned") or 0), str(r.get("added_on") or "")), reverse=False)
+        out = sorted(out, key=lambda r: str(r.get("added_on") or ""), reverse=True)
+        out = sorted(out, key=lambda r: not int(r.get("pinned") or 0))
+    size = int(p.get("size") or 30)
+    size = size if size in (10, 15, 20, 30, 50, 100) else 30
+    page = max(1, int(p.get("page") or 1))
+    page_rows = out[(page - 1) * size: page * size]
+    return {"ok": True, "total": len(out), "page": page, "size": size, "all": len(items),
+            "tree": [{"path": k, "count": v} for k, v in sorted(tree.items())],
+            "cat2s": sorted({str(r.get("cat2")) for r in items if r.get("cat2")}),
+            "rows": [dict(r, has_image=bool(r.get("image") or r.get("thumb"))) for r in page_rows], "admin": _admin(ctx["row"])}
+
+
+def r_item_get(ctx, p):
+    r = _one(ctx, "item", p.get("name"))
+    return {"ok": True, "record": dict(r, has_image=bool(r.get("image") or r.get("thumb"))), "admin": _admin(ctx["row"])}
+
+
+def r_item_save(ctx, p):
+    if not _admin(ctx["row"]):
+        raise Refused("只有管理员能改物品。", 403)
+    f = _clean("item", p.get("fields") or {}, EDIT["item"])
+    if f.get("group"):
+        we.ensure_names(_erp(ctx), "Item Group", [f["group"]], {"parent_item_group": str(ctx["cfg"].get("item_root") or "All Item Groups")})
+    if f.get("unit"):
+        we.ensure_names(_erp(ctx), "UOM", [f["unit"]])
+    if p.get("name"):
+        r = _one(ctx, "item", p["name"])
+        _write(ctx, "item", r["name"], f)
+        _audit(ctx, "update", "item", r["name"], f.keys())
+        return r_item_get(ctx, {"name": r["name"]})
+    if not f.get("item_name"):
+        raise Refused("写上物品名称。")
+    code = str((p.get("fields") or {}).get("name") or "").strip() or "T" + datetime.now().strftime("%y%m%d%H%M%S")
+    doc = _to_doc("item", f)
+    doc.update({"item_code": code, "item_group": f.get("group") or str(ctx["cfg"].get("item_root") or "All Item Groups"),
+                "stock_uom": f.get("unit") or "Nos", "is_stock_item": 1, "tdh_by": ctx["row"]["login"]})
+    try:
+        got = _erp(ctx).insert("Item", doc)
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status)) from None
+    _drop_cache(ctx, "item")
+    _audit(ctx, "create", "item", got.get("name", ""), f.keys())
+    return r_item_get(ctx, {"name": got["name"]})
+
+
+def case_rows(ctx) -> list:
+    erp = _erp(ctx)
+    key = (id(erp), "case")
+    with _MU:
+        hit = _CACHE.get(key)
+        if hit and time.time() - hit[0] < CACHE_S:
+            return hit[1]
+    try:
+        got = erp.all(we.CASE_DOCTYPE, ["name", "modified", "creation", "cover", "cover_thumb"] + list(CASE_KEYS))
+    except we.ErpError as exc:
+        if exc.status in (403, 404):
+            got = []
+        else:
+            raise Refused("ERPNext 没有回答（%s）。" % exc.status, 502) from None
+    with _MU:
+        _CACHE[key] = (time.time(), got)
+    return got
+
+
+def r_case_list(ctx, p):
+    cs = case_rows(ctx)
+    out = cs
+    for k, f in (("kind", "kind"), ("tag", "tags"), ("color", "colors")):
+        if p.get(k):
+            out = [c for c in out if str(p[k]) in [x.strip() for x in re.split(r"[,，、]", str(c.get(f) or ""))]]
+    q = str(p.get("q") or "").strip().lower()
+    if q:
+        out = [c for c in out if q in (str(c.get("title") or "") + " " + str(c.get("hotel") or "")).lower()]
+    out = sorted(out, key=lambda c: str(c.get("published") or c.get("creation") or ""), reverse=True)
+    size = int(p.get("size") or 30)
+    size = size if size in (15, 20, 30, 50, 100) else 30
+    page = max(1, int(p.get("page") or 1))
+    return {"ok": True, "total": len(out), "all": len(cs), "page": page, "size": size, "admin": _admin(ctx["row"]),
+            "rows": [dict(c, has_image=bool(c.get("cover") or c.get("cover_thumb"))) for c in out[(page - 1) * size: page * size]]}
+
+
+def r_case_get(ctx, p):
+    name = str(p.get("name") or "")
+    if not name:
+        raise Refused("要 name。")
+    try:
+        doc = _erp(ctx).get(we.CASE_DOCTYPE, name)
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没有回答（%s）。" % exc.status, 502) from None
+    if not doc:
+        raise Refused("没有这个案例。", 404)
+    images = [{"idx": i, "caption": x.get("caption") or ""} for i, x in enumerate(doc.get("images") or [])]
+    return {"ok": True, "record": {k: doc.get(k) for k in ("name", "cover", "creation", "modified") + CASE_KEYS}, "images": images,
+            "admin": _admin(ctx["row"])}
+
+
+def r_case_save(ctx, p):
+    if not _admin(ctx["row"]):
+        raise Refused("只有管理员能改案例。", 403)
+    raw = p.get("fields") if isinstance(p.get("fields"), dict) else {}
+    f = {k: (str(v).strip()[:4000] if v is not None else "") for k, v in raw.items() if k in CASE_KEYS}
+    if "price" in f:
+        try:
+            f["price"] = float(f["price"] or 0)
+        except ValueError:
+            raise Refused("价格要写数字。") from None
+    f["by"] = ctx["row"]["login"]
+    erp = _erp(ctx)
+    try:
+        if p.get("name"):
+            got = erp.update(we.CASE_DOCTYPE, str(p["name"]), f)
+        else:
+            if not f.get("title"):
+                raise Refused("写上案例名称。")
+            got = erp.insert(we.CASE_DOCTYPE, f)
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status)) from None
+    with _MU:
+        _CACHE.pop((id(erp), "case"), None)
+    _audit(ctx, "update" if p.get("name") else "create", "case", got.get("name", ""), f.keys())
+    return r_case_get(ctx, {"name": got["name"]})
+
+
+def r_task_list(ctx, p):
+    try:
+        got = _erp(ctx).all("Task", ["name", "subject", "status", "exp_start_date", "exp_end_date", "priority", "modified"], order_by="modified desc")
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没有回答（%s）。" % exc.status, 502) from None
+    return {"ok": True, "total": len(got), "rows": got[:200]}
+
+
+def r_customer_list(ctx, p):
+    try:
+        got = _erp(ctx).all("Customer", ["name", "customer_name", "customer_group", "creation"], order_by="creation desc")
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没有回答（%s）。" % exc.status, 502) from None
+    return {"ok": True, "total": len(got), "rows": got[:200]}
+
+
+def r_stats(ctx, p):
+    """销售统计: the opportunities this person sees, by source, by follower, by kind, by month added; won and lost."""
+    cfg, now = ctx["cfg"], _now(ctx)
+    st = cfg.get("opp_states") or {}
+    days = int(p.get("days") or 0)
+    opps = [r for r in rows(ctx, "opp") if _sees(ctx["row"], r)]
+    if days > 0:
+        since = now - timedelta(days=days)
+        opps = [r for r in opps if (_as_dt(r.get("added_at")) or datetime.min) >= since]
+    if p.get("from"):
+        a, b = _as_dt(p["from"]) or datetime.min, (_as_dt(p.get("to")) or now) + timedelta(days=1)
+        opps = [r for r in opps if a <= (_as_dt(r.get("added_at")) or datetime.min) < b]
+    if p.get("follower"):
+        opps = [r for r in opps if str(p["follower"]) in _logins(r.get("followers"))]
+
+    def by(key, split=False):
+        out: dict = {}
+        for r in opps:
+            vals = _logins(r.get(key)) if split else [str(r.get(key) or "")]
+            if split and not vals:
+                vals = [""]
+            for v in vals:
+                name = _names(ctx["people"], [v]) if split and v else (v or "（未填）")
+                d = out.setdefault(name, {"name": name, "total": 0, "won": 0, "lost": 0})
+                d["total"] += 1
+                d["won"] += r.get("state") == st.get("won")
+                d["lost"] += r.get("state") == st.get("lost")
+        return sorted(out.values(), key=lambda d: -d["total"])
+    months: dict = {}
+    for r in opps:
+        m = str(r.get("added_at") or "")[:7]
+        if m:
+            months[m] = months.get(m, 0) + 1
+    won_n = sum(1 for r in opps if r.get("state") == st.get("won"))
+    visited_word = str(cfg.get("visited") or "")
+    kpis = {"new": len(opps), "won": won_n, "amount": None, "rate": round(won_n * 100.0 / len(opps), 1) if opps else None,
+            "lost": sum(1 for r in opps if r.get("state") == st.get("lost")), "visited": sum(1 for r in opps if r.get("category") == visited_word),
+            "paid": None}
+    new_rows = [{"name": r["name"], "date": r.get("event_date"), "venue": r.get("venue"), "customer": r.get("customer"), "kind": r.get("kind"),
+                 "source": r.get("source"), "budget": r.get("budget"), "followers": _names(ctx["people"], _logins(r.get("followers"))) or r.get("followers_text"),
+                 "added_at": r.get("added_at"), "added_by": _names(ctx["people"], [r["added_by"]]) if r.get("added_by") in ctx["people"] else r.get("added_by")}
+                for r in sorted(opps, key=lambda r: str(r.get("added_at") or ""), reverse=True)[:100]]
+    return {"ok": True, "kpis": kpis, "new_rows": new_rows, "total": len(opps), "won": won_n,
+            "lost": sum(1 for r in opps if r.get("state") == st.get("lost")),
+            "open": sum(1 for r in opps if r.get("state") in st.get("open", [])),
+            "by_source": by("source"), "by_follower": by("followers", True), "by_kind": by("kind"),
+            "by_month": [{"month": k, "count": v} for k, v in sorted(months.items())[-24:]]}
+
+
+def _open_states(cfg, kind) -> list:
+    return list((cfg.get(kind + "_states") or {}).get("open") or [])
+
+
+def follow_items(ctx, who: str | None, until: datetime) -> list:
+    """Open enquiries and opportunities whose next contact is due by `until` (late first), of `who` (None: everyone's)."""
+    out = []
+    for kind in ("opp", "lead"):
+        opens = _open_states(ctx["cfg"], kind)
+        for r in rows(ctx, kind):
+            if r.get("state") not in opens:
+                continue
+            if who is not None and who not in _logins(r.get("followers")):
+                continue
+            nc = _as_dt(r.get("next_contact"))
+            if nc is None or nc > until:
+                continue
+            out.append({"kind": kind, "name": r["name"], "title": r.get("customer") or r.get("title") or r.get("phone") or r["name"],
+                        "sub": " · ".join(str(x) for x in (r.get("event_date"), r.get("venue"), r.get("source")) if x),
+                        "due": nc.strftime("%Y-%m-%d %H:%M"), "late_days": max(0, (until.date() - nc.date()).days),
+                        "contacts": int(float(r.get("contacts") or 0)), "who": _names(ctx["people"], _logins(r.get("followers")))})
+    out.sort(key=lambda x: x["due"])
+    return out
+
+
+def r_today(ctx, p):
+    """要跟进的客户: my enquiries and opportunities due today or late; an admin also sees the ones nobody has yet and the
+    opportunities two weeks old without an order (the cadence's stall_days, within stall_window)."""
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    end = now.replace(hour=23, minute=59, second=59)
+    me = row.get("login")
+    out = {"ok": True, "items": follow_items(ctx, me, end)[:100]}
+    if _admin(row):
+        c = cadence(cfg)
+        new = []
+        for kind in ("opp", "lead"):
+            st = cfg.get(kind + "_states") or {}
+            new += [{"kind": kind, "name": r["name"], "title": r.get("customer") or r.get("title") or r.get("phone") or r["name"],
+                     "sub": " · ".join(str(x) for x in (r.get("added_at"), r.get("source")) if x), "added_at": r.get("added_at")}
+                    for r in rows(ctx, kind) if r.get("state") in _open_states(cfg, kind) and not _logins(r.get("followers"))
+                    and not str(r.get("followers_text") or "").strip() and r.get("state") == st.get("new")]
+        stalled = []
+        for r in rows(ctx, "opp"):
+            a = _as_dt(r.get("added_at"))
+            if r.get("state") in _open_states(cfg, "opp") and a and now - timedelta(days=int(c["stall_window"])) <= a <= now - timedelta(days=int(c["stall_days"])):
+                stalled.append({"kind": "opp", "name": r["name"], "title": r.get("customer") or r.get("title") or r["name"],
+                                "sub": "%d 天了还没签 · %s" % ((now - a).days, r.get("followers_names") or _names(ctx["people"], _logins(r.get("followers"))) or "没人跟")})
+        # nobody on them yet: the recent ones by name, the older ones a number (they belong to 旧数据清理)
+        recent = now - timedelta(days=int(c["stall_window"]))
+        fresh = [x for x in new if (_as_dt(x.get("added_at")) or datetime.min) >= recent]
+        out["new"] = fresh[:50]
+        out["new_older"] = len(new) - len(fresh)
+        out["stalled"] = stalled[:50]
+    return out
+
+
+def _cleanup_rules(cfg) -> list:
+    return [r for r in (cfg.get("cleanup") or []) if isinstance(r, dict) and r.get("id") and r.get("kind") in ("opp", "lead")]
+
+
+def r_cleanup(ctx, p):
+    """清理旧数据 (admins): {dry: true} says how many each of the site's rules would close, with a few names; {rule, dry: false}
+    closes them as lost with the rule's reason, keeps their state before in tdh_prev_state and the batch in tdh_batch (undo)."""
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    if not _admin(row):
+        raise Refused("只有管理员能清理。", 403)
+    rules = _cleanup_rules(cfg)
+    if p.get("dry", True):
+        out = []
+        for rule in rules:
+            hit = [r for r in rows(ctx, rule["kind"]) if matches(cfg, rule["kind"], r, rule.get("where"), row["login"], now)]
+            out.append({"id": rule["id"], "kind": rule["kind"], "label": rule.get("label") or rule["id"], "reason": rule.get("reason") or "",
+                        "count": len(hit), "sample": [r.get("customer") or r.get("title") or r.get("phone") or r["name"] for r in hit[:8]]})
+        batches = {}
+        for kind in ("opp", "lead"):
+            for r in rows(ctx, kind):
+                if r.get("batch"):
+                    b = batches.setdefault(r["batch"], {"batch": r["batch"], "count": 0, "reason": r.get("lost_reason") or ""})
+                    b["count"] += 1
+        return {"ok": True, "rules": out, "batches": sorted(batches.values(), key=lambda b: b["batch"], reverse=True)}
+    rule = next((x for x in rules if x["id"] == p.get("rule")), None)
+    if rule is None:
+        raise Refused("没有这条清理规则。")
+    kind = rule["kind"]
+    st = cfg.get(kind + "_states") or {}
+    batch = "c-" + now.strftime("%Y%m%d%H%M%S")
+    hit = [r for r in rows(ctx, kind) if matches(cfg, kind, r, rule.get("where"), row["login"], now)]
+    done = 0
+    for r in hit:
+        _write(ctx, kind, r["name"], {"state": st.get("lost"), "status": _erp_status(cfg, kind, st.get("lost")), "prev_state": r.get("state") or "",
+                                      "batch": batch, "lost_reason": rule.get("reason") or "清理", "lost_at": now.strftime("%Y-%m-%d %H:%M:%S")})
+        done += 1
+    _audit(ctx, "cleanup", kind, batch, [rule["id"], str(done)])
+    return {"ok": True, "batch": batch, "closed": done}
+
+
+def r_cleanup_undo(ctx, p):
+    cfg, row = ctx["cfg"], ctx["row"]
+    if not _admin(row):
+        raise Refused("只有管理员能撤回。", 403)
+    batch = str(p.get("batch") or "")
+    if not re.fullmatch(r"c-\d{14}", batch):
+        raise Refused("没有这一批。")
+    back = 0
+    for kind in ("opp", "lead"):
+        for r in rows(ctx, kind):
+            if r.get("batch") != batch:
+                continue
+            prev = r.get("prev_state") or (_open_states(cfg, kind) or [""])[0]
+            _write(ctx, kind, r["name"], {"state": prev, "status": _erp_status(cfg, kind, prev), "prev_state": "", "batch": "", "lost_reason": "", "lost_at": None})
+            back += 1
+    _audit(ctx, "cleanup_undo", "-", batch, [str(back)])
+    return {"ok": True, "batch": batch, "restored": back}
+
+
+def reminders(runtime: Path, people: dict, erp, now: datetime | None = None) -> dict:
+    """login -> the morning's chat lines (people-api.py adds them to the 档期 ones): their enquiries and opportunities due
+    today or late; for an admin, how many nobody has yet."""
+    cfg = load_config(runtime)
+    if not cfg or erp is None:
+        return {}
+    now = now or datetime.now()
+    ctx = {"row": {"login": "", "role": "admin"}, "people": people, "runtime": Path(runtime), "now": now, "erp": erp, "cfg": cfg, "scfg": {}}
+    out = {}
+    mine: dict = {}
+    for kind in ("opp", "lead"):
+        opens = _open_states(cfg, kind)
+        try:
+            recs = rows(ctx, kind)
+        except Refused:
+            return {}
+        for r in recs:
+            nc = _as_dt(r.get("next_contact"))
+            if r.get("state") not in opens or nc is None or nc.date() > now.date():
+                continue
+            for login in _logins(r.get("followers")):
+                mine.setdefault(login, []).append((nc, r))
+    for login, lst in mine.items():
+        if (people.get(login, {}).get("status") or "active") != "active":
+            continue
+        lst.sort(key=lambda x: x[0])
+        lines = ["· %s%s%s" % (r.get("customer") or r.get("title") or r.get("phone") or "", "（%s）" % r["venue"] if r.get("venue") else "",
+                               "，已过 %d 天" % (now.date() - nc.date()).days if nc.date() < now.date() else "，今天") for nc, r in lst[:10]]
+        out[login] = "📞 今天要跟进的客户（%d）：\n%s%s\n在 TDH「ERP → 销售管理」或右栏「今天」写沟通记录，下一次会按节奏自动排好。" % (
+            len(lst), "\n".join(lines), "\n……还有 %d 个" % (len(lst) - 10) if len(lst) > 10 else "")
+    return out
+
+
+ROUTES = {
+    "config": r_config, "home": r_home,
+    "opp_list": r_opp_list, "opp_get": r_opp_get, "opp_save": r_opp_save, "opp_follow": r_opp_follow, "opp_lose": r_opp_lose,
+    "opp_convert": r_opp_convert,
+    "lead_list": r_lead_list, "lead_get": r_lead_get, "lead_save": r_lead_save, "lead_follow": r_lead_follow, "lead_lose": r_lead_lose,
+    "lead_convert": r_lead_convert,
+    "order_list": r_order_list, "order_get": r_order_get, "order_advance": r_order_advance, "order_save": r_order_save,
+    "order_create": r_order_create, "order_stats": r_order_stats,
+    "calendar": r_calendar,
+    "item_list": r_item_list, "item_get": r_item_get, "item_save": r_item_save,
+    "case_list": r_case_list, "case_get": r_case_get, "case_save": r_case_save,
+    "task_list": r_task_list, "customer_list": r_customer_list, "stats": r_stats,
+    "today": r_today, "cleanup": r_cleanup, "cleanup_undo": r_cleanup_undo,
+}
+
+
+def handle(route: str, payload: dict, row: dict, people: dict, runtime: Path, company: Path | str | None = None,
+           erp=None, now: datetime | None = None) -> tuple:
+    """(status, body, ctx). erp: the pack's ERPNext (workbench_erp.service_erp), None when not set up. ctx["folders_changed"]:
+    a booking was made or its people changed (people-api.py runs secure-folders.ps1)."""
+    ctx = {"row": dict(row or {}), "people": people or {}, "runtime": Path(runtime), "now": now, "erp": erp,
+           "company": company, "folders_changed": False}
+    cfg = load_config(runtime)
+    if not cfg:
+        return 404, {"ok": False, "error": "这个站点没有开工作台（runtime/workbench.json）。", "code": "workbench-off"}, ctx
+    ctx["cfg"] = cfg
+    ctx["scfg"] = schedule_api.load_config(runtime)
+    fn = ROUTES.get(str(route or "").strip("/"))
+    if fn is None:
+        return 404, {"ok": False, "error": "没有这个功能：%s" % str(route)[:40]}, ctx
+    p = payload if isinstance(payload, dict) else {}
+    try:
+        return 200, fn(ctx, p), ctx
+    except Refused as exc:
+        return exc.status, dict({"ok": False, "error": str(exc)}, **exc.extra), ctx
+    except we.ErpError as exc:
+        return 502, {"ok": False, "error": "ERPNext 没有回答（%s）。" % (exc.why or exc.status)}, ctx
+    except (ValueError, TypeError, KeyError) as exc:
+        return 400, {"ok": False, "error": "参数不对：%s" % str(exc)[:200]}, ctx
+
+
+# ---------- pictures ----------
+
+def image(kind: str, name: str, size: str, runtime: Path, row: dict, erp) -> tuple:
+    """(status, content type, bytes) of a thing's picture (item) or a showcase's (case: cover, or images/<n>)."""
+    if erp is None:
+        return 409, "text/plain", b""
+    try:
+        if kind == "item":
+            doc = erp.get("Item", name)
+            url = (doc or {}).get("tdh_thumb") if size == "t" else None
+            url = url or (doc or {}).get("image")
+        elif kind == "case":
+            base, _, idx = name.partition("~")
+            doc = erp.get(we.CASE_DOCTYPE, base)
+            if idx:
+                imgs = (doc or {}).get("images") or []
+                i = int(idx) if idx.isdigit() else -1
+                one = imgs[i] if 0 <= i < len(imgs) else {}
+                url = (one.get("thumb") if size == "t" else None) or one.get("image")
+            else:
+                url = ((doc or {}).get("cover_thumb") if size == "t" else None) or (doc or {}).get("cover")
+        else:
+            return 404, "text/plain", b""
+    except we.ErpError:
+        return 502, "text/plain", b""
+    if not url:
+        return 404, "text/plain", b""
+    st, ct, data = erp.file(url)
+    if st != 200 or not data:
+        return 404 if st in (403, 404) else 502, "text/plain", b""
+    if not ct.startswith("image/"):
+        ct = "image/png" if data[:4] == b"\x89PNG" else "image/webp" if data[8:12] == b"WEBP" else "image/jpeg"
+    return 200, ct, data
+
+
+def log_line(login: str, route: str, payload: dict, status: int) -> str:
+    p = payload if isinstance(payload, dict) else {}
+    target = str(p.get("name") or p.get("id") or "-")[:40]
+    return "%s %s %s %s %s" % (time.strftime("%Y-%m-%dT%H:%M:%S"), login, route, re.sub(r"\s", "_", target), status)
