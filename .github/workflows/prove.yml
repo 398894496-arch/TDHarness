@@ -251,6 +251,11 @@ jobs:
       - name: 素材库 filters by scene / area / materials / measured colours, intake only from the company share, only an admin restores (company-library-v1)
         if: runner.os == 'Linux'
         run: python3 scripts/prove-library.py
+      - name: AI upscaling on the site's card, the 超分 / 还原 bar, the 素材库 AI-upscaled with 看原图 (company-upscale-v1)
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m pip install --disable-pip-version-check pillow numpy opencv-python-headless
+          python3 scripts/prove-upscale.py
       - name: The site's skills go into every pack, so a desk without the share still has them (company-site-skills-in-pack-v1)
         if: runner.os == 'Linux'
         run: python3 scripts/prove-site-skills.py

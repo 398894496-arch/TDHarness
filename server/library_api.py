@@ -92,7 +92,7 @@ def config(runtime: Path) -> dict:
     except (OSError, ValueError):
         c = {}
     out = {"min_short": 720, "min_short_case": 480, "target_short": 1080, "max_long": 2400, "min_score": 70, "model": "",
-           "esrgan": "", "aesthetic_file": "", "python": ""}
+           "aesthetic_file": "", "python": ""}
     if isinstance(c, dict):
         out.update({k: v for k, v in c.items() if k in out})
     return out
@@ -386,10 +386,20 @@ def handle(route: str, payload: dict, row: dict, runtime: Path, company: Path) -
 
 
 def image_file(company: Path, item_id: str, size: str) -> Path | None:
+    """t the small one, f the cleaned full one, o the picture as it came in (company-upscale-v1: 「看原图」; it keeps
+    its own type: .jpg, .png, .webp ...)."""
     if not ID_RE.match(item_id or ""):
+        return None
+    if size == "o":
+        for p in sorted((lib_root(company) / SUBDIRS["o"]).glob(item_id + ".*")):
+            if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp") and p.is_file():
+                return p
         return None
     p = lib_root(company) / SUBDIRS.get(size, "缩略图") / (item_id + ".jpg")
     return p if p.is_file() else None
+
+
+IMG_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".bmp": "image/bmp"}
 
 
 if __name__ == "__main__":

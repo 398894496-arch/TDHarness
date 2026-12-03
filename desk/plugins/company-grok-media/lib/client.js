@@ -630,7 +630,125 @@ window.__ModuleLoader__.load({
 			}, (e) => { loading.textContent = "打不开这张图：" + ((e && e.message) || e); });
 		}
 
-		// 悬停按钮：一个浮动按钮，跟着鼠标下的图片走。
+		// ---- 超分 / 还原（company-upscale-v1）：同一条悬停按钮里，交给公司服务器显卡上的 SeedVR2 放大 ----
+		// 放大后的图直接换上（原来的地址记在 upState 里，「还原」换回），并在本工作台 artifacts/ 存一份，
+		// 好让 agent 接着用。服务器上短边放到原来的两倍（至少 1080，至多 2160），已经够大的图不挂「超分」。
+		const UP_MAX_SHORT = 2160;
+		const UP_HDR = { "content-type": "application/json", "x-tdh-upscale": "1" };
+		const upState = new WeakMap(); // img -> { src, srcset, job, path }
+		const upBusy = new WeakMap(); // img -> true while its picture is on the server
+		let relabel = null; // the bar's own: shows 超分 / 超分中… / 还原 for the picture under the mouse
+
+		// 存档用的名字：图自己的文件名，没有就用素材库的编号。
+		function upName(img) {
+			const stem = stemOf(img);
+			if (stem !== "image") return stem;
+			try {
+				const q = new URL(img.currentSrc || img.src, location.href).searchParams;
+				return q.get("id") || q.get("job") || stem;
+			} catch (e) {
+				return stem;
+			}
+		}
+
+		function upCall(route, body) {
+			return fetch("/company/upscale/call", { method: "POST", credentials: "same-origin", headers: UP_HDR, body: JSON.stringify({ route, body: body || {} }) })
+				.then((r) => r.json().catch(() => ({ ok: false, error: "HTTP " + r.status })).then((j) => {
+					if (!r.ok || !j || j.ok === false) throw new Error((j && j.error) || ("HTTP " + r.status));
+					return j;
+				}));
+		}
+
+		function canUpscale(img) {
+			return Math.min(img.naturalWidth, img.naturalHeight) < UP_MAX_SHORT * 0.9;
+		}
+
+		let toastT = 0;
+		function toast(text, sticky) {
+			let t = document.getElementById("company-upscale-toast");
+			if (!t) {
+				t = el("div", "position:fixed;right:18px;bottom:18px;z-index:2147482001;max-width:420px;padding:10px 14px;border-radius:10px;background:rgba(20,22,28,.94);color:#fff;font:13px " + FONT + ";line-height:1.5;box-shadow:0 6px 24px rgba(0,0,0,.35);white-space:pre-wrap;word-break:break-all");
+				t.id = "company-upscale-toast";
+				document.body.appendChild(t);
+			}
+			t.textContent = text;
+			t.style.display = "block";
+			clearTimeout(toastT);
+			if (!sticky) toastT = setTimeout(() => { t.style.display = "none"; }, 7000);
+		}
+
+		// 送去服务器的图：原样（12 MB 以内的常见格式），否则在浏览器里转成 JPEG（最长边 4096）。
+		async function pictureData(img) {
+			const r = await fetch(img.currentSrc || img.src, { credentials: "same-origin" });
+			if (!r.ok) throw new Error("读不到这张图（" + r.status + "）");
+			let blob = await r.blob();
+			if (!/^image\/(png|jpeg|webp|bmp)$/.test(blob.type) || blob.size > 12 * 1024 * 1024) {
+				const bmp = await createImageBitmap(blob);
+				const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+				const c = canvasOf(Math.round(bmp.width * k), Math.round(bmp.height * k));
+				c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+				blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.95));
+			}
+			return new Promise((res, rej) => {
+				const fr = new FileReader();
+				fr.onload = () => res(String(fr.result));
+				fr.onerror = () => rej(new Error("读不到这张图"));
+				fr.readAsDataURL(blob);
+			});
+		}
+
+		async function upscaleImg(img) {
+			if (upBusy.get(img)) return;
+			upBusy.set(img, true);
+			const stem = upName(img);
+			try {
+				toast("正在把图送去公司服务器…", true);
+				const started = await upCall("/run", { image: await pictureData(img) });
+				const size = started.w + "×" + started.h + " → " + started.to_w + "×" + started.to_h;
+				const t0 = Date.now();
+				let st = { state: "queued", ahead: started.ahead };
+				while (st.state === "queued" || st.state === "running") {
+					toast((st.state === "queued" && st.ahead ? "超分排队中（前面还有 " + st.ahead + " 张）\n" : "正在超分 " + size + "，大约 1 分钟…\n") + "已等 " + Math.round((Date.now() - t0) / 1000) + " 秒", true);
+					if (Date.now() - t0 > 20 * 60 * 1000) throw new Error("等太久了，稍后再试");
+					await new Promise((res) => setTimeout(res, 2500));
+					st = await upCall("/status", { job: started.job });
+				}
+				if (st.state !== "done") throw new Error(st.error || "放大没成功");
+				const url = "/company/upscale/img?job=" + started.job;
+				let saved = "";
+				try {
+					const sv = await fetch("/company/upscale/save", { method: "POST", credentials: "same-origin", headers: UP_HDR, body: JSON.stringify({ job: started.job, name: stem }) }).then((r) => r.json());
+					saved = sv && sv.ok ? sv.path : "";
+				} catch (e) {
+					saved = "";
+				}
+				const pre = new Image();
+				pre.src = url;
+				await pre.decode().catch(() => {});
+				upState.set(img, { src: img.getAttribute("src"), srcset: img.getAttribute("srcset"), job: started.job, path: saved });
+				img.removeAttribute("srcset");
+				img.src = url;
+				toast("已超分：" + st.to_w + "×" + st.to_h + (saved ? "\n存了一份：" + saved + "\n可以在输入框里 @ 它接着用；点「还原」换回原图。" : "\n点「还原」换回原图。"));
+			} catch (e) {
+				toast("超分没成功：" + ((e && e.message) || e));
+			} finally {
+				upBusy.delete(img);
+				if (relabel) relabel(img);
+			}
+		}
+
+		function restoreImg(img) {
+			const st = upState.get(img);
+			if (!st) return;
+			upState.delete(img);
+			// the bar shows 超分 again once the original (smaller) picture is in: its size decides
+			img.addEventListener("load", () => { if (relabel) relabel(img); }, { once: true });
+			if (st.srcset) img.setAttribute("srcset", st.srcset);
+			if (st.src != null) img.setAttribute("src", st.src);
+			toast("已还原成原图" + (st.path ? "（放大后的那份还在：" + st.path + "）" : ""));
+		}
+
+		// 悬停按钮：一条浮动按钮（超分 / 还原、局部修改），跟着鼠标下的图片走。
 		function eligible(img) {
 			if (!img || img.tagName !== "IMG" || img.closest("#company-region-editor")) return false;
 			if (img.naturalWidth < MIN_IMG || img.naturalHeight < MIN_IMG) return false;
@@ -643,44 +761,67 @@ window.__ModuleLoader__.load({
 
 		function plantHover() {
 			if (typeof document === "undefined" || document.getElementById("company-region-hover")) return () => {};
-			const b = button("局部修改", true);
-			b.id = "company-region-hover";
+			const bar = el("div", "position:fixed;z-index:2147482000;display:none;gap:6px");
+			bar.id = "company-region-hover";
+			const small = (x) => {
+				x.style.padding = "4px 10px";
+				x.style.fontSize = "12px";
+				x.style.boxShadow = "0 2px 8px rgba(0,0,0,.35)";
+				return x;
+			};
+			const bUp = small(button("超分", false));
+			bUp.style.background = "rgba(20,22,28,.82)";
+			const b = small(button("局部修改", true));
 			b.title = "在图上涂出要改的地方，只改那一块";
-			b.style.position = "fixed";
-			b.style.zIndex = "2147482000";
-			b.style.display = "none";
-			b.style.padding = "4px 10px";
-			b.style.fontSize = "12px";
-			b.style.boxShadow = "0 2px 8px rgba(0,0,0,.35)";
-			document.body.appendChild(b);
+			bar.appendChild(bUp);
+			bar.appendChild(b);
+			document.body.appendChild(bar);
 			let target = null;
 			let hideT = 0;
 			const place = (img) => {
 				const r = img.getBoundingClientRect();
-				b.style.left = Math.round(r.right - b.offsetWidth - 8) + "px";
-				b.style.top = Math.round(r.top + 8) + "px";
+				bar.style.left = Math.round(r.right - bar.offsetWidth - 8) + "px";
+				bar.style.top = Math.round(r.top + 8) + "px";
 			};
+			const label = (img) => {
+				if (upState.has(img)) { bUp.textContent = "还原"; bUp.title = "换回超分前的原图"; bUp.disabled = false; bUp.style.display = ""; }
+				else if (upBusy.get(img)) { bUp.textContent = "超分中…"; bUp.title = "公司服务器正在放大这张图"; bUp.disabled = true; bUp.style.display = ""; }
+				else if (canUpscale(img)) { bUp.textContent = "超分"; bUp.title = "用公司服务器的显卡把这张图放大到两倍、补清细节（约 1 分钟）"; bUp.disabled = false; bUp.style.display = ""; }
+				else bUp.style.display = "none";
+			};
+			relabel = (img) => { if (img === target) label(img); };
 			const onOver = (ev) => {
 				const img = ev.target && ev.target.closest ? ev.target.closest("img") : null;
-				if (ev.target === b) { clearTimeout(hideT); return; }
+				if (ev.target && ev.target.closest && ev.target.closest("#company-region-hover")) { clearTimeout(hideT); return; }
 				if (!eligible(img)) return;
 				clearTimeout(hideT);
 				target = img;
-				b.style.display = "block";
+				label(img);
+				bar.style.display = "flex";
 				place(img);
 			};
 			const onOut = (ev) => {
-				if (ev.target !== target && ev.target !== b) return;
+				const inBar = ev.target && ev.target.closest && ev.target.closest("#company-region-hover");
+				if (ev.target !== target && !inBar) return;
 				clearTimeout(hideT);
-				hideT = setTimeout(() => { b.style.display = "none"; target = null; }, 250);
+				hideT = setTimeout(() => { bar.style.display = "none"; target = null; }, 250);
 			};
-			const onScroll = () => { if (target && b.style.display === "block") place(target); };
+			const onScroll = () => { if (target && bar.style.display === "flex") place(target); };
 			b.addEventListener("click", (ev) => {
 				ev.preventDefault();
 				ev.stopPropagation();
 				const img = target;
-				b.style.display = "none";
+				bar.style.display = "none";
 				if (img) openEditor(img);
+			});
+			bUp.addEventListener("click", (ev) => {
+				ev.preventDefault();
+				ev.stopPropagation();
+				const img = target;
+				if (!img) return;
+				if (upState.has(img)) restoreImg(img);
+				else if (!upBusy.get(img)) upscaleImg(img);
+				label(img);
 			});
 			document.addEventListener("mouseover", onOver, true);
 			document.addEventListener("mouseout", onOut, true);
@@ -689,7 +830,8 @@ window.__ModuleLoader__.load({
 				document.removeEventListener("mouseover", onOver, true);
 				document.removeEventListener("mouseout", onOut, true);
 				window.removeEventListener("scroll", onScroll, true);
-				b.remove();
+				relabel = null;
+				bar.remove();
 			};
 		}
 
@@ -701,7 +843,7 @@ window.__ModuleLoader__.load({
 
 		exports.apply = apply;
 		exports.inject = inject;
-		exports.__test = { cropBox, alphaBox, toneGains, featherPx, stemFromPath, RATIOS };
+		exports.__test = { cropBox, alphaBox, toneGains, featherPx, stemFromPath, RATIOS, UP_MAX_SHORT };
 		return module.exports;
 	}
 });

@@ -9,8 +9,10 @@ For each picture, in this order (the user, 2026-12-03: 「入库前的标准 把
   3. watermarks painted out: the text RapidOCR finds in the picture's margins, or anywhere when it reads like a
      watermark (小红书 / 号 / @ / ID / studio …) and is small, is masked and filled in with OpenCV's inpainting;
      big lettering in the middle (a welcome sign) is part of the scene and stays;
-  4. short side under target_short (1080) → upscaled: Real-ESRGAN (realesrgan-ncnn-vulkan) when runtime/library.json
-     names it, otherwise a Lanczos resize, and the note says which;
+  4. short side under target_short (1080) → enlarged at once with a Lanczos resize, so the picture can be used right
+     away, then AI-upscaled (SeedVR2, server/upscale_sr.py, when runtime/upscale.json sets it up) in one batch at the
+     end of the run; the cleaned picture before the enlargement waits in runtime/library-sr/<id>.png meanwhile, and
+     the note says which it got (company-upscale-v1; the user chose SeedVR2 after a side-by-side test, 2026-12-03);
   5. its colours measured (k-means in Lab, five colours and their share);
   6. the site's model (through the gateway) says 户外 / 室内, the area, the materials, a short label, and scores it
      against the company's own taste (runtime/library.json aesthetic_file): a real wedding or a render / AI picture,
@@ -26,15 +28,14 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import library_api as lib  # noqa: E402
+import upscale_sr  # noqa: E402
 
 import numpy as np  # noqa: E402
 import cv2  # noqa: E402
@@ -197,28 +198,29 @@ def repaint(runtime: Path, cfg: dict, rgb: np.ndarray, mask: np.ndarray) -> np.n
 
 
 # ---- 4: size ------------------------------------------------------------------------------------------------------
-def upscale(im: Image.Image, target_short: int, esrgan: str) -> tuple[Image.Image, str]:
+UP_WAIT = "普通放大，等 AI 放大"
+UP_AI = "AI 放大（SeedVR2）"
+UP_PLAIN = "普通放大（这台服务器没装 AI 放大）"
+
+
+def upscale(im: Image.Image, target_short: int) -> tuple[Image.Image, str]:
     w, h = im.size
     short = min(w, h)
     if short >= target_short:
         return im, ""
-    if esrgan and Path(esrgan).is_file():
-        tmp = Path(tempfile.mkdtemp(prefix="lib-sr-"))
-        try:
-            src, dst = tmp / "in.png", tmp / "out.png"
-            im.save(src)
-            r = subprocess.run([esrgan, "-i", str(src), "-o", str(dst), "-n", "realesrgan-x4plus", "-s", "4"],
-                               capture_output=True, timeout=300, cwd=str(Path(esrgan).parent))
-            if r.returncode == 0 and dst.is_file():
-                big = Image.open(dst).convert("RGB")
-                k = target_short / min(big.size)
-                return big.resize((round(big.size[0] * k), round(big.size[1] * k)), Image.LANCZOS), "超分（Real-ESRGAN）"
-        except (OSError, subprocess.SubprocessError):
-            pass
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
     k = target_short / short
-    return im.resize((round(w * k), round(h * k)), Image.LANCZOS), "放大（Lanczos，未装超分）"
+    return im.resize((round(w * k), round(h * k)), Image.LANCZOS), UP_PLAIN
+
+
+def cap_long(im: Image.Image, max_long: int) -> Image.Image:
+    if max(im.size) > max_long:
+        k = max_long / max(im.size)
+        im = im.resize((round(im.size[0] * k), round(im.size[1] * k)), Image.LANCZOS)
+    return im
+
+
+def sr_dir(runtime: Path) -> Path:
+    return Path(runtime) / "library-sr"
 
 
 # ---- 5: colours ---------------------------------------------------------------------------------------------------
@@ -342,12 +344,11 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
                     notes["watermark_how"] = "OpenCV 修补（大水印，可能看得出）"
             notes["watermark"] = words
         im = Image.fromarray(rgb)
-        im, how = upscale(im, int(cfg["target_short"]), str(cfg.get("esrgan") or ""))
+        pre = im
+        im, how = upscale(im, int(cfg["target_short"]))
         if how:
-            notes["upscaled"] = how
-        if max(im.size) > int(cfg["max_long"]):
-            k = int(cfg["max_long"]) / max(im.size)
-            im = im.resize((round(im.size[0] * k), round(im.size[1] * k)), Image.LANCZOS)
+            notes["upscaled"] = UP_WAIT if upscale_sr.config(runtime) else how
+        im = cap_long(im, int(cfg["max_long"]))
         if tags.get("error"):
             status, reason = "pending", "没打上标签：" + tags["error"]
             score = 0
@@ -377,6 +378,9 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
     iid = hashlib.sha1(data).hexdigest()[:16]
     if status == "ok" or status == "pending":
         (root / lib.SUBDIRS["f"] / (iid + ".jpg")).write_bytes(data)
+        if notes.get("upscaled") == UP_WAIT:
+            sr_dir(runtime).mkdir(parents=True, exist_ok=True)
+            pre.save(sr_dir(runtime) / (iid + ".png"))
         try:
             shutil.copyfile(path, root / lib.SUBDIRS["o"] / (iid + Path(path).suffix.lower()))
         except OSError:
@@ -438,7 +442,93 @@ def retry_pending(con, runtime: Path, company: Path, cfg: dict, tax: dict, lock:
     return n
 
 
-def run_once(runtime: Path, company: Path) -> int:
+def sr_pending(con, runtime: Path, company: Path, cfg: dict, lock: Path, batch: int = 40) -> int:
+    """AI-upscale the pictures waiting in runtime/library-sr (cleaned, before the plain enlargement), in batches: the
+    full picture and its thumbnail are replaced, the note says 「AI 放大（SeedVR2）」. One that keeps failing for three
+    days keeps its plain enlargement."""
+    d = sr_dir(runtime)
+    if not d.is_dir():
+        return 0
+    if not upscale_sr.config(runtime):
+        return 0
+    root = lib.lib_root(company)
+    target = int(cfg["target_short"])
+    n = 0
+    tried = set()
+    while True:
+        waiting = [p for p in sorted(d.glob("*.png")) if p.stem not in tried and lib.ID_RE.match(p.stem)][:batch]
+        if not waiting:
+            break
+        lock.touch()
+        outs = [d / (p.stem + ".out.jpg") for p in waiting]
+        oks = upscale_sr.run(runtime, list(zip(waiting, outs)), target, log)
+        for p, out, ok in zip(waiting, outs, oks):
+            tried.add(p.stem)
+            r = con.execute("SELECT notes FROM items WHERE id=?", (p.stem,)).fetchone()
+            if r is None:
+                p.unlink(missing_ok=True)
+                out.unlink(missing_ok=True)
+                continue
+            notes = json.loads(r["notes"] or "{}")
+            if ok:
+                im = cap_long(Image.open(out).convert("RGB"), int(cfg["max_long"]))
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=90, optimize=True)
+                (root / lib.SUBDIRS["f"] / (p.stem + ".jpg")).write_bytes(buf.getvalue())
+                th = im.copy()
+                th.thumbnail((520, 520))
+                th.save(root / lib.SUBDIRS["t"] / (p.stem + ".jpg"), "JPEG", quality=82, optimize=True)
+                notes["upscaled"] = UP_AI
+                con.execute("UPDATE items SET w=?, h=?, notes=?, updated_at=? WHERE id=?",
+                            (im.size[0], im.size[1], json.dumps(notes, ensure_ascii=False), int(time.time()), p.stem))
+                p.unlink(missing_ok=True)
+                n += 1
+            elif time.time() - p.stat().st_mtime > 3 * 86400:
+                notes["upscaled"] = "普通放大（AI 放大没成功）"
+                con.execute("UPDATE items SET notes=? WHERE id=?", (json.dumps(notes, ensure_ascii=False), p.stem))
+                p.unlink(missing_ok=True)
+            out.unlink(missing_ok=True)
+            con.commit()
+        log("SR", sum(oks), "of", len(waiting), "AI-upscaled")
+        if not any(oks):
+            break  # the card or SeedVR2 is not working now: the rest waits for the next run
+    return n
+
+
+def sr_redo(con, runtime: Path, company: Path, cfg: dict) -> int:
+    """The pictures already kept with a plain enlargement wait for AI upscaling too. The cleaned picture before the
+    enlargement is the one as it came in when nothing was painted out, otherwise the kept one sized back down."""
+    root = lib.lib_root(company)
+    target = int(cfg["target_short"])
+    sr_dir(runtime).mkdir(parents=True, exist_ok=True)
+    n = 0
+    for r in con.execute("SELECT id, src_w, src_h, notes FROM items WHERE status IN ('ok','pending')").fetchall():
+        notes = json.loads(r["notes"] or "{}")
+        if min(r["src_w"] or 0, r["src_h"] or 0) >= target or notes.get("upscaled") == UP_AI:
+            continue
+        if notes.get("upscaled") == UP_WAIT and (sr_dir(runtime) / (r["id"] + ".png")).is_file():
+            continue  # already waiting
+        orig = lib.image_file(company, r["id"], "o")
+        full = root / lib.SUBDIRS["f"] / (r["id"] + ".jpg")
+        try:
+            if orig is not None and not notes.get("watermark"):
+                pre = load(str(orig))
+            elif full.is_file():
+                pre = Image.open(full).convert("RGB").resize((int(r["src_w"]), int(r["src_h"])), Image.LANCZOS)
+            else:
+                continue
+        except Exception as e:  # noqa: BLE001
+            log("SR redo unreadable", r["id"], str(e)[:120])
+            continue
+        pre.save(sr_dir(runtime) / (r["id"] + ".png"))
+        notes["upscaled"] = UP_WAIT
+        con.execute("UPDATE items SET notes=? WHERE id=?", (json.dumps(notes, ensure_ascii=False), r["id"]))
+        n += 1
+    con.commit()
+    return n
+
+
+def run_once(runtime: Path, company: Path, redo: bool = False) -> int:
     q = lib.queue_dir(runtime)
     done = q / "done"
     done.mkdir(parents=True, exist_ok=True)
@@ -478,6 +568,9 @@ def run_once(runtime: Path, company: Path) -> int:
             (done / src.name).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
             jp.unlink(missing_ok=True)
         n += retry_pending(con, runtime, company, cfg, tax, lock)
+        if redo:
+            log("SR redo", sr_redo(con, runtime, company, cfg), "pictures waiting")
+        sr_pending(con, runtime, company, cfg, lock)
     finally:
         con.close()
         lock.unlink(missing_ok=True)
@@ -489,5 +582,6 @@ if __name__ == "__main__":
     ap.add_argument("--runtime", required=True)
     ap.add_argument("--company", required=True)
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--sr-redo", action="store_true", help="also AI-upscale the pictures kept with a plain enlargement")
     a = ap.parse_args()
-    log("LIBRARY_INGEST_DONE", run_once(Path(a.runtime), Path(a.company)))
+    log("LIBRARY_INGEST_DONE", run_once(Path(a.runtime), Path(a.company), a.sr_redo))

@@ -9680,7 +9680,7 @@ window.__ModuleLoader__.load({
 				});
 			}, function () { return { ok: false, error: "这台电脑连不上公司服务器。" }; });
 		}
-		function libImg(id, size) { return "/company/library/img?id=" + encodeURIComponent(id) + "&s=" + (size === "f" ? "f" : "t"); }
+		function libImg(id, size) { return "/company/library/img?id=" + encodeURIComponent(id) + "&s=" + (size === "f" || size === "o" ? size : "t"); }
 		const LIB_CSS = [
 			".tl-root { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; background: " + T.base + "; color: " + T.label + "; font-family: " + FONT + "; font-size: 13px; }",
 			".tl-bar { flex: none; padding: 10px 16px 6px; border-bottom: 0.5px solid " + T.border1 + "; display: flex; flex-direction: column; gap: 7px; }",
@@ -9726,6 +9726,9 @@ window.__ModuleLoader__.load({
 			const [list, setList] = React.useState(null);
 			const [err, setErr] = React.useState("");
 			const [sel, setSel] = React.useState(null);
+			// company-upscale-v1: 「看原图」 — the picture as it came in, next to the AI-upscaled one the library keeps.
+			const [orig, setOrig] = React.useState(false);
+			React.useEffect(function () { setOrig(false); }, [sel && sel.id]);
 			const [queue, setQueue] = React.useState(null);
 			const seq = React.useRef(0);
 			const tax = (facets && facets.taxonomy) || { scenes: [], zones: {}, materials: [], colors: [] };
@@ -9823,12 +9826,16 @@ window.__ModuleLoader__.load({
 				const zs = tax.zones[sel.scene] || [];
 				view = h("div", { className: "tl-view", onClick: function (e) { if (e.target === e.currentTarget) setSel(null); } },
 					h("div", { style: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 20, minWidth: 0 }, onClick: function () { setSel(null); } },
-						h("img", { src: libImg(sel.id, "f"), alt: sel.label || "" })),
+						h("img", { src: libImg(sel.id, orig ? "o" : "f"), alt: sel.label || "" })),
 					h("div", { className: "tl-side" },
 						h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
 							h("b", null, sel.label || "（没有标签）"), h("button", { className: "tl-btn", onClick: function () { setSel(null); } }, "关闭")),
 						h("div", { className: "tl-note" }, "评分 " + sel.score + (sel.status !== "ok" ? " · " + (sel.reason || sel.status) : "") + " · " + sel.w + "×" + sel.h +
 							(sel.notes && sel.notes.watermark ? " · 已去水印" : "") + (sel.notes && sel.notes.upscaled ? " · " + sel.notes.upscaled : "")),
+						sel.notes && /^AI 放大/.test(String(sel.notes.upscaled || "")) ? h("div", { className: "tl-row" },
+							h("span", { className: "tl-chip on", title: "这张图原来像素不够，服务器用 AI 放大过：远看更清楚，细看小花、纹理可能被重画过" }, "AI 放大"),
+							h("button", { className: "tl-btn", onClick: function () { setOrig(!orig); } }, orig ? "看放大后的" : "看原图"),
+							orig ? h("span", { className: "tl-note" }, (sel.src_w || "") + (sel.src_w ? "×" + sel.src_h : "") + " 原图") : null) : null,
 						h("label", { className: "tl-note" }, "场景 ",
 							h("select", { className: "tl-btn", value: sel.scene, onChange: function (e) { retag(sel.id, { scene: e.target.value, zone: "" }); } },
 								h("option", { value: "" }, "—"), tax.scenes.map(function (s) { return h("option", { key: s, value: s }, s); }))),

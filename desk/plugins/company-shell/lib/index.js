@@ -3040,6 +3040,30 @@ export async function libraryCall(route, body, call = companyExtCall) {
 	return { status: out.status || 200, value: out.value };
 }
 
+// company-upscale-v1: the 超分 button on any picture in this desk asks the site's graphics card (company_ext pack
+// "upscale": /config, /run with the picture, /status of a job), as this person.
+export async function upscaleCall(route, body, call = companyExtCall) {
+	const r = String(route || "");
+	if (!/^\/(config|run|status)$/.test(r)) return { status: 400, value: { ok: false, error: "route" } };
+	let out = null;
+	try {
+		out = await call({ pack: "upscale", route: r, body: body && typeof body === "object" ? body : {} });
+	} catch {
+		out = null;
+	}
+	if (!out) return { status: 502, value: { ok: false, error: "这台电脑连不上公司服务器。" } };
+	if (out.value === undefined) return { status: 502, value: { ok: false, error: String(out.error || "公司服务器没有回答。") } };
+	return { status: out.status || 200, value: out.value };
+}
+
+// The name an upscaled copy is saved under in artifacts/: the picture's own name (letters, digits, - and _ only, so
+// never a path), -sr- and the time.
+export function upscaleSaveName(name, now = new Date()) {
+	const stem = String(name || "").split(/[\\/]/).pop().replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "image";
+	const t = now.toISOString().replace(/\.\d+Z$/, "").replace(/:/g, "-");
+	return stem + "-sr-" + t + ".jpg";
+}
+
 export async function mailCall(route, body, call = companyExtCall) {
 	const r = String(route || "");
 	if (!/^\/[a-z_]{2,30}$/.test(r)) return { status: 400, value: { ok: false, error: "route" } };
@@ -3633,7 +3657,8 @@ export function apply(ctx) {
 		}),
 	);
 	// company-library-v1: the 素材库 page's calls to the site's library (company_ext pack "library", this person's token),
-	// and its pictures (GET, ?id=<16 hex>&s=t|f). Only for the desk page: a header (calls) or this desk's own origin.
+	// and its pictures (GET, ?id=<16 hex>&s=t|f|o, o the picture as it came in). Only for the desk page: a header (calls)
+	// or this desk's own origin.
 	ctx.effect(() =>
 		web.register({
 			kind: "exact",
@@ -3661,7 +3686,7 @@ export function apply(ctx) {
 			handler: async (req, res) => {
 				const q = new URL(req.url || "/", "http://x").searchParams;
 				const id = String(q.get("id") || "");
-				const size = q.get("s") === "f" ? "f" : "t";
+				const size = q.get("s") === "f" ? "f" : q.get("s") === "o" ? "o" : "t";
 				if (!/^[0-9a-f]{16}$/.test(id) || String(req.method || "").toUpperCase() !== "GET") {
 					res.writeHead(400, { "content-type": "text/plain" });
 					res.end("bad");
@@ -3674,6 +3699,87 @@ export function apply(ctx) {
 					"cache-control": isImg ? "private, max-age=86400" : "no-store",
 				});
 				res.end(isImg ? out.body : "");
+			},
+		}),
+	);
+	// company-upscale-v1: the 超分 button (company-grok-media's picture bar): calls to the site's graphics card with a
+	// header a page elsewhere cannot send here without asking first, the upscaled picture (GET ?job=<16 hex>), and a
+	// copy saved into this desk's artifacts/ so the agent can be pointed at it.
+	const UPSCALE_MAX = 24 * 1024 * 1024;
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/upscale/call",
+			handler: async (req, res) => {
+				const ok = req.headers["x-tdh-upscale"] === "1" && String(req.method || "").toUpperCase() === "POST";
+				let status = 403;
+				let out = { ok: false, error: "header" };
+				if (ok) {
+					const raw = await collect(req);
+					let j = null;
+					if (raw.length <= UPSCALE_MAX) {
+						try { j = JSON.parse(raw.toString("utf8") || "{}"); } catch { j = null; }
+					}
+					if (j == null) {
+						status = raw.length > UPSCALE_MAX ? 413 : 400;
+						out = { ok: false, error: raw.length > UPSCALE_MAX ? "图片太大" : "bad-json" };
+					} else {
+						const r = await upscaleCall(j.route, j.body);
+						status = r.status;
+						out = r.value;
+					}
+				}
+				res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+				res.end(JSON.stringify(out));
+			},
+		}),
+	);
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/upscale/img",
+			handler: async (req, res) => {
+				const job = String(new URL(req.url || "/", "http://x").searchParams.get("job") || "");
+				if (!/^[0-9a-f]{16}$/.test(job) || String(req.method || "").toUpperCase() !== "GET") {
+					res.writeHead(400, { "content-type": "text/plain" });
+					res.end("bad");
+					return;
+				}
+				const out = await proxyCompany("/company/ext/upscale/img/" + job, "GET", null);
+				const isImg = out.status === 200 && /^image\//.test(out.contentType);
+				res.writeHead(isImg ? 200 : out.status === 200 ? 502 : out.status, {
+					"content-type": isImg ? out.contentType : "text/plain",
+					"cache-control": isImg ? "private, max-age=86400" : "no-store",
+				});
+				res.end(isImg ? out.body : "");
+			},
+		}),
+	);
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/upscale/save",
+			handler: async (req, res) => {
+				const send = (code, body) => {
+					res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+					res.end(JSON.stringify(body));
+				};
+				if (req.headers["x-tdh-upscale"] !== "1" || String(req.method || "").toUpperCase() !== "POST") return send(403, { ok: false, error: "header" });
+				let j = {};
+				try { j = JSON.parse((await collect(req)).slice(0, 4096).toString("utf8") || "{}"); } catch { j = {}; }
+				const job = String(j.job || "");
+				if (!/^[0-9a-f]{16}$/.test(job)) return send(400, { ok: false, error: "job" });
+				const out = await proxyCompany("/company/ext/upscale/img/" + job, "GET", null);
+				if (out.status !== 200 || !/^image\//.test(out.contentType)) return send(out.status === 200 ? 502 : out.status, { ok: false, error: "没取到放大后的图" });
+				try {
+					const dir = path.join(process.cwd(), "artifacts");
+					mkdirSync(dir, { recursive: true });
+					const abs = path.join(dir, upscaleSaveName(j.name));
+					writeFileSync(abs, out.body);
+					return send(200, { ok: true, path: abs });
+				} catch (e) {
+					return send(500, { ok: false, error: String((e && e.message) || e).slice(0, 200) });
+				}
 			},
 		}),
 	);
