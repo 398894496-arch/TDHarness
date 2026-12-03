@@ -95,6 +95,20 @@ def main():
     check(Image.open(tmp / "b.out.png").format == "PNG", "png out")
     check(not (rt / "gpu.lock").exists() and not any((rt / "upscale-work").iterdir()), "lock released, work dir cleaned")
 
+    # The picture's size from its header only (people-api's Python has no Pillow at BIGDAY).
+    for fmt, ext, kw in (("PNG", ".png", {}), ("JPEG", ".jpg", {}), ("JPEG", ".jpg", {"progressive": True}), ("WEBP", ".webp", {}),
+                         ("WEBP", ".webp", {"lossless": True}), ("BMP", ".bmp", {})):
+        buf = io.BytesIO()
+        picture(333, 517).save(buf, fmt, **kw)
+        check(up.image_size(buf.getvalue()) == (ext, 333, 517), "header size: %s %s" % (fmt, kw))
+    check(up.image_size(b"GIF89a....") is None and up.image_size(b"") is None, "other files: none")
+    import subprocess
+    code = ("import sys; sys.modules['PIL'] = None; sys.path.insert(0, %r); import upscale_sr as u; from pathlib import Path; "
+            "st, out = u.handle('run', {'image': %r}, {'login': 'amy'}, Path(%r)); print(st, out.get('ok'), out.get('error', ''))"
+            % (str(ROOT / "server"), b64png(picture(300, 200)), str(rt)))
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    check(r.stdout.startswith("200 True"), "queued without Pillow in the people service: %s %s" % (r.stdout, r.stderr[-300:]))
+
     # The button: refused pictures.
     amy = {"login": "amy", "role": "employee"}
     st, out = up.handle("run", {"image": "data:image/png;base64,bm90IGFuIGltYWdl"}, amy, rt)

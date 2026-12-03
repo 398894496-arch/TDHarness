@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import argparse
 import base64
-import io
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -32,6 +32,48 @@ DEFAULT_FLAGS = ["--dit_offload_device", "cpu", "--vae_offload_device", "cpu", "
 MAX_IN_SIDE = 4096          # a picture sent to the button: longest side
 MAX_IN_BYTES = 16 * 1024 * 1024
 KEEP_SECONDS = 2 * 86400    # the button's pictures stay this long on the server
+
+
+def image_size(raw: bytes) -> tuple | None:
+    """(extension, width, height) from a PNG / JPEG / WebP / BMP file's header, or None. people-api runs on a Python
+    without Pillow (BIGDAY: the system Python 3.12), so the button's picture is checked here by its header only; the
+    queue's worker (the OCR venv, with Pillow) opens it."""
+    try:
+        if raw[:8] == b"\x89PNG\r\n\x1a\n" and raw[12:16] == b"IHDR":
+            w, h = struct.unpack(">II", raw[16:24])
+            return ".png", w, h
+        if raw[:2] == b"\xff\xd8":
+            i = 2
+            while i + 9 < len(raw):
+                if raw[i] != 0xFF:
+                    i += 1
+                    continue
+                m = raw[i + 1]
+                if m in (0xD8, 0x01, 0xFF) or 0xD0 <= m <= 0xD7:
+                    i += 2 if m != 0xFF else 1
+                    continue
+                n = struct.unpack(">H", raw[i + 2:i + 4])[0]
+                if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                    h, w = struct.unpack(">HH", raw[i + 5:i + 9])
+                    return ".jpg", w, h
+                i += 2 + n
+            return None
+        if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            kind = raw[12:16]
+            if kind == b"VP8 ":
+                return ".webp", struct.unpack("<H", raw[26:28])[0] & 0x3FFF, struct.unpack("<H", raw[28:30])[0] & 0x3FFF
+            if kind == b"VP8L":
+                bits = int.from_bytes(raw[21:25], "little")
+                return ".webp", (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+            if kind == b"VP8X":
+                return ".webp", 1 + int.from_bytes(raw[24:27], "little"), 1 + int.from_bytes(raw[27:30], "little")
+            return None
+        if raw[:2] == b"BM":
+            w, h = struct.unpack("<ii", raw[18:26])
+            return ".bmp", w, abs(h)
+    except (struct.error, IndexError):
+        return None
+    return None
 
 
 def config(runtime: Path) -> dict | None:
@@ -91,7 +133,7 @@ def run(runtime: Path, items: list, short: int, log=print) -> list:
     cfg = config(runtime)
     if not cfg or not items:
         return [False] * len(items)
-    from PIL import Image
+    from PIL import Image, ImageOps
     work = Path(runtime) / "upscale-work" / uuid.uuid4().hex[:12]
     src_dir, out_dir = work / "in", work / "out"
     src_dir.mkdir(parents=True)
@@ -100,7 +142,7 @@ def run(runtime: Path, items: list, short: int, log=print) -> list:
     for i, (src, _dst) in enumerate(items):
         name = "%03d.png" % i
         try:
-            Image.open(src).convert("RGB").save(src_dir / name)
+            ImageOps.exif_transpose(Image.open(src)).convert("RGB").save(src_dir / name)
             names.append(name)
         except Exception as e:  # noqa: BLE001 - an unreadable picture fails alone
             log("SR unreadable", src, str(e)[:120])
@@ -202,13 +244,10 @@ def enqueue(runtime: Path, image: str, login: str) -> tuple:
         return 400, {"ok": False, "error": "没收到图片"}
     if len(raw) > MAX_IN_BYTES:
         return 400, {"ok": False, "error": "图片太大（16 MB 以内）"}
-    from PIL import Image
-    try:
-        im = Image.open(io.BytesIO(raw))
-        im.load()
-    except Exception:  # noqa: BLE001
-        return 400, {"ok": False, "error": "读不了这张图"}
-    w, h = im.size
+    got = image_size(raw)
+    if not got or min(got[1], got[2]) < 1:
+        return 400, {"ok": False, "error": "读不了这张图（只收 PNG、JPEG、WebP、BMP）"}
+    ext, w, h = got
     if max(w, h) > MAX_IN_SIDE:
         return 400, {"ok": False, "error": "这张图已经很大了（最长边超过 %d）" % MAX_IN_SIDE}
     t = target_for(w, h, cfg["max_short"])
@@ -218,9 +257,9 @@ def enqueue(runtime: Path, image: str, login: str) -> tuple:
     q = qdir(runtime)
     q.mkdir(parents=True, exist_ok=True)
     job = uuid.uuid4().hex[:JOB_RE_LEN]
-    im.convert("RGB").save(q / (job + ".png"))
+    (q / (job + ".in" + ext)).write_bytes(raw)
     ahead = sum(1 for p in q.glob("*.json") if _read(p).get("state") in ("queued", "running"))
-    _write(q / (job + ".json"), {"job": job, "login": login, "w": w, "h": h, "short": t,
+    _write(q / (job + ".json"), {"job": job, "login": login, "w": w, "h": h, "short": t, "src": job + ".in" + ext,
                                  "to_w": round(w * k), "to_h": round(h * k), "state": "queued", "at": int(time.time())})
     started = start_worker(runtime)
     return 200, {"ok": True, "job": job, "w": w, "h": h, "to_w": round(w * k), "to_h": round(h * k),
@@ -252,6 +291,13 @@ def image_file(runtime: Path, job: str, login: str, admin: bool = False) -> Path
 
 
 def handle(route: str, payload: dict, row: dict, runtime: Path) -> tuple:
+    try:
+        return _handle(route, payload, row, runtime)
+    except Exception as e:  # noqa: BLE001 - an answer, not a dropped connection
+        return 500, {"ok": False, "error": "放大服务出错：" + str(e)[:200]}
+
+
+def _handle(route: str, payload: dict, row: dict, runtime: Path) -> tuple:
     login = str(row.get("login") or "")
     admin = str(row.get("role") or "") in ("admin", "director")
     p = payload if isinstance(payload, dict) else {}
@@ -314,7 +360,7 @@ def run_queue(runtime: Path) -> int:
                 d["state"] = "running"
                 _write(p, d)
             lock.touch()
-            oks = run(runtime, [(q / (d["job"] + ".png"), q / (d["job"] + ".out.jpg")) for _p, d in group], short)
+            oks = run(runtime, [(q / d.get("src", d["job"] + ".png"), q / (d["job"] + ".out.jpg")) for _p, d in group], short)
             for (p, d), ok in zip(group, oks):
                 d["state"] = "done" if ok else "failed"
                 if not ok:
