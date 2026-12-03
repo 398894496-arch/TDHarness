@@ -74,7 +74,7 @@ CUSTOM = {"lead": [k for k, *_ in we.FIELDS["Lead"]], "opp": [k for k, *_ in we.
           "item": [k for k, *_ in we.FIELDS["Item"]]}
 DOCTYPE = {"lead": "Lead", "opp": "Opportunity", "item": "Item"}
 PEOPLE_KEYS = ("followers", "receptionist")
-CONTACT_KEYS = ("phone",)
+CONTACT_KEYS = ("phone", "groom_phone", "bride_phone", "other_contact")
 NUM_KEYS = {"contacts", "qty", "price", "use_price", "length", "width", "height", "tables_n"}
 CHECK_KEYS = {"consumable", "listed", "pinned"}
 DT_KEYS = {"next_contact", "last_contact", "visit_at", "added_at", "converted_at", "lost_at"}
@@ -83,15 +83,18 @@ DATE_KEYS = {"event_date"}
 EDIT = {
     "lead": {"customer", "phone", "kind", "source", "next_contact", "note", "tables", "budget", "source_note", "last_note", "visit"},
     "opp": {"title", "tags", "category", "event_date", "slot", "venue", "next_contact", "visit_at", "customer", "phone", "kind",
-            "budget", "source", "source_note", "note"},
+            "budget", "source", "source_note", "note", "hall", "groom", "groom_phone", "bride", "bride_phone", "planner", "tables",
+            "scene", "groom_job", "bride_job", "other_contact", "guests_note"},
     "item": {"item_name", "group", "cat2", "qty", "unit", "price", "use_price", "consumable", "listed", "length", "width", "height",
              "size_unit", "spec", "tags", "note", "pinned", "color", "path", "disabled"},
 }
 ADMIN_EDIT = {"lead": {"followers", "state"}, "opp": {"followers", "receptionist", "state"}, "item": set()}
 ORDER_EXT = ("tags", "slot", "hall", "kind", "budget", "source", "source_note", "legacy_status", "service", "owner", "posts",
              "added_by", "added_at", "store", "city", "planner_note", "tables", "last_follow", "next_follow", "talks",
-             "converted_at", "lost_at", "lost_reason", "signed_at", "opportunity")
-ORDER_EDIT = {"tags", "slot", "hall", "kind", "budget", "source", "source_note", "planner_note", "tables", "next_follow"}
+             "converted_at", "lost_at", "lost_reason", "signed_at", "opportunity", "scene", "groom_job", "bride_job", "other_contact",
+             "guests_note")
+ORDER_EDIT = {"tags", "slot", "hall", "kind", "budget", "source", "source_note", "planner_note", "tables", "next_follow", "scene",
+              "groom_job", "bride_job", "other_contact", "guests_note"}
 CASE_KEYS = ("title", "kind", "hotel", "price", "price_note", "description", "venue_note", "tags", "colors", "story", "published")
 
 
@@ -407,7 +410,16 @@ def _filtered(ctx: dict, kind: str, p: dict) -> tuple:
             out = [r for r in out if str(p[k]) in str(r.get(k) or "")]
     if p.get("follower"):
         out = [r for r in out if str(p["follower"]) in _logins(r.get("followers"))]
-    date_key = "event_date" if kind == "opp" else "added_at"
+    if p.get("venue"):
+        out = [r for r in out if str(p["venue"]) in str(r.get("venue") or "")]
+    if p.get("receptionist"):
+        out = [r for r in out if str(p["receptionist"]) in _logins(r.get("receptionist"))]
+    if p.get("added_by"):
+        out = [r for r in out if str(r.get("added_by") or "") == str(p["added_by"])]
+    if p.get("budget"):
+        out = [r for r in out if str(p["budget"]) in str(r.get("budget") or "")]
+    date_keys = ("event_date", "added_at", "converted_at", "last_contact", "next_contact", "lost_at", "visit_at")
+    date_key = str(p.get("date_by") or "") if str(p.get("date_by") or "") in date_keys else ("event_date" if kind == "opp" else "added_at")
     if p.get("from"):
         out = [r for r in out if (_as_day(r.get(date_key)) or date.min) >= (_as_day(p["from"]) or date.min)]
     if p.get("to"):
@@ -417,9 +429,9 @@ def _filtered(ctx: dict, kind: str, p: dict) -> tuple:
         keys = ("customer", "phone", "venue", "title", "note", "source_note", "followers_text")
         out = [r for r in out if any(q in str(r.get(k) or "").lower() for k in keys)
                or q in _names(ctx["people"], _logins(r.get("followers"))).lower()]
-    counts = [{"id": x.get("id"), "label": x.get("label"), "warn": bool(x.get("warn")), "group": x.get("group") or "",
+    counts = [{"id": x.get("id"), "label": x.get("label"), "warn": bool(x.get("warn")), "group": x.get("group") or "", "dot": x.get("dot") or "",
                "count": sum(1 for r in mine if matches(cfg, kind, r, x.get("where"), me, now))} for x in presets]
-    pending = [{"label": x.get("label"), "count": sum(1 for r in mine if matches(cfg, kind, r, x.get("where"), me, now))}
+    pending = [{"label": x.get("label"), "preset": x.get("preset") or "", "count": sum(1 for r in mine if matches(cfg, kind, r, x.get("where"), me, now))}
                for x in cfg.get(kind + "_pending") or []]
     return out, counts, pending, (pre or {}).get("label") or (presets[0].get("label") if presets else "")
 
@@ -445,18 +457,19 @@ def r_config(ctx, p):
     cfg, row = ctx["cfg"], ctx["row"]
     keep = ("title", "tab", "cases_tab", "menus", "sales_tabs", "cases_tabs", "labels", "opp_states", "lead_states", "visited", "kinds",
             "sources", "slots", "tags", "lost_reasons", "opp_columns", "lead_columns", "order_columns", "item_colors", "case_kinds",
-            "case_tags", "case_colors")
+            "case_tags", "case_colors", "note_types", "scenes", "budgets")
     out = {k: cfg.get(k) for k in keep if k in cfg}
     out.update(ok=True, me={"login": row.get("login"), "name": row.get("name") or row.get("login"), "admin": _admin(row)},
                erp=ctx.get("erp") is not None, schedule=bool(ctx.get("scfg")),
-               presets={k: [{"id": x.get("id"), "label": x.get("label"), "warn": bool(x.get("warn")), "group": x.get("group") or ""}
+               presets={k: [{"id": x.get("id"), "label": x.get("label"), "warn": bool(x.get("warn")), "group": x.get("group") or "", "dot": x.get("dot") or ""}
                             for x in cfg.get(k + "_presets") or []] for k in ("opp", "lead")},
                page_sizes=list(PAGE_SIZES))
     if ctx.get("scfg"):
         sc = ctx["scfg"]
         out["stages"] = [{"id": s["id"], "name": s["name"]} for s in sc["stages"]]
+        out["roles"] = sc.get("roles") or []
         out["noun"] = sc.get("noun") or ""
-    out["people"] = [{"login": k, "name": str(v.get("name") or k)} for k, v in sorted(ctx["people"].items())
+    out["people"] = [{"login": k, "name": str(v.get("name") or k), "admin": str(v.get("role") or "") == "admin"} for k, v in sorted(ctx["people"].items())
                      if (v.get("status") or "active") == "active"]
     return out
 
@@ -524,10 +537,16 @@ def r_home(ctx, p):
             chips["plans_today"] = sum(1 for r in open_ if (_as_day(r.get("next_contact")) == today))
             days = 30 if str(p.get("days") or "") == "30" else 7
             since = now - timedelta(days=days)
-            won = [r for r in opps if r.get("state") == st.get("won") and (_as_dt(r.get("converted_at")) or datetime.min) >= since]
+            until = None
+            if p.get("from"):
+                since = _as_dt(p["from"]) or since
+                until = (_as_dt(p.get("to")) or now) + timedelta(days=1)
+                days = 0
+            within = lambda v: since <= (_as_dt(v) or datetime.min) and (until is None or (_as_dt(v) or datetime.min) < until)
+            won = [r for r in opps if r.get("state") == st.get("won") and within(r.get("converted_at"))]
             visited_word = str(cfg.get("visited") or "")
             period = {"days": days, "visits": None, "signed": len(won), "received": sum(
-                1 for r in opps if r.get("category") == visited_word and (_as_dt(r.get("visit_at") or r.get("last_contact")) or datetime.min) >= since),
+                1 for r in opps if r.get("category") == visited_word and within(r.get("visit_at") or r.get("last_contact"))),
                 "amount": None}
             chips["notes_today"] = _comments_today(ctx, today)
             items = sorted(rows(ctx, "item"), key=lambda r: str(r.get("added_on") or ""), reverse=True)
@@ -554,13 +573,22 @@ def _comments_today(ctx: dict, today: date) -> int:
 def _list(ctx, p, kind):
     out, counts, pending, title = _filtered(ctx, kind, p)
     page_rows, page, size = _page(p, out, "next_contact" if kind == "opp" else "added_at")
-    summary = {"state": {}, "source": {}}
+    visited_word = str(ctx["cfg"].get("visited") or "")
+    summary = {"budget": {}, "kind": {}, "state": {}, "source": {}, "visited": {}, "tags": {}}
     for r in out:
-        for k in ("state", "source"):
+        for k in ("budget", "kind", "state", "source"):
             v = str(r.get(k) or "")
             summary[k][v] = summary[k].get(v, 0) + 1
+        v = "已到店" if visited_word and r.get("category") == visited_word else "未到店"
+        summary["visited"][v] = summary["visited"].get(v, 0) + 1
+        for t in [x for x in re.split(r"[,，、]", str(r.get("tags") or "")) if x.strip()] or [""]:
+            summary["tags"][t.strip()] = summary["tags"].get(t.strip(), 0) + 1
+    totals = {"count": len(out), "budget": sum(money(r.get("budget")) for r in out),
+              "contacts": sum(int(float(r.get("contacts") or 0)) for r in out)}
+    if p.get("all"):
+        page_rows, page, size = out[:2000], 1, len(out[:2000]) or 1
     return {"ok": True, "total": len(out), "page": page, "size": size, "rows": [_view(ctx, kind, r) for r in page_rows],
-            "presets": counts, "pending": pending, "title": title, "summary": summary}
+            "presets": counts, "pending": pending, "title": title, "summary": summary, "totals": totals}
 
 
 def r_opp_list(ctx, p):
@@ -594,7 +622,10 @@ def _comments(ctx, kind, name) -> list:
         text = re.sub(r"<[^>]+>", "", str(c.get("content") or ""))
         m = re.match(r"^\[([a-z0-9._-]{1,64})\]\s*", text)
         who = m.group(1) if m else ""
-        out.append({"at": c.get("creation"), "who": who, "who_name": _names(ctx["people"], [who]) if who else "", "text": text[m.end():] if m else text})
+        body = text[m.end():] if m else text
+        t = re.match(r"^【([^】]{1,80})】", body)
+        out.append({"at": c.get("creation"), "who": who, "who_name": _names(ctx["people"], [who]) if who else "",
+                    "types": t.group(1).split("、") if t else [], "text": body[t.end():] if t else body})
     return out
 
 
@@ -666,7 +697,9 @@ def r_opp_save(ctx, p):
         _write(ctx, "opp", r["name"], f)
         _audit(ctx, "update", "opp", r["name"], f.keys())
         return r_opp_get(ctx, {"name": r["name"]})
-    if not any(f.get(k) for k in ("customer", "venue", "event_date", "phone")):
+    if not f.get("customer") and (f.get("groom") or f.get("bride")):
+        f["customer"] = "&".join(x for x in (f.get("groom"), f.get("bride")) if x)
+    if not any(f.get(k) for k in ("customer", "venue", "event_date", "phone", "groom_phone", "bride_phone")):
         raise Refused("至少写上%s、%s或%s。" % (label(cfg, "opp", "customer", "客户"), label(cfg, "opp", "event_date", "日期"), label(cfg, "opp", "venue", "地点")))
     party = _write(ctx, "lead", "", {"customer": f.get("customer") or f.get("venue") or f.get("event_date") or "—", "list": "party",
                                      "phone": f.get("phone") or None, "added_by": me, "added_at": now.strftime("%Y-%m-%d %H:%M:%S")})
@@ -724,9 +757,10 @@ def _follow(ctx, p, kind):
     note = str(p.get("note") or "").strip()[:2000]
     if not note:
         raise Refused("写一句这次沟通的内容。")
+    types = [str(t).strip()[:12] for t in (p.get("types") if isinstance(p.get("types"), list) else []) if str(t).strip()][:6]
     try:
         _erp(ctx).insert("Comment", {"comment_type": "Comment", "reference_doctype": DOCTYPE[kind], "reference_name": r["name"],
-                                     "content": "[%s] %s" % (row["login"], note)})
+                                     "content": "[%s] %s%s" % (row["login"], "【%s】" % "、".join(types) if types else "", note)})
     except we.ErpError as exc:
         raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status)) from None
     ch = {"contacts": int(float(r.get("contacts") or 0)) + 1, "last_contact": now.strftime("%Y-%m-%d %H:%M:%S")}
@@ -887,10 +921,11 @@ def r_order_list(ctx, p):
         views = [v for v in views if v["exec"] == p["exec"]]
     if p.get("tag"):
         views = [v for v in views if str(p["tag"]) in str(v["ext"].get("tags") or "")]
+    dkey = (lambda v: str(v["ext"].get("added_at") or v["created_at"] or "")[:10]) if p.get("date_by") == "added" else (lambda v: v["date"] or "")
     if p.get("from"):
-        views = [v for v in views if (v["date"] or "") >= str(p["from"])]
+        views = [v for v in views if dkey(v) >= str(p["from"])]
     if p.get("to"):
-        views = [v for v in views if (v["date"] or "9999") <= str(p["to"])]
+        views = [v for v in views if (dkey(v) or "9999") <= str(p["to"])]
     if p.get("mine"):
         views = [v for v in views if v["mine"]]
     q = str(p.get("q") or "").strip().lower()
@@ -901,6 +936,8 @@ def r_order_list(ctx, p):
     size = int(p.get("size") or 15)
     size = size if size in PAGE_SIZES else 15
     page = max(1, int(p.get("page") or 1))
+    if p.get("all"):
+        page, size = 1, max(1, min(len(views), 2000))
     return {"ok": True, "total": len(views), "page": page, "size": size, "rows": views[(page - 1) * size: page * size],
             "stages": stages, "counts": counts}
 
@@ -970,6 +1007,76 @@ def r_order_save(ctx, p):
     return r_order_get(ctx, {"id": p.get("id")})
 
 
+def r_order_create(ctx, p):
+    """新增订单: a booking in 档期's store (signed), with the order's own fields kept beside it."""
+    sc, row, now = _scfg(ctx), ctx["row"], _now(ctx)
+    f = p.get("fields") if isinstance(p.get("fields"), dict) else {}
+    day = _as_day(f.get("date"))
+    if not day:
+        raise Refused("写上%s。" % label(ctx["cfg"], "order", "date", "日期"))
+    keys = {x["key"] for x in sc["fields"]}
+    fields = {}
+    for k in ("bride", "groom"):
+        if k in keys and str(f.get(k) or "").strip():
+            fields[k] = str(f[k]).strip()[:schedule_api.FIELD_MAX]
+    if not any(fields.get(k) for k in sc["title"]) and str(f.get("customer") or "").strip():
+        fields[sc["title"][0]] = str(f["customer"]).strip()[:schedule_api.FIELD_MAX]
+    where = str(sc.get("where") or "")
+    if where and str(f.get("venue") or "").strip():
+        fields[where] = str(f["venue"]).strip()[:schedule_api.FIELD_MAX]
+    phones = " / ".join(x for x in (" ".join(str(f.get(a) or "").strip() for a in pair).strip()
+                                    for pair in (("groom", "groom_phone"), ("bride", "bride_phone"))) if any(ch.isdigit() for ch in x))
+    if phones and "phone" in keys:
+        fields["phone"] = phones[:schedule_api.FIELD_MAX]
+    if str(f.get("tables") or "").strip() and "guests" in keys:
+        fields["guests"] = str(f["tables"]).strip()[:schedule_api.FIELD_MAX]
+    body = {"date": day.isoformat(), "fields": fields, "signed": True}
+    status, res, sctx = schedule_api.handle("create", body, row, ctx["people"], ctx["runtime"], ctx.get("company"), today=_today(ctx))
+    if status != 200:
+        raise Refused(res.get("error") or "订单没建成。", status)
+    bid = res["booking"]["id"]
+    ctx["folders_changed"] = bool(sctx.get("folders_changed"))
+    ext = {k: f.get(k) for k in ("kind", "slot", "hall", "budget", "source", "source_note", "tables", "scene", "groom_job", "bride_job",
+                                 "other_contact", "guests_note") if str(f.get(k) or "").strip()}
+    if str(f.get("planner") or "").strip():
+        ext["planner_note"] = f["planner"]
+    ext.update(added_by=row["login"], added_at=now.strftime("%Y-%m-%d %H:%M"))
+    _order_ext(ctx, bid, ext, quiet=True)
+    _audit(ctx, "create", "order", bid, list(ext.keys()) + list(fields.keys()))
+    return r_order_get(ctx, {"id": bid})
+
+
+def r_order_stats(ctx, p):
+    """订单统计: the bookings this person sees, by step (going ones, late or not), kind, source, person, year."""
+    sc = _scfg(ctx)
+    today = _today(ctx)
+    views = [_order_view(ctx, b) for b in _bookings(ctx)]
+    if str(p.get("service") or "on") == "on":
+        views = [v for v in views if not v["archived"]]
+    elif p.get("service") == "lost":
+        views = [v for v in views if v["archived"]]
+    if p.get("from"):
+        views = [v for v in views if (v["date"] or "") >= str(p["from"])]
+    if p.get("to"):
+        views = [v for v in views if (v["date"] or "9999") <= str(p["to"])]
+
+    def count(vals):
+        out: dict = {}
+        for v in vals:
+            out[v or "（未填）"] = out.get(v or "（未填）", 0) + 1
+        return [{"name": k, "count": n} for k, n in sorted(out.items(), key=lambda x: -x[1])]
+    going = [v for v in views if not v["complete"] and not v["archived"]]
+    by_stage = [{"name": s["name"], "normal": sum(1 for v in going if v["stage"] == s["id"] and v["exec"] != "late"),
+                 "late": sum(1 for v in going if v["stage"] == s["id"] and v["exec"] == "late")} for s in sc["stages"][:-1]]
+    people = []
+    for v in views:
+        people.extend([m["name"] for m in v["team"]] or [""])
+    return {"ok": True, "total": len(views), "by_stage": by_stage, "by_kind": count(v["ext"].get("kind") for v in views),
+            "by_source": count(v["ext"].get("source") for v in views), "by_person": count(people),
+            "by_venue": count(v["where"] for v in views)[:15],
+            "by_year": count(str(v["date"] or "")[:4] for v in views), "today": today.isoformat()}
+
+
 def r_calendar(ctx, p):
     month = str(p.get("month") or _today(ctx).strftime("%Y-%m"))
     if not re.fullmatch(r"\d{4}-\d{2}", month):
@@ -983,6 +1090,45 @@ def r_calendar(ctx, p):
                 days.setdefault(v["date"], []).append({"kind": "order", "id": v["id"], "title": v["title"], "where": v["where"],
                                                         "slot": v["ext"].get("slot", ""), "stage": v["stage_name"], "status": v["status"],
                                                         "archived": v["archived"], "complete": v["complete"], "mine": v["mine"]})
+    if "anniv" in layers and ctx.get("scfg"):
+        md = month[5:]
+        for b in _bookings(ctx):
+            d = str(b.get("date") or "")
+            if d[5:7] == md and d[:4] < month[:4] and not b.get("archived"):
+                day = month + d[7:10]
+                try:
+                    date.fromisoformat(day)
+                except ValueError:
+                    continue
+                days.setdefault(day, []).append({"kind": "anniv", "id": b["id"], "title": schedule_api.title_of(ctx["scfg"], b),
+                                                  "where": str((b.get("fields") or {}).get(str(ctx["scfg"].get("where") or "")) or ""),
+                                                  "years": int(month[:4]) - int(d[:4]), "since": d})
+    if ("plans" in layers or "records" in layers) and ctx.get("erp") is not None:
+        st = ctx["cfg"].get("opp_states") or {}
+        seen = {}
+        for kind in ("opp", "lead"):
+            for r in rows(ctx, kind):
+                if _sees(ctx["row"], r):
+                    seen[r["name"]] = (kind, r)
+        if "plans" in layers:
+            for name, (kind, r) in seen.items():
+                nc = str(r.get("next_contact") or "")
+                if nc.startswith(month) and r.get("state") in (st.get("open", []) if kind == "opp" else (ctx["cfg"].get("lead_states") or {}).get("open", [])):
+                    days.setdefault(nc[:10], []).append({"kind": "plan", "of": kind, "id": name, "title": r.get("customer") or r.get("title") or "",
+                                                         "where": r.get("venue") or "", "slot": nc[11:16], "stage": "客户跟进"})
+        if "records" in layers:
+            try:
+                got = _erp(ctx).all("Comment", ["reference_doctype", "reference_name", "creation"],
+                                    [["comment_type", "=", "Comment"], ["reference_doctype", "in", ["Lead", "Opportunity"]],
+                                     ["creation", ">=", month + "-01"], ["creation", "<=", month + "-31 23:59:59"]])
+            except we.ErpError:
+                got = []
+            for c in got:
+                hit = seen.get(c.get("reference_name"))
+                if hit:
+                    days.setdefault(str(c.get("creation"))[:10], []).append({"kind": "record", "of": hit[0], "id": c.get("reference_name"),
+                                                                              "title": hit[1].get("customer") or hit[1].get("title") or "",
+                                                                              "where": hit[1].get("venue") or "", "slot": str(c.get("creation"))[11:16]})
     if "opps" in layers and ctx.get("erp") is not None:
         st = ctx["cfg"].get("opp_states") or {}
         for r in rows(ctx, "opp"):
@@ -1012,6 +1158,8 @@ def r_item_list(ctx, p):
         out = [r for r in out if str(r.get("path") or r.get("group") or "") == pre or str(r.get("path") or "").startswith(pre + "/")]
     if p.get("group"):
         out = [r for r in out if r.get("group") == p["group"]]
+    if p.get("cat2"):
+        out = [r for r in out if str(r.get("cat2") or "") == str(p["cat2"])]
     if p.get("color"):
         out = [r for r in out if str(p["color"]) in (str(r.get("color") or "") + str(r.get("group") or "") + str(r.get("cat2") or ""))]
     q = str(p.get("q") or "").strip().lower()
@@ -1021,16 +1169,21 @@ def r_item_list(ctx, p):
     sort = str(p.get("sort") or "recent")
     if sort == "name":
         out = sorted(out, key=lambda r: str(r.get("item_name") or ""))
+    elif sort == "price":
+        out = sorted(out, key=lambda r: -float(r.get("price") or 0))
+    elif sort == "qty":
+        out = sorted(out, key=lambda r: -float(r.get("qty") or 0))
     else:
         out = sorted(out, key=lambda r: (not int(r.get("pinned") or 0), str(r.get("added_on") or "")), reverse=False)
         out = sorted(out, key=lambda r: str(r.get("added_on") or ""), reverse=True)
         out = sorted(out, key=lambda r: not int(r.get("pinned") or 0))
     size = int(p.get("size") or 30)
-    size = size if size in (15, 20, 30, 50, 100) else 30
+    size = size if size in (10, 15, 20, 30, 50, 100) else 30
     page = max(1, int(p.get("page") or 1))
     page_rows = out[(page - 1) * size: page * size]
     return {"ok": True, "total": len(out), "page": page, "size": size, "all": len(items),
             "tree": [{"path": k, "count": v} for k, v in sorted(tree.items())],
+            "cat2s": sorted({str(r.get("cat2")) for r in items if r.get("cat2")}),
             "rows": [dict(r, has_image=bool(r.get("image") or r.get("thumb"))) for r in page_rows], "admin": _admin(ctx["row"])}
 
 
@@ -1170,6 +1323,11 @@ def r_stats(ctx, p):
     if days > 0:
         since = now - timedelta(days=days)
         opps = [r for r in opps if (_as_dt(r.get("added_at")) or datetime.min) >= since]
+    if p.get("from"):
+        a, b = _as_dt(p["from"]) or datetime.min, (_as_dt(p.get("to")) or now) + timedelta(days=1)
+        opps = [r for r in opps if a <= (_as_dt(r.get("added_at")) or datetime.min) < b]
+    if p.get("follower"):
+        opps = [r for r in opps if str(p["follower"]) in _logins(r.get("followers"))]
 
     def by(key, split=False):
         out: dict = {}
@@ -1189,7 +1347,16 @@ def r_stats(ctx, p):
         m = str(r.get("added_at") or "")[:7]
         if m:
             months[m] = months.get(m, 0) + 1
-    return {"ok": True, "total": len(opps), "won": sum(1 for r in opps if r.get("state") == st.get("won")),
+    won_n = sum(1 for r in opps if r.get("state") == st.get("won"))
+    visited_word = str(cfg.get("visited") or "")
+    kpis = {"new": len(opps), "won": won_n, "amount": None, "rate": round(won_n * 100.0 / len(opps), 1) if opps else None,
+            "lost": sum(1 for r in opps if r.get("state") == st.get("lost")), "visited": sum(1 for r in opps if r.get("category") == visited_word),
+            "paid": None}
+    new_rows = [{"name": r["name"], "date": r.get("event_date"), "venue": r.get("venue"), "customer": r.get("customer"), "kind": r.get("kind"),
+                 "source": r.get("source"), "budget": r.get("budget"), "followers": _names(ctx["people"], _logins(r.get("followers"))) or r.get("followers_text"),
+                 "added_at": r.get("added_at"), "added_by": _names(ctx["people"], [r["added_by"]]) if r.get("added_by") in ctx["people"] else r.get("added_by")}
+                for r in sorted(opps, key=lambda r: str(r.get("added_at") or ""), reverse=True)[:100]]
+    return {"ok": True, "kpis": kpis, "new_rows": new_rows, "total": len(opps), "won": won_n,
             "lost": sum(1 for r in opps if r.get("state") == st.get("lost")),
             "open": sum(1 for r in opps if r.get("state") in st.get("open", [])),
             "by_source": by("source"), "by_follower": by("followers", True), "by_kind": by("kind"),
@@ -1203,6 +1370,7 @@ ROUTES = {
     "lead_list": r_lead_list, "lead_get": r_lead_get, "lead_save": r_lead_save, "lead_follow": r_lead_follow, "lead_lose": r_lead_lose,
     "lead_convert": r_lead_convert,
     "order_list": r_order_list, "order_get": r_order_get, "order_advance": r_order_advance, "order_save": r_order_save,
+    "order_create": r_order_create, "order_stats": r_order_stats,
     "calendar": r_calendar,
     "item_list": r_item_list, "item_get": r_item_get, "item_save": r_item_save,
     "case_list": r_case_list, "case_get": r_case_get, "case_save": r_case_save,

@@ -60,6 +60,10 @@ FIELDS = {
         ("converted_at", "Datetime", "", "生成订单时间"), ("lost_at", "Datetime", "", "流失时间"), ("lost_reason", "Small Text", "", "流失原因"),
         ("store", "Data", "", "店铺"), ("source_note", "Small Text", "", "来源备注"), ("note", "Small Text", "", "备注"),
         ("booking", "Data", "", "生成的订单"), ("src", "Data", "", "导入来源"), ("by", "Data", "", "最后改动人"),
+        ("hall", "Data", "", "厅"), ("groom", "Data", "", "称呼一"), ("groom_phone", "Data", "", "电话一"), ("bride", "Data", "", "称呼二"),
+        ("bride_phone", "Data", "", "电话二"), ("planner", "Small Text", "", "策划师"), ("tables", "Data", "", "桌数"), ("scene", "Data", "", "场景"),
+        ("groom_job", "Data", "", "行业一"), ("bride_job", "Data", "", "行业二"), ("other_contact", "Data", "", "其他联系方式"),
+        ("guests_note", "Small Text", "", "来宾说明"),
     ],
     "Item": [
         ("cat2", "Data", "", "类别2"), ("qty", "Float", "", "数量"), ("price", "Float", "", "单价"), ("use_price", "Float", "", "使用价"),

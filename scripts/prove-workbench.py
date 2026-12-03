@@ -292,7 +292,7 @@ def prove_routes(rt: Path, company: Path, people: dict) -> None:
     check(a["total"] == 3 and counts["all"] == 5 and counts["open"] == 3 and counts["lost"] == 1 and counts["won"] == 1, "presets: all, open, lost, won")
     check(counts["overdue"] == 2 and counts["never"] == 2 and counts["stale7"] == 3 and counts["no_follower"] == 1 and counts["visited"] == 1
           and counts["budget2"] == 1 and counts["week_call"] == 1, "presets: overdue, never followed, 7 days, no follower (a name off the roster counts), visited, budget, next 7 days")
-    check([(p["label"], p["count"]) for p in a["pending"]] == [("待分配", 1), ("超时未跟进", 2)], "the pending line: 待分配, 超时未跟进")
+    check([(p["label"], p["count"], p["preset"]) for p in a["pending"]] == [("待分配", 1, "no_follower"), ("超期未跟进", 2, "overdue")], "the pending line: 待分配, 超期未跟进 (each opens its preset)")
     st, f = call(rt, company, people, "boss", "opp_list", {"q": "海边"})
     st, g = call(rt, company, people, "boss", "opp_list", {"source": "小红书"})
     st, h = call(rt, company, people, "boss", "opp_list", {"size": 15, "page": 2})
