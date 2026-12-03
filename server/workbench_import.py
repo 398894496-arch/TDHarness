@@ -118,6 +118,22 @@ def mapped(row: dict, columns: dict) -> dict:
 
 # ---------- setup ----------
 
+def ensure_names_any(erps: list, doctype: str, names, extra=None) -> int:
+    """we.ensure_names with the first of these users ERPNext lets make them (the pack's own user has the item, stock and
+    sales roles; the roster sync's user may not reach Item Group, BIGDAY 2026-12-03)."""
+    last = None
+    for e in [x for x in erps if x is not None]:
+        try:
+            return we.ensure_names(e, doctype, names, extra)
+        except we.ErpError as exc:
+            if exc.status != 403:
+                raise
+            last = exc
+    if last:
+        raise last
+    return 0
+
+
 def do_setup(runtime: Path) -> dict:
     cfg = wa.load_config(runtime)
     setup = we.setup_erp(runtime)
@@ -125,10 +141,11 @@ def do_setup(runtime: Path) -> dict:
         raise SystemExit("ERPNext is not set up here (runtime/erp-sso.json)")
     out = {"schema": we.ensure_schema(setup, cfg.get("labels") or {})}
     out["user"] = we.ensure_service_user(runtime, setup)
+    svc = we.service_erp(runtime)
     root = str(cfg.get("item_root") or "")
     if root:
-        out["item_root"] = we.ensure_names(setup, "Item Group", [root], {"parent_item_group": ITEM_GROUP_ALL, "is_group": 1})
-    out["sources"] = we.ensure_names(setup, "UTM Source", cfg.get("sources") or [])
+        out["item_root"] = ensure_names_any([svc, setup], "Item Group", [root], {"parent_item_group": ITEM_GROUP_ALL, "is_group": 1})
+    out["sources"] = ensure_names_any([svc, setup], "UTM Source", cfg.get("sources") or [])
     return out
 
 
@@ -195,7 +212,7 @@ class Run:
             rows = rows[:self.limit]
         rep = {"source": len(rows), "made": 0, "filled": 0, "kept": 0, "failed": 0}
         self.need_erp()
-        we.ensure_names(self.setup, "UTM Source", {r.get("来源", "") for r in rows} | set(self.cfg.get("sources") or []))
+        ensure_names_any([self.erp, self.setup], "UTM Source", {r.get("来源", "") for r in rows} | set(self.cfg.get("sources") or []))
         have = self.existing("Lead", ["tdh_" + k for k in wa.CUSTOM["lead"]])
         for raw in rows:
             v = mapped(raw, m["columns"])
@@ -230,7 +247,7 @@ class Run:
             rows = rows[:self.limit]
         rep = {"source": len(rows), "made": 0, "filled": 0, "kept": 0, "failed": 0, "party_made": 0}
         self.need_erp()
-        we.ensure_names(self.setup, "UTM Source", {r.get("来源", "") for r in rows})
+        ensure_names_any([self.erp, self.setup], "UTM Source", {r.get("来源", "") for r in rows})
         have = self.existing("Opportunity", ["tdh_" + k for k in wa.CUSTOM["opp"]])
         parties = self.existing("Lead", ["tdh_list"])
         company = self.company()
@@ -286,9 +303,9 @@ class Run:
         root = str(self.cfg.get("item_root") or ITEM_GROUP_ALL)
         paths = self.tree_paths(m)
         if not self.dry:
-            we.ensure_names(self.setup, "Item Group", [root], {"parent_item_group": ITEM_GROUP_ALL, "is_group": 1})
-            we.ensure_names(self.setup, "Item Group", {part(r.get("类别1", "")) for r in rows}, {"parent_item_group": root})
-            we.ensure_names(self.setup, "UOM", {r.get("单位", "") for r in rows})
+            ensure_names_any([self.erp, self.setup], "Item Group", [root], {"parent_item_group": ITEM_GROUP_ALL, "is_group": 1})
+            ensure_names_any([self.erp, self.setup], "Item Group", {part(r.get("类别1", "")) for r in rows}, {"parent_item_group": root})
+            ensure_names_any([self.erp, self.setup], "UOM", {r.get("单位", "") for r in rows})
         have = self.existing("Item", ["tdh_" + k for k in wa.CUSTOM["item"]] + ["image"])
         yes = set(m.get("yes") or ["是"])
         colors = list(self.cfg.get("item_colors") or [])
