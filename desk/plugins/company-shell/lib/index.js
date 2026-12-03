@@ -3101,6 +3101,23 @@ export async function scheduleCall(route, body, call = companyExtCall) {
 	return { status: out.status || 200, value: out.value };
 }
 
+// company-workbench-v1: one call of the 工作台 / 案例 pages to the site's workbench pack (company_ext pack "workbench",
+// this person's token): { status, value }. The site answers only what this person may see (server/workbench_api.py).
+export async function workbenchCall(route, body, call = companyExtCall) {
+	const r = String(route || "");
+	if (!/^\/[a-z_]{2,30}$/.test(r)) return { status: 400, value: { ok: false, error: "route" } };
+	let out = null;
+	try {
+		out = await call({ pack: "workbench", route: r, body: body && typeof body === "object" ? body : {} });
+	} catch {
+		out = null;
+	}
+	if (!out) return { status: 502, value: { ok: false, error: "这台电脑连不上公司服务器。" } };
+	// Not JSON: the site has no workbench route yet (its Caddy file); the page says so.
+	if (out.value === undefined) return { status: 404, value: { ok: false, error: String(out.error || "这个站点还没有工作台。"), code: "workbench-off" } };
+	return { status: out.status || 200, value: out.value };
+}
+
 function registerExtTool(ctx) {
 	const tools = typeof ctx.get === "function" ? ctx.get("tools") : ctx.tools;
 	if (tools == null || typeof tools.register !== "function") return;
@@ -3826,6 +3843,52 @@ export function apply(ctx) {
 				}
 				res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
 				res.end(JSON.stringify(out));
+			},
+		}),
+	);
+	// company-workbench-v1: the 工作台 and 案例 pages' calls (their own header), and the pictures of things and showcases
+	// (GET ?k=item|case&n=<name>&s=t|f), through this desk's host to the site.
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/workbench/call",
+			handler: async (req, res) => {
+				const ok = req.headers["x-tdh-workbench"] === "1" && String(req.method || "").toUpperCase() === "POST";
+				let status = 403;
+				let out = { ok: false, error: "header" };
+				if (ok) {
+					let j = {};
+					try { j = JSON.parse((await collect(req)).toString("utf8") || "{}"); } catch { j = {}; }
+					const r = await workbenchCall(j.route, j.body);
+					status = r.status;
+					out = r.value;
+				}
+				res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+				res.end(JSON.stringify(out));
+			},
+		}),
+	);
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/workbench/img",
+			handler: async (req, res) => {
+				const q = new URL(req.url || "/", "http://x").searchParams;
+				const kind = String(q.get("k") || "");
+				const name = String(q.get("n") || "");
+				const size = q.get("s") === "f" ? "f" : "t";
+				if (!/^(item|case)$/.test(kind) || !name || name.length > 140 || /[\/\\\u0000-\u001f]/.test(name) || String(req.method || "").toUpperCase() !== "GET") {
+					res.writeHead(400, { "content-type": "text/plain" });
+					res.end("bad");
+					return;
+				}
+				const out = await proxyCompany("/company/ext/workbench/img/" + kind + "/" + encodeURIComponent(name) + "?s=" + size, "GET", null);
+				const isImg = out.status === 200 && /^image\//.test(out.contentType);
+				res.writeHead(isImg ? 200 : out.status === 200 ? 502 : out.status, {
+					"content-type": isImg ? out.contentType : "text/plain",
+					"cache-control": isImg ? "private, max-age=86400" : "no-store",
+				});
+				res.end(isImg ? out.body : "");
 			},
 		}),
 	);

@@ -16,6 +16,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from urllib.parse import unquote as urllib_parse_unquote
 import urllib.request as urllib_request
 from html import escape as html_escape
 
@@ -46,6 +47,8 @@ import old_attachments  # noqa: E402
 import drawing_watch  # noqa: E402
 import phone_seen  # noqa: E402
 import schedule_api  # noqa: E402
+import workbench_api  # noqa: E402
+import workbench_erp  # noqa: E402
 
 ROOT = Path(os.environ.get("TDH_ROOT") or r"D:\dsh")
 ROSTER = Path(os.environ.get("TDH_ROSTER") or str(ROOT / "runtime" / "roster.json"))
@@ -2067,7 +2070,35 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/company/ext/upscale/img/"):
             self._upscale_img(path[len("/company/ext/upscale/img/"):].strip("/"))
             return
+        if path.startswith("/company/ext/workbench/img/"):
+            self._workbench_img(path[len("/company/ext/workbench/img/"):].strip("/"))
+            return
         self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
+
+    def _workbench_img(self, rest: str) -> None:
+        """company-workbench-v1: a thing's or a showcase's picture (item/<name>, case/<name>[~n]; s=t small) from ERPNext."""
+        login = login_from_token(self._token())
+        row = person(login) if login else None
+        if not row or row.get("status", "active") != "active":
+            self._send(*json_bytes({"ok": False, "error": "bad-token"}, 401))
+            return
+        kind, _, name = rest.partition("/")
+        name = urllib_parse_unquote(name)
+        size = (parse_qs(urlparse(self.path).query).get("s") or ["t"])[0]
+        if kind not in ("item", "case") or not name or len(name) > 140:
+            self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
+            return
+        runtime = TOKEN_STORE.parent
+        st, ctype, data = workbench_api.image(kind, name, "f" if size == "f" else "t", runtime, row, workbench_erp.service_erp(runtime))
+        if st != 200:
+            self._send(*json_bytes({"ok": False, "error": "not-found" if st == 404 else "erp"}, st))
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _library_img(self, item_id: str) -> None:
         """company-library-v1: one 素材库 picture (s=t small, f the cleaned full one, o as it came in) for a signed-in person."""
@@ -2271,6 +2302,11 @@ class Handler(BaseHTTPRequestHandler):
             status, body = upscale_sr.handle(route, payload, row, TOKEN_STORE.parent)
             if route == "run":
                 library_log(login, "upscale", {}, status, body)
+            self._send(*json_bytes(body, status))
+            return
+        if path.startswith("/company/ext/workbench/"):
+            # company-workbench-v1: 工作台 (server/workbench_api.py): sales, orders (the bookings), the store, the showcase.
+            status, body = workbench_request(path[len("/company/ext/workbench/"):].strip("/"), payload, self._token())
             self._send(*json_bytes(body, status))
             return
         if path.startswith("/company/ext/schedule/"):
@@ -2775,13 +2811,44 @@ def schedule_request(route: str, payload: dict, token: str, loopback: bool) -> t
     return status, body
 
 
+def workbench_request(route: str, payload: dict, token: str) -> tuple:
+    """company-workbench-v1 (server/workbench_api.py): (status, body), as this person may see and change things. A new
+    order (a booking) or a change of its people runs secure-folders.ps1 and waits for it, as 档期's own routes do."""
+    runtime = TOKEN_STORE.parent
+    login = login_from_token(token)
+    row = person(login) if login else None
+    if not row or row.get("status", "active") != "active":
+        return 401, {"ok": False, "error": "bad-token"}
+    row = dict(row)
+    row["login"] = login
+    status, body, ctx = workbench_api.handle(route, payload, row, people_by_login(), runtime, ROOT / "company",
+                                             erp=workbench_erp.service_erp(runtime))
+    if ctx.get("folders_changed"):
+        body["folder_ready"] = secure_folders_wait(60)
+    if ctx.get("notify") and _chat_api_key():
+        # Someone was put on an enquiry or opportunity: TDH助手 tells them now (in the background, the answer does not wait).
+        lines = list(ctx["notify"])
+        threading.Thread(target=lambda: [chat_send("tdh-assist", who, text) for who, text in lines], name="workbench-tell", daemon=True).start()
+    try:
+        (ROOT / "logs").mkdir(parents=True, exist_ok=True)
+        with (ROOT / "logs" / "workbench.log").open("a", encoding="utf-8") as fh:
+            fh.write(workbench_api.log_line(login, route, payload, status) + "\n")
+    except OSError:
+        pass
+    return status, body
+
+
 def schedule_notify_once(now: datetime | None = None) -> list:
     """company-schedule-v1: once a day from remind_hour (runtime/schedule.json, default 9), each person on a booking
     gets their own steps due today or late, from TDH助手 in the chat. Returns [(login, result)] for the proof."""
     runtime = TOKEN_STORE.parent
     cfg = schedule_api.load_config(runtime)
+    # company-workbench-v1: the enquiries and opportunities due today go into the same morning message (one, not two).
+    wcfg = workbench_api.load_config(runtime)
+    werp = workbench_erp.service_erp(runtime) if wcfg else None
     now = now or datetime.now()
-    if not cfg or now.hour < int(cfg.get("remind_hour") or 9) or not _chat_api_key():
+    hour = int(cfg.get("remind_hour") or 0) if cfg else int(workbench_api.cadence(wcfg)["remind_hour"]) if wcfg else 9
+    if not (cfg or werp) or now.hour < (hour or 9) or not _chat_api_key():
         return []
     state_file = runtime / "schedule-notify-state.json"
     day = now.strftime("%Y-%m-%d")
@@ -2791,7 +2858,14 @@ def schedule_notify_once(now: datetime | None = None) -> list:
         state = {}
     told = set(state.get("told") or []) if state.get("day") == day else set()
     out = []
-    for login, text in schedule_api.reminders(cfg, runtime, people_by_login(), now.date()).items():
+    texts = schedule_api.reminders(cfg, runtime, people_by_login(), now.date()) if cfg else {}
+    if werp is not None:
+        try:
+            for login, text in workbench_api.reminders(runtime, people_by_login(), werp, now).items():
+                texts[login] = texts[login] + "\n\n" + text if login in texts else text
+        except Exception:  # noqa: BLE001 - ERPNext down: the 档期 lines still go
+            pass
+    for login, text in texts.items():
         if login in told:
             continue
         r = chat_send("tdh-assist", login, text)
