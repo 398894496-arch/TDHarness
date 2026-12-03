@@ -10,14 +10,17 @@ handle /company/ext/erp/* {
 # erp-relay.js): the tailnet lets employees' devices reach 8443, not ERPNext's 443. /erp/tdh-sso/* is TDH's login for
 # ERPNext (the people service's /company/sso/*, as Tailscale Serve's /tdh-sso/* is); the rest of /erp/* is ERPNext,
 # told it is at its own address (its site is fixed in its frontend; its links and cookies are its own address's).
+# company-erp-site-v1: server/erp/install-erp-sso.py puts this file into runtime/caddy/ext with this site's ERPNext name
+# (ERP_SITE_NAME of its install) in place of TDH_ERP_HOST. The same /erp/tdh-sso/* is how ERPNext's backend reaches
+# TDH's login where there is no Tailscale Serve for it.
 handle_path /erp/tdh-sso/* {
 	rewrite * /company/sso{path}
 	reverse_proxy 127.0.0.1:4181
 }
 handle_path /erp/* {
 	reverse_proxy 127.0.0.1:18080 {
-		header_up Host tdharness.tail9c7cc7.ts.net
-		header_up X-Forwarded-Host tdharness.tail9c7cc7.ts.net
+		header_up Host TDH_ERP_HOST
+		header_up X-Forwarded-Host TDH_ERP_HOST
 		header_up X-Forwarded-Proto https
 	}
 }

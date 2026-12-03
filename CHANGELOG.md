@@ -4,6 +4,16 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02.9
+
+**ERPNext 的单点登录能装到任何一台服务器，不再只认第一家的地址**
+- 用户（BIGDAY 上线 ERPNext）：照第一家的做法装一套干净的 ERPNext，接上 TDH 登录，从 TDH 左栏的「ERPNext」点开就用 TDH 账号登录。
+- 原因：`server/erp/install-erp-sso.py` 和 `server/erp/erp.caddy` 写死了第一家服务器的 Tailscale 主机名；ERPNext 后端换票、问用户是谁，只能走那台机器的 Tailscale Serve。BIGDAY 的服务器没装 Tailscale。
+- 站点按安装读（`company-erp-site-v1`）：ERPNext 站点名取自它自己的安装（`/opt/tdh-erpnext/.env` 的 `ERP_SITE_NAME`）。站点名就是本机 Tailscale 名，照旧走 Tailscale Serve；否则 ERPNext 后端走 TDH 站点自己的 `https://<site.yml 主机>:<端口>/erp/tdh-sso`：信任站点自己的根证书（安装时挑出能验过站点证书的那张，和镜像自带的根证书合成一份），用 WSL 看到的 Windows 主机地址（`tdh-erpnext-winhost.service` 每次发行版启动时更新，地址变了才重建 backend）。不新开任何端口，浏览器照旧只经桌面里的中转打开 ERPNext。
+- `erp.caddy` 不再带主机名，安装时填这家的 ERPNext 站点名放进 `runtime\caddy\ext`；内容没变就不碰 Caddy，变了先校验，Caddy 没有管理端口就等没有模型回复在流时再重启（同邮件的安装）。
+- `server/erp/erp-site-setup.py`：浏览器授权仍在 `<站点>/tdh-sso/authorize`，换票和用户信息改用 `CFG["sso"]`（没给就和以前一样）。
+- 证明：新增 `scripts/prove-erp-site.py`（站点读取、两条路线、`erp.caddy` 填名和拒绝坏名、`tdh-login.yaml`、用假 `ip`/`docker` 实跑 `winhost.sh` 三种情况、ERP 安装文件不含任何 tailnet 主机名），接进 CI。
+
 ## 2026.12.02.8
 
 **局部修改：能加参考图、先看 AI 怎么理解、改得出来、改完写明改了什么**
@@ -13,6 +23,18 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - 先让 AI 理解：「先让 AI 理解」把裁片、参考图和那句话交给这家的默认对话模型，写成具体的修改说明（中文给人看、英文给生图模型）；人可以直接改这段话，再点「照这个改」。模型不收图就只给文字，拿不到模型就按原话改并说明。
 - 新的说法：涂到的地方要改得明显、照参考图的形状结构材质风格，机位透视光线和整张照片一致；没涂到的地方本来就由贴回保持原样。改完写「这次改的是：…」；「不满意，再改一次」回到说明这一步，不原样重来。「按住看原图」长按不再弹出 macOS 查词典。
 - 证明：`scripts/prove-region-edit.js` 加了参考图和蒙版转给网关、提示词、先理解（带图、模型不收图、没有模型）、网关表单里多张 `image[]` 和 `mask`。
+
+## 2026.12.02.6
+
+**底座里不再有任何一家客户的东西：ERP 说明、聊天「行情」、手机协议改成通用的；行业功能放行业分支，客户资料只在客户服务器上**
+- 用户：底座是所有客户共用的，每家客户行业相关的资料、技能、工具、说明文件不一样；「需要优化到底座的优化到底座，行业定制的功能进行业分支」（起因同 2026.12.02.4：新客户的助手说的是第一家的业务）。仓库从这一版起：`main` 是底座；行业功能在 `industry/<行业>` 分支（`industry/manufacturing` 工厂、`industry/wedding` 婚礼）的 `server/industry/` 里，`main` 单向合进行业分支，行业分支不合回 `main`；每家公司自己的资料（公司名、ERP 里的公司、知识库、logo、名单）不进 Git，只放在那家服务器上。
+- 底座里还有三处是第一家客户的，改成通用的：
+  - ERPNext 两份技能（`server/erp/skills/company-erpnext`、`company-erpnext-data`）写死了那家的两家公司、默认公司、内部客户/内部供应商、ERPNext 网址。现在：这家有哪几家公司、默认哪家，先看这家服务器上自己的技能 `company-erpnext-site`，没有就在 ERPNext 里查 `Company`，查不到就说不知道；「内部客户」「内部供应商」只讲 ERPNext 的通用用法。
+  - 聊天里 TDH 助手的「行情」（原料问价的词、基准价）是工厂行业的功能（`company-chat-market-industry-v1`）。底座里没有这些词，「行情」默认关；行业分支在 `server/industry/chat-assist-market.json` 放这个行业的名称、问价的词、TDH 有什么数据，有了才开，开了照旧向扩展包的 `/market` 取数。哪台服务器要自己的词，放 `D:\dsh\runtime\chat-assist-market.json`，它优先（里面没有词就是这台关掉）。资金、生产进度不变。
+  - 手机 App（iPhone、安卓）的服务协议和隐私政策，对方写的是那家公司的名字，改成「你所在的公司（即为你开通本应用账号的单位）」。
+- 行业分支的版本号（`company-industry-version-v1`）：`<合进来的 main 版本>-<行业>.<序号>`，比如 `2026.12.02.6-manufacturing.1`、`2026.12.02.6-wedding.1`；每往行业分支合一个 PR 序号加 1，把 main 合进来时前半段跟着 main 走、序号从 1 重来；CHANGELOG 最上面一节和三处版本行都写它。`scripts/prove-release-notes.js` 看 PR 的目标分支：是 `industry/<行业>` 就只认这个格式，行业名要和分支对上、前半段不能比 main 的新、要比目标分支现在的版本往前走；是 main 就照旧，不许带后缀。只有 main 自动发正式版本。`scripts/prove-release-notes-rules.sh`（CI）在编出来的仓库里把这些情况各试一遍。
+- **升级时注意**：一通达那台以后改跟 `industry/manufacturing`（工厂的「行情」在那里）。它 ERP 里两家公司那段，升级时作为这家自己的技能 `company-erpnext-site` 放到它服务器的 `D:\dsh\company\_skills\`（内容已交给部署的人，不进仓库）；它现在 `_skills` 里那两份旧 ERP 技能，要到下次跑 `server\erp\install-erp-sso.py` 才换成通用的。别家不用做什么。这次没有动任何一台服务器。
+- 证明：`scripts/prove-base-neutral.py`（CI，`company-base-neutral-v1`）：底座里会装到客户那里的文件不许出现客户名、所在城市、行业词（壹通达、一通达、腾达、BIGDAY、烟台、龙口、珠海、聚氨酯、筛板、TDI、MDI、PTMEG、莫卡、生意社、婚礼……；英文词只算独立的词，`RAMDISK` 不算 MDI）；`main` 上不许有 `server/industry/`，行业分支上这个目录里可以有它的行业词，但任何地方都不许有客户名和城市。不扫证明脚本和测试数据、两份中文分词词典、二进制文件。唯一放行的写法：代码注释里记是哪家报的 bug，只用客户代号和日期，`(BIGDAY, 2026-12-02: …)`。先拿编出来的行试一遍规则再扫。`prove-chat-assist.py`：底座没有「行情」；有行业文件就开、服务器自己的文件优先、没有词就关，词、顺序、给模型的说法和原来一样（用编的词测）；`prove-erp-sso.py`：通用技能里没有哪家的公司名和网址。
 
 ## 2026.12.02.5
 
@@ -30,6 +52,14 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - **网页一律用本人的 Chrome 打开，不用内置浏览器**（`company-chrome-only-v1`）：用户：「我要求不用内置浏览器 新用户默认下载chrome 并且链接默认打开chrome浏览器」「如果要让我查看 就默认让我打开chrome」。两端配置关掉内置浏览器（`ui-sidebar-browser`）；界面里的网页链接（`window.open`）交给本人电脑（本机桌面的 `/company/open-url`，工作台上由本机中转接住）用 Chrome 打开；助手的 `sidebar_open` 打开网页也改成在本人的 Chrome 里打开（文件和文件夹照旧在侧栏）。没有 Chrome 时先用系统默认浏览器打开。
 - **新用户默认装 Chrome**：TDH 启动时（本机桌面的内核、工作台用户电脑上的本机中转）发现没有 Chrome，就从 Google 官方下载安装：Windows 只运行签名为 Google LLC 的安装包（静默安装），Mac 只装 Team ID 为 Google（EQHXZ8M8AV）的 Chrome.app（装到「应用程序」，没有权限就装到个人的「应用程序」）。「连接浏览器」卡片显示安装进度，失败给原因和「重新安装 Chrome」。
 - 证明：`scripts/prove-opencli-local.js`（CI）：扩展复制、四种连接状态（2.x JSON 和 1.x 文字）、执行和退出码、从服务器来的命令放行和拒绝、`opencli-remote.js` 对着假工作台（没有中转时退出码 3 和提示）、中转/`opencli.cmd`/工具/卡片/发版脚本各自的接口；`node server/desk_hub.js selftest` 加了一轮：没有中转 409、领到原样的命令、交回的结果原样给内核、空等 204、不在名单 403。
+
+## 2026.12.02.4
+
+**公司说明模板不再是某一家的：新客户的助手不会把别家的业务当成自己的**
+- 用户（BIGDAY 验收）：助手介绍公司时说的是另一家客户的业务。装机时 `scripts/setup-server.ps1` 把 `server/company-root/AGENTS.md` 放到公司盘根目录（每次对话都读它），这份模板写的是第一家客户的能力清单（聚氨酯筛板报价、排产、原料行情、内外销利润），婚礼策划公司的助手就说「我们公司做聚氨酯筛板」。
+- 模板改成通用的（`company-agents-generic-v1`）：「公司」一节是占位，装机后换成这家的介绍；还没换时助手说公司介绍还没录入，不猜、不拿别家的说。能力表只留各家都有的；ERP、邮箱写明开通了才介绍；工厂的报价、排产、原料行情、财务对账归行业扩展包，装了的那家在自己的这份里加。各家服务器上已有的这份不动（装机只在没有时放）。
+- 邮箱技能的例子不再用某一家的产品名。
+- 证明：`scripts/prove-company-agents.py`（CI）：模板里没有任何一家客户的名字和行业词，有「公司」占位，身份几条还在，装机仍只在没有时放。
 
 ## 2026.12.02.3
 

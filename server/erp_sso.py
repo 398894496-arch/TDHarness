@@ -1,13 +1,14 @@
 """company-erp-sso-v1: TDH accounts in ERPNext, and TDH's login for it.
 
-The user, 2026-11-21: ERPNext (on this server, in WSL, https://tdharness.tail9c7cc7.ts.net on the tailnet only) takes
+The user, 2026-11-21: ERPNext (on this server, in WSL, at https://<its site>, reached through the desk) takes
 the TDH accounts as they are ("按照TDH账号映射过去"), with an entry under 聊天 in the desk's left column; what each
 role does in ERPNext is tuned later.
 
-Login. ERPNext's own social login with TDH as the provider (OAuth 2 authorization code). Tailscale Serve sends
-https://<erp host>/tdh-sso/* to the people service's /company/sso/*, so the browser and ERPNext's backend reach it at
-the same tailnet name with its real certificate (the backend container resolves the name to the node's tailnet
-address by an extra hosts entry). ERPNext keeps no password of anyone:
+Login. ERPNext's own social login with TDH as the provider (OAuth 2 authorization code). The browser reaches TDH's
+login at https://<erp host>/tdh-sso/* through the desk's relay (the site's /erp/tdh-sso/*); ERPNext's backend reaches
+it either there too, by Tailscale Serve with the tailnet's certificate (a server on a tailnet whose ERPNext site is the
+node's name), or at the TDH site's own /erp/tdh-sso/*, trusting the site's root (server/erp/install-erp-sso.py,
+company-erp-site-v1). ERPNext keeps no password of anyone:
   start      the desk's entry (POST /company/ext/erp/ticket with the person's login token gives a one-time ticket,
              two minutes) opens /tdh-sso/start?t=<ticket> in the browser: the person is known, a signed cookie on
              /tdh-sso keeps them known for ten minutes, and the browser goes on to ERPNext's TDH login (its
