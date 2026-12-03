@@ -284,8 +284,15 @@ def main() -> None:
     head = skill.split("\n---", 1)[0]
     check(head.startswith("---\nname: company-erpnext\n") and "whenToUse:" in head and "disable-model-invocation" not in head,
           "the ERPNext guide is in the agent's list")
-    for w in ("https://tdharness.tail9c7cc7.ts.net", "TDH 左栏的「ERPNext」", "company-erpnext-data", "山东壹通达高分子材料有限公司", "烟台腾达聚氨酯有限公司", "内部客户", "提交", "修订", "物料移动", "销售出库", "采购入库", "生产工单"):
+    for w in ("TDH 左栏的「ERPNext」", "company-erpnext-data", "company-erpnext-site", "Company", "内部客户", "内部供应商", "提交", "修订",
+              "物料移动", "销售出库", "采购入库", "生产工单"):
         check(w in skill, "the guide says: " + w)
+    # company-base-neutral-v1: the guide is every company's. Which companies a site has in ERPNext, the default one and
+    # its address are that company's own data: its skill company-erpnext-site, on its server only (never in git).
+    data = (HERE.parent / "server" / "erp" / "skills" / "company-erpnext-data" / "SKILL.md").read_text(encoding="utf-8")
+    for w in ("壹通达", "腾达", "tail9c7cc7", "龙口"):
+        check(w not in skill and w not in data, "the guides name no site's company or address: " + w)
+    check("company-erpnext-site" in data, "the data skill sends the agent to the site's own ERP note first")
     print("ERP_SSO_PROVE_OK=1")
 
 

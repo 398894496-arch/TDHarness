@@ -40,8 +40,8 @@ SRC="$WORK/stage/TDHarness"
 # bit (a zip written on Windows says "MS-DOS"). The scripts at the top of the pack must run.
 find "$SRC/TDHarness.app/Contents/Resources" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.command' \) -exec chmod 755 {} +
 # The pack went into Contents/Resources after the shell was built, so the shell's own (linker) signature no longer
-# covers the bundle: macOS then calls a downloaded copy "已损坏，无法打开" and offers no way past it (BIGDAY,
-# 2026-12-02). Sign the whole bundle ad hoc: Gatekeeper then says only "无法验证开发者", which
+# covers the bundle: macOS then calls a downloaded copy "已损坏，无法打开" and offers no way past it
+# (BIGDAY, 2026-12-02). Sign the whole bundle ad hoc: Gatekeeper then says only "无法验证开发者", which
 # 系统设置 → 隐私与安全性 → 仍要打开 gets past, as the download page says.
 command -v codesign >/dev/null || { echo "MAC_DMG_FAIL needs codesign" >&2; exit 2; }
 codesign --force --deep --sign - "$SRC/TDHarness.app"

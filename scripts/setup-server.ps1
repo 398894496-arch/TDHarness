@@ -209,6 +209,8 @@ foreach ($n in @('_office', '_shared', '_skills', '_control', 'content', '_handb
 }
 # company-agent-identity-v1: every session reads the share root's AGENTS.md (agent-instructions stops at .company-root):
 # the assistant is TDHarness, and does not name its model or the harness under it. A site's own edits are kept.
+# company-agents-generic-v1 (BIGDAY, 2026-12-02: the assistant described another customer's business): the template
+# is no company's; its company section is a placeholder the deployer replaces with this company's own after setup.
 $rootAgents = Join-Path $Company 'AGENTS.md'
 if (-not (Test-Path -LiteralPath $rootAgents)) {
   Copy-Item -LiteralPath (Join-Path $Server 'company-root\AGENTS.md') -Destination $rootAgents
