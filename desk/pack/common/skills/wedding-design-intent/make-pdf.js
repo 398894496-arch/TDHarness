@@ -15,6 +15,13 @@
 // And two checks before anything is printed: the same picture twice in one 设计意向 stops it (IMG_DUP, exit 5); a
 // picture whose short side is under 1000 px is named (IMG_SMALL) — sizes read from the JPEG / PNG / WebP header here.
 //
+// wedding-intent-order-v3 (2026-12-02, the user: 「第一页是设计意向 下面是客户信息 第二页客户简介及婚礼风格方向 下一页展示
+// 婚礼故事，或者主题的延伸 下一页就是颜色搭配等等，然后再到元素，在下一页就是活动延伸及挑选 最后到花艺的部分。最后一页是谢谢
+// 观看」): the cover is 设计意向 with the date, the couple and the place under it (the theme has its own page); 新人资讯
+// says the 婚礼方向; after 设计主题 an optional 主题延伸 page (the theme carried into each area: Part one 游玩区 …);
+// pages marked "pick" number their pictures so the couple can pick by number; the last page is 谢谢观看. The order is
+// cover, 新人资讯, 设计主题 (+ 主题延伸), 配色, then the spec's pages as written (元素, 活动延伸及挑选, 花艺), 谢谢观看.
+//
 //   node make-pdf.js <spec.json> <out.pdf>
 //
 // spec.json — pictures are files on this computer; one that is not there is left out, never invented. A picture is a
@@ -23,12 +30,13 @@
 //   "brand":    { "logo": "…/logo.png", "nav": ["wedding", "events"], "footerLeft": "est 年份", "footerCenter": "公司名",
 //                 "footerSub": "城市 / 城市", "footerRight": "example.com", "accent": "#b08d57" },
 //   "band":     "#8ea3bd",                                    ← optional: the theme colour of the bands (else from 配色 A)
-//   "cover":    { "title": "主题四到六字", "en": "English line", "lines": ["一句", "一句"], "date": "2023 / 12 / 09",
-//                 "couple": "新郎 & 新娘", "venue": "Wedding Reception @场地" },
-//   "info":     { "rows": [["新郎", "…"], ["新娘", "…"], ["婚礼日期", ""] …],   ← an empty value prints 待定
+//   "cover":    { "date": "2023 / 12 / 09", "couple": "新郎 & 新娘", "venue": "Wedding Reception @场地",
+//                 "title": "…", "en": "…", "lines": ["…"] },   ← title / en / lines show only when there is no theme page
+//   "info":     { "rows": [["新郎", "…"], ["新娘", "…"], ["婚礼日期", ""], ["婚礼方向", "三四个风格词"] …],   ← "" prints 待定
 //                 "lines": ["两三句短句"], "photos": ["…/a.jpg", "…/b.jpg"] },
 //   "theme":    { "keywords": ["工作相识", { "text": "双向奔赴", "key": true }, …], "title": "双人舞",
-//                 "en": "Together becoming the ultimate romance", "sub": "（并肩成为终极浪漫）", "lines": ["…"], "photo": "…" },
+//                 "en": "Together becoming the ultimate romance", "sub": "（并肩成为终极浪漫）", "lines": ["…"], "photo": "…",
+//                 "parts": [ { "zone": "游玩区", "word": "我 0", "line": "我认识以及和你热络的关键事件" }, … ] },   ← 主题延伸
 //   "palettes": [ { "name": "A", "main": ["#fff", "#9fb5cc", "#3f5f93"], "accent": ["#5d7f35", "#111"], "photos": ["…", "…", "…"] }, … ],
 //   "palette":  { "colors": [{ "hex": "#2f3b26" }], "photos": ["…"] },   ← the older single palette, still read
 //   "layout":   { "photo": "…/site.jpg", "note": "可省" },
@@ -36,8 +44,9 @@
 //                 { "subtitle": "大型拱门架构", "groups": [ { "title": "设计方向", "items": [ … ] } ] },   ← a direction
 //                 { "keyword": "自然 / 灵动 / 留白", "colors": ["#…", …], "items": [ … 5 ] },              ← 风格方向
 //                 { "material": "Curtain", "title": "帷幔", "items": [ … 3 ] },                            ← 材质
-//                 { "divider": "· 主仪式区设计元素" } ],                                                  ← a section page
-//   "end":      { "qr": "…/qr.png" }
+//                 { "divider": "· 主仪式区设计元素" },                                                    ← a section page
+//                 { "pick": true, "groups": [ { "title": "游戏互动", "items": [ … ] } ] } ],   ← numbered: the couple picks
+//   "end":      { "qr": "…/qr.png" }                              ← 谢谢观看, with the QR under it
 // }
 // Prints PDF_OK=<out> pages=<n> (TDH_PDF_HTML_ONLY=1: HTML_OK=<html> pages=<n>, nothing printed).
 // wedding-intent-check-v1 (2026-12-03: 「想办法解决读取PDF的报错问题」 — the agent wrote its own scripts to open
@@ -212,6 +221,7 @@ function row(items, x, y, w, hmax, o) {
   items.forEach((it, i) => {
     const wi = as[i] * h;
     html += photo(it, cx, y, wi, h, { reflect: o.reflect });
+    if (o.num) html += '<b class="no" style="left:' + px(cx + 12) + ";top:" + px(y + 12) + '">' + String(o.num + i).padStart(2, "0") + "</b>";
     if (it.label && o.labels !== false) html += '<figcaption style="' + box(cx - gap / 2 - 2, under + 20, wi + gap + 4, 70) + ";font-size:" + px(fs) + ";letter-spacing:" + px(fs >= 21 ? 3 : 1) + '">·' + esc(clean(it.label)) + "</figcaption>";
     cx += wi + gap;
   });
@@ -231,13 +241,16 @@ const cjkW = (s, size, ls) => [...String(s)].reduce((n, c) => n + (/[\x00-\xff]/
 const region = (t) => String(t || "").replace(/\s*参考\s*$/, "").trim() || String(t || "");
 
 // ---------- pages ----------
-function coverPage(spec, t) {
+// 设计意向, and under it the couple's details: the date and their names, the place. With a theme page the theme is
+// there, not here; an older spec without one keeps its title, English line and lines on the cover.
+function coverPage(spec, t, themed) {
   const c = spec.cover || {};
-  const en = c.en || (spec.theme && spec.theme.en) || "";
+  const meta = '<div class="meta"><div>' + esc([c.date, c.couple].filter(Boolean).join("   ")) + "</div><div>" + esc(c.venue || "") + "</div></div>";
+  if (themed) return frame(spec, '<div class="cover solo"><div class="kicker">设计意向</div>' + meta + "</div>", "is-cover");
+  const en = c.en || "";
   const title = c.title && c.title !== "设计意向" ? '<h1>' + esc(c.title) + "</h1>" : "";
   return frame(spec, '<div class="cover"><div class="kicker">设计意向</div>' + title + (en ? '<div class="en" style="color:' + t.dk + '">' + esc(en) + "</div>" : "") +
-    (c.lines || []).map((l) => "<p>" + esc(l) + "</p>").join("") +
-    '<div class="meta"><div>' + esc([c.date, c.couple].filter(Boolean).join("   ")) + "</div><div>" + esc(c.venue || "") + "</div></div></div>", "is-cover");
+    (c.lines || []).map((l) => "<p>" + esc(l) + "</p>").join("") + meta + "</div>", "is-cover");
 }
 
 function infoPage(spec, t, rows) {
@@ -276,6 +289,22 @@ function themePage(spec, t) {
     '<div class="th-l" style="color:' + t.dk + '">' + (th.lines || []).map((l) => "<p>" + esc(l) + "</p>").join("") + "</div></div>";
   if (ph) h += photo(ph, 1452, 432, 305, 395, {});
   return { html: frame(spec, h, "is-theme"), n, photo: !!ph };
+}
+
+// 主题延伸: the theme carried into each area, one part to a line, on stepped bands (Part one 游玩区：我 0 —— …).
+const PART = ["one", "two", "three", "four", "five"];
+const partsOf = (th) => (Array.isArray(th && th.parts) ? th.parts : []).filter((p) => p && typeof p === "object" && [p.zone, p.word, p.line].some((v) => String(v || "").trim())).slice(0, 5);
+function partsPage(spec, t, parts) {
+  let h = heading("主题延伸", "Theme", 150, 186);
+  const step = Math.min(165, 560 / parts.length);
+  parts.forEach((p, i) => {
+    const x = i % 2 ? 760 : 560, y = 340 + i * step;
+    h += '<div class="band" style="' + box(x - 220, y - 16, 1340, step - 22) + ";background:linear-gradient(90deg," + rgba(t.light, 0) + " 0%," + rgba(t.light, 0.55) + " 30%," + rgba(t.light, 0.22) + " 75%," + rgba(t.light, 0) + ' 100%)"></div>';
+    h += '<div class="part" style="left:' + px(x) + ";top:" + px(y) + '"><div><span class="pn">Part ' + PART[i] + "</span>" +
+      (String(p.zone || "").trim() ? '<span class="pz">' + esc(String(p.zone).trim()) + "：</span>" : "") + (String(p.word || "").trim() ? "<b>" + esc(String(p.word).trim()) + "</b>" : "") + "</div>" +
+      (String(p.line || "").trim() ? '<p style="color:' + t.dk + '">—— ' + esc(String(p.line).trim()) + "</p>" : "") + "</div>";
+  });
+  return frame(spec, h, "is-parts");
 }
 
 function palettePage(spec, p) {
@@ -326,8 +355,9 @@ function materialPage(spec, pg) {
 }
 
 // One or two titled groups of pictures. A page with a subtitle is a direction (设计方向 Direction, its name top
-// right); any other page is an area: 「<区名> Inspiration」.
-function refPage(spec, pg, kept) {
+// right); any other page is an area: 「<区名> Inspiration」. num: the number of its first picture on a page to pick
+// from (0: no numbers).
+function refPage(spec, pg, kept, num) {
   const direction = !!(pg.subtitle && String(pg.subtitle).trim());
   let h = "";
   if (kept.length === 1) {
@@ -339,12 +369,12 @@ function refPage(spec, pg, kept) {
     const labels = items.some((x) => x.label);
     const hmax = labels ? 425 : 460;
     const top = labels ? 350 : 362;
-    h += row(items, 200, top, 1520, hmax, { gap: 10 }).html;
+    h += row(items, 200, top, 1520, hmax, { gap: 10, num }).html;
   } else {
     kept.forEach((g, i) => {
       const x = i === 0 ? 150 : 1000;
       h += heading(region(g.title), g.script || "Inspiration", x, 196, { size: 34, ls: 6, script: 92 });
-      h += row(pics(g.items, 4), x, 372, 770, 400, { gap: 10 }).html;
+      h += row(pics(g.items, 4), x, 372, 770, 400, { gap: 10, num: num && (i ? num + pics(kept[0].items, 4).length : num) }).html;
     });
   }
   if (direction) h += '<div class="sub">' + esc(pg.subtitle) + "</div>";
@@ -357,20 +387,29 @@ function pages(spec) {
   out.summary = sum;
   const t = tone(spec);
   const labels = (items) => pics(items, 6).map((x) => clean(x.label) || "（无标签）");
+  let picked = 0; // pictures numbered so far on the pages to pick from
   const c = spec.cover || {};
-  out.push(coverPage(spec, t));
-  sum.push("封面「" + (c.title || "设计意向") + "」");
+  const themed = !!(spec.theme && (Array.isArray(spec.theme.keywords) || spec.theme.title));
+  out.push(coverPage(spec, t, themed));
+  sum.push("封面「设计意向」 " + [c.date, c.couple, c.venue].map((v) => String(v || "").trim() || "（空）").join(" / ") + (!themed && c.title ? " 主题「" + c.title + "」" : ""));
   const rows = ((spec.info || {}).rows || []).filter((r) => Array.isArray(r) && r.length >= 1 && String(r[0] || "").trim());
   if (rows.length) {
     const r = infoPage(spec, t, rows);
     out.push(r.html);
-    const tbd = rows.filter((x) => !String(x[1] == null ? "" : x[1]).trim()).map((x) => x[0]);
-    sum.push("新人资讯 " + rows.length + " 行 照片 " + r.photos + (tbd.length ? " 待定：" + tbd.join("、") : ""));
+    const val = (x) => String(x[1] == null ? "" : x[1]).trim();
+    const tbd = rows.filter((x) => !val(x)).map((x) => x[0]);
+    const dir = rows.find((x) => /方向|风格/.test(x[0]));
+    sum.push("新人资讯 " + rows.length + " 行 照片 " + r.photos + (dir && val(dir) ? " 婚礼方向：" + val(dir) : dir ? "" : " 没写婚礼方向") + (tbd.length ? " 待定：" + tbd.join("、") : ""));
   }
-  if (spec.theme && (Array.isArray(spec.theme.keywords) || spec.theme.title)) {
+  if (themed) {
     const r = themePage(spec, t);
     out.push(r.html);
     sum.push("设计主题「" + (spec.theme.title || "") + "」 关键词 " + r.n + (r.photo ? " 照片 1" : " 照片 0"));
+    const parts = partsOf(spec.theme);
+    if (parts.length) {
+      out.push(partsPage(spec, t, parts));
+      sum.push("主题延伸 " + parts.length + " 段：" + parts.map((p) => String(p.zone || p.word || "").trim() || "（无区名）").join(" / "));
+    }
   }
   for (const p of palettesOf(spec)) {
     const r = palettePage(spec, p);
@@ -401,13 +440,20 @@ function pages(spec) {
     }
     const kept = (pg.groups || []).filter((g) => g && pics(g.items).length).slice(0, 2);
     if (kept.length) {
-      out.push(refPage(spec, pg, kept));
-      sum.push((pg.subtitle ? "〔" + pg.subtitle + "〕" : "") + kept.map((g) => (g.title || "（无标题）") + " " + labels(g.items).length + " 张：" + labels(g.items).join(" / ")).join(" ｜ "));
+      const n = kept.length === 1 ? pics(kept[0].items, 6).length : kept.reduce((a, g) => a + pics(g.items, 4).length, 0);
+      const num = pg.pick ? picked + 1 : 0;
+      out.push(refPage(spec, pg, kept, num));
+      if (pg.pick) picked += n;
+      const each = (g) => (kept.length === 1 ? labels(g.items) : labels(g.items).slice(0, 4));
+      sum.push((num ? "可挑选 " + String(num).padStart(2, "0") + "–" + String(picked).padStart(2, "0") + " " : "") + (pg.subtitle ? "〔" + pg.subtitle + "〕" : "") +
+        kept.map((g) => (g.title || "（无标题）") + " " + each(g).length + " 张：" + each(g).join(" / ")).join(" ｜ "));
     }
   }
+  // The last page: 谢谢观看, with the company's QR under it.
   const e = spec.end || {};
-  out.push(frame(spec, '<div class="end">' + (img(e.qr, "qr") || "") + "</div>", "is-end"));
-  sum.push("结尾 二维码" + (isPic(e.qr) ? "" : "（缺）"));
+  const qr = img(e.qr, "qr");
+  out.push(frame(spec, '<div class="thanks"><div class="ty" style="color:' + t.sig + '">Thanks for your watching</div><div class="ty-zh">谢谢观看</div>' + qr + "</div>", "is-end"));
+  sum.push("结尾 谢谢观看" + (qr ? " 二维码" : "（没有二维码）"));
   return out;
 }
 
@@ -457,6 +503,8 @@ figcaption { text-align: center; font-size: 23px; letter-spacing: 3px; color: #2
 .cover .en { position: absolute; left: 0; right: 0; top: 438px; font: 70px/1 ${SCRIPT}; }
 .cover p { position: relative; top: 560px; margin: 0 0 12px; font-size: 25px; letter-spacing: 3px; color: #666; }
 .cover .meta { position: absolute; left: 0; right: 0; top: 742px; font-size: 31px; letter-spacing: 7px; color: #8e8e8e; line-height: 1.75; }
+.cover.solo .kicker { top: 372px; font-size: 52px; letter-spacing: 20px; color: #1e1e1e; }
+.cover.solo .meta { top: 700px; }
 /* 新人资讯 */
 .info-t { left: 200px; top: 300px; margin: 0; font-size: 44px; font-weight: 400; letter-spacing: 6px; z-index: 2; }
 .facts { left: 200px; top: 410px; margin: 0; font-size: 31px; line-height: 60px; z-index: 2; }
@@ -478,6 +526,12 @@ figcaption { text-align: center; font-size: 23px; letter-spacing: 3px; color: #2
 .th-s { font-size: 30px; letter-spacing: 3px; margin-bottom: 30px; }
 .th-l { font-size: 24px; line-height: 1.95; letter-spacing: 2px; }
 .th-l p { margin: 0; }
+/* 主题延伸 */
+.part { z-index: 2; white-space: nowrap; }
+.part .pn { font: italic 28px ${LATIN}; letter-spacing: 2px; color: #444; margin-right: 26px; }
+.part .pz { font-size: 30px; letter-spacing: 4px; }
+.part b { font-weight: 400; font-size: 42px; letter-spacing: 8px; margin-left: 14px; }
+.part p { margin: 14px 0 0 150px; font-size: 25px; letter-spacing: 3px; }
 /* 配色 */
 .pantone { left: 1000px; top: 318px; font: 300 92px/1 ${LATIN}; letter-spacing: 4px; color: #111; z-index: 3; }
 .color { left: 1318px; top: 300px; font: 190px/1 ${SCRIPT}; z-index: 2; opacity: .8; }
@@ -497,8 +551,11 @@ figcaption { text-align: center; font-size: 23px; letter-spacing: 3px; color: #2
 .layout img { flex: 1; min-height: 0; max-width: 100%; object-fit: contain; }
 .layout p { font-size: 22px; color: #555; }
 .divider { left: 0; right: 0; top: 505px; text-align: center; font-size: 40px; letter-spacing: 10px; color: #333; z-index: 2; }
-.end { left: 0; right: 0; top: 160px; bottom: 160px; display: flex; align-items: center; justify-content: center; }
-.end .qr { width: 240px; height: 240px; object-fit: contain; }
+.no { z-index: 4; min-width: 46px; height: 46px; padding: 0 8px; border-radius: 23px; background: rgba(255,255,255,.9); color: #222; font: 24px/46px ${LATIN}; text-align: center; letter-spacing: 1px; box-shadow: 0 2px 6px rgba(0,0,0,.18); }
+.thanks { left: 0; right: 0; top: 250px; text-align: center; z-index: 2; }
+.thanks .ty { font: 132px/1.15 ${SCRIPT}; white-space: nowrap; }
+.thanks .ty-zh { margin-top: 40px; font-size: 40px; letter-spacing: 18px; color: #333; }
+.thanks .qr { display: block; margin: 46px auto 0; width: 170px; height: 170px; object-fit: contain; }
 `;
 }
 

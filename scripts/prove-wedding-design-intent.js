@@ -11,6 +11,9 @@
 // 4–5 smaller pictures at their own proportions; the same picture twice stops it (IMG_DUP, exit 5), a picture under
 // 1000 px on its short side is named (IMG_SMALL); an older spec still prints; the skill writes down the rules (story →
 // keywords → theme, 待定 instead of borrowed facts, 元素 + 做法 labels, 3–5 ceremony structures of 4, the picking rules).
+// wedding-intent-order-v3 (the user: 「第一页是设计意向 下面是客户信息 第二页客户简介及婚礼风格方向 … 最后一页是谢谢观看」):
+// the cover is 设计意向 + the couple's details, 新人资讯 names the 婚礼方向, a 主题延伸 page after 设计主题, pages to pick
+// from number their pictures across the whole document, the last page is 谢谢观看; the skill lists the eight parts in order.
 // Prints WEDDING_INTENT_PROVE_OK=1.
 "use strict";
 const assert = require("assert");
@@ -59,7 +62,8 @@ const spec = {
   cover: { title: "在这一页相遇", en: "Two pages, one story", lines: ["一句", "两句"], date: "待定", couple: "新郎<script>x</script> & 新娘", venue: "Wedding Reception @草坪" },
   info: { rows: [["新郎", "甲"], ["新娘", "乙"], ["婚礼日期", ""], ["婚礼方向", "森系 白绿"]], lines: ["短句"], photos: [P[0], path.join(tmp, "missing.jpg")] },
   theme: { keywords: ["图书馆", "同一本书", { text: "双向奔赴", key: true }, "慢热", "旅行", "默契"], title: "在这一页相遇", en: "We met on the same page",
-    sub: "（翻到同一页）", lines: ["第一行", "第二行"], photo: P[1] },
+    sub: "（翻到同一页）", lines: ["第一行", "第二行"], photo: P[1],
+    parts: [{ zone: "游玩区", word: "我 0", line: "我认识你的那件事" }, { zone: "仪式区", word: "们 1+1" }, { zone: " ", word: "", line: "" }, "bad"] },
   palettes: [
     { name: "A", main: ["#ffffff", "#a9bdd3", "#3f5f93"], accent: ["#5f8a3a", "#111111"], photos: [P[2], P[3], P[4]] },
     { main: ["#f3efe9", "#b3a2d3", "#7d66ad"], accent: ["#5f6db0", "#a7a9ac", "#7f9e5c", "#222222"], photos: [P[5], P[6], P[7], P[8]] },
@@ -68,12 +72,13 @@ const spec = {
   pages: [
     { keyword: "自然 / 灵动 / 留白", colors: ["#f4f1ea", "#d9d4c7", "#b9c6a3", "#6f8f4e"], items: [P[9], P[10], P[11], P[12], P[13]] },
     { material: "Curtain", title: "帷幔", items: [P[14], P[15], P[16]] },
-    { groups: [{ title: "指引参考", items: [{ image: P[17], label: "指示标识" }, { image: P[18], label: "·原木迎宾牌" }] }, { title: "签到参考", items: [{ image: P[19], label: "签到唱片" }] }] },
+    { pick: true, groups: [{ title: "指引参考", items: [{ image: P[17], label: "指示标识" }, { image: P[18], label: "·原木迎宾牌" }] }, { title: "签到参考", items: [{ image: P[19], label: "签到唱片" }] }] },
     { groups: [{ title: "仪式参考", items: P.slice(20, 28).map((p, i) => ({ image: p, label: "元素" + i })) }] },
     { groups: [{ title: "空的", items: [{ image: path.join(tmp, "missing2.jpg"), label: "x" }] }] },
     { divider: "· 主仪式区设计元素" },
     { subtitle: "大型拱门架构", groups: [{ title: "设计方向", items: [{ image: P[28], label: "白色拱门&花艺", focus: "30% 40%", zoom: 1.6 }, { image: P[29], label: "花艺", focus: "999% x", zoom: 9 }, { image: P[30], label: "木质造型&缠绕式花艺结合" }, { image: SMALL, label: "镜面通道" }] }] },
-    { groups: [{ title: "婚礼氛围", script: "After Party", items: [{ image: P[31], label: "现场乐队" }, { image: P[32], label: "冷焰火" }] }] },
+    { pick: true, groups: [{ title: "婚礼氛围", script: "After Party", items: [{ image: P[31], label: "现场乐队" }, { image: P[32], label: "冷焰火" }] }] },
+    { groups: [{ title: "花艺", items: [{ image: P[38], label: "绣球&蒲苇 垂坠式" }, { image: P[39], label: "葱花&绣球 地面花境" }] }] },
   ],
   end: { qr: pic("qr", 400, 400) },
 };
@@ -83,7 +88,7 @@ assert.strictEqual(r.status, 0, r.stderr + r.stdout);
 const out = r.stdout;
 const m = /HTML_OK=(.+) pages=(\d+)/.exec(out);
 assert.ok(m, out);
-assert.strictEqual(Number(m[2]), 13, "cover, 新人资讯, 设计主题, 配色 A, 配色 B, Keyword, 材质, two reference pages, a section page, a direction page, After Party, end; no site photo, no empty page");
+assert.strictEqual(Number(m[2]), 15, "cover, 新人资讯, 设计主题, 主题延伸, 配色 A, 配色 B, Keyword, 材质, two reference pages, a section page, a direction page, After Party, 花艺, 谢谢观看; no site photo, no empty page");
 const html = fs.readFileSync(m[1], "utf8");
 assert.ok(html.includes("@page { size: 1920px 1080px"), "landscape 16:9 pages");
 assert.ok(!html.includes("<script>x</script>") && html.includes("&lt;script&gt;x&lt;/script&gt;"), "text stays text");
@@ -129,6 +134,19 @@ const widths = [...ceremony.matchAll(/<figure class="ph" style="left:\d+px;top:\
 assert.ok(widths.length === 6 && widths.every((w) => w[1] === widths[0][1]) && widths[1][0] > widths[0][0] * 1.5, "one height, widths from the pictures: " + JSON.stringify(widths));
 assert.ok(widths[0][1] <= 425, "smaller pictures, white all round: " + widths[0][1]);
 
+// wedding-intent-order-v3: the order, the cover, 主题延伸, the numbers to pick by, 谢谢观看.
+assert.deepStrictEqual(sections.map((s) => (/^class="page (is-[a-z]+)?/.exec(s) || [])[1] || "ref"),
+  ["is-cover", "is-info", "is-theme", "is-parts", "is-palette", "is-palette", "is-keyword", "is-material", "is-ref", "is-ref", "ref", "is-direction", "is-ref", "is-ref", "is-end"], "the user's order");
+const [cover] = page("is-cover"), [parts] = page("is-parts"), [end] = page("is-end");
+assert.ok(cover.includes('<div class="cover solo"><div class="kicker">设计意向</div><div class="meta"><div>待定   新郎&lt;script&gt;x&lt;/script&gt; &amp; 新娘</div><div>Wedding Reception @草坪</div></div></div>'), "the cover: 设计意向, the couple's details under it");
+assert.ok(!cover.includes("<h1>") && !cover.includes("Two pages, one story") && !cover.includes("一句"), "the theme is on its own page, not the cover");
+assert.ok(hd("主题延伸", "Theme").test(parts) && parts.includes('<span class="pn">Part one</span><span class="pz">游玩区：</span><b>我 0</b></div>') && parts.includes("—— 我认识你的那件事</p>"), "主题延伸: Part one 游玩区：我 0 —— …");
+assert.ok(parts.includes('<span class="pn">Part two</span><span class="pz">仪式区：</span><b>们 1+1</b></div></div>') && !parts.includes("Part three"), "an empty part is left out");
+assert.deepStrictEqual([...html.matchAll(/<b class="no"[^>]*>(\d+)<\/b>/g)].map((x) => x[1]), ["01", "02", "03", "04", "05"], "pages to pick from: numbered across the document");
+assert.ok(!sections.filter((s) => !/>(指引|婚礼氛围)</.test(s)).some((s) => s.includes('class="no"')), "only pages marked pick");
+assert.ok(hd("花艺", "Inspiration").test(html), "花艺 Inspiration");
+assert.ok(end.includes('<div class="ty"') && end.includes(">Thanks for your watching</div>") && end.includes('<div class="ty-zh">谢谢观看</div>') && end.includes('class="qr"'), "the last page: 谢谢观看, the QR under it");
+
 const js = fs.readFileSync(MAKE, "utf8");
 assert.ok(!/bigday|big day|一通达|壹通达|廣州|珠海/i.test(js), "no company in the script");
 
@@ -136,9 +154,10 @@ assert.ok(!/bigday|big day|一通达|壹通达|廣州|珠海/i.test(js), "no com
 for (const p of ["missing.jpg", "no-site.jpg", "missing2.jpg"]) assert.ok(out.includes("IMG_MISSING " + path.join(tmp, p)), "a picture it cannot read is named: " + p);
 const mk = require(MAKE);
 const summary = mk.pages(spec).summary;
-assert.strictEqual(summary.length, 13, "one line per page");
-assert.ok(/^封面「/.test(summary[0]) && summary[1] === "新人资讯 4 行 照片 1 待定：婚礼日期" && /^结尾 二维码/.test(summary[12]), summary.join(" | "));
-assert.ok(summary[2] === "设计主题「在这一页相遇」 关键词 6 照片 1" && summary[3] === "配色方案 A 主色 3 点缀 2 照片 3" && summary[4] === "配色方案 B 主色 3 点缀 4 照片 3（多给的 1 张没放）", summary.join(" | "));
+assert.strictEqual(summary.length, 15, "one line per page");
+assert.ok(summary[0] === "封面「设计意向」 待定 / 新郎<script>x</script> & 新娘 / Wedding Reception @草坪" && summary[1] === "新人资讯 4 行 照片 1 婚礼方向：森系 白绿 待定：婚礼日期" && summary[14] === "结尾 谢谢观看 二维码", summary.join(" | "));
+assert.ok(summary[2] === "设计主题「在这一页相遇」 关键词 6 照片 1" && summary[3] === "主题延伸 2 段：游玩区 / 仪式区" && summary[4] === "配色方案 A 主色 3 点缀 2 照片 3" && summary[5] === "配色方案 B 主色 3 点缀 4 照片 3（多给的 1 张没放）", summary.join(" | "));
+assert.ok(summary.includes("可挑选 01–03 指引参考 2 张：指示标识 / 原木迎宾牌 ｜ 签到参考 1 张：签到唱片") && summary.includes("可挑选 04–05 婚礼氛围 2 张：现场乐队 / 冷焰火"), summary.join(" | "));
 assert.ok(summary.includes("风格方向 Keyword 自然 / 灵动 / 留白 色条 4 照片 5") && summary.includes("材质 Curtain「帷幔」 照片 3"), summary.join(" | "));
 assert.ok(summary.some((t) => /指引参考 \d+ 张：.*指示标识/.test(t)), "a reference page lists its pictures by label");
 assert.ok(summary.some((t) => t === "分区页「· 主仪式区设计元素」") && summary.some((t) => /^〔大型拱门架构〕/.test(t)), "section and direction pages named");
@@ -194,10 +213,13 @@ assert.strictEqual(Number(om[2]), 6, "an older spec: cover, 新人资讯, 配色
 const ohtml = fs.readFileSync(om[1], "utf8");
 assert.ok(ohtml.includes("配色方案</span>") && !ohtml.includes("深绿") && !ohtml.includes("象牙白") && tiers(ohtml.split("<section ").find((s) => s.includes("is-palette"))).join() === "2,0", "its palette as dots, no colour names");
 assert.ok(hd("设计方向", "Direction").test(ohtml) && hd("指引", "Inspiration").test(ohtml), "its pages in the new titles");
+assert.ok(ohtml.includes('<div class="cover"><div class="kicker">设计意向</div><h1>旧的</h1><p>一句</p><div class="meta">') && ohtml.includes(">谢谢观看</div>"), "no theme page: its title stays on the cover; it ends with 谢谢观看");
+const os1 = mk.pages(old).summary;
+assert.ok(os1[0] === "封面「设计意向」 2026 / 12 / 20 / 甲 & 乙 / Wedding Reception @草坪 主题「旧的」" && os1[1] === "新人资讯 2 行 照片 2 没写婚礼方向", os1.join(" | "));
 
 // The skill writes down what a 设计意向 is and the rules, beforehand (no 「交付后自评」 step: the user does not want one).
 const skill = fs.readFileSync(path.join(DIR, "SKILL.md"), "utf8");
-for (const s of ["设计意向是什么", "视觉方向确认书", "只用真实照片", "不用 AI 生成", "元素短标签", "按区域组织", "不放座位图", "方向", "截取有价值的部分", "只截取、不改图", "一定是 PDF", "make-pdf.js", "审美档案", "不要把案例 PDF 渲染成图片"]) {
+for (const s of ["设计意向是什么", "视觉方向确认书", "只用真实照片", "不用 AI 生成", "元素短标签", "按上面的顺序和区域组织", "不放座位图", "方向", "截取有价值的部分", "只截取、不改图", "一定是 PDF", "make-pdf.js", "审美档案", "不要把案例 PDF 渲染成图片"]) {
   assert.ok(skill.includes(s), "the skill says: " + s);
 }
 for (const s of ["IMG_MISSING", "PAGE", "PROOF=", "不要自己写脚本去读 PDF", "IMG_DUP", "IMG_SMALL"]) assert.ok(skill.includes(s), "the skill says how to check: " + s);
@@ -212,5 +234,10 @@ for (const s of [
   "设计方向 Direction", "Inspiration", "Pantone", "两层色点",
 ]) assert.ok(skill.toLowerCase().includes(s.toLowerCase()), "the skill says: " + s);
 assert.ok(!/自评/.test(skill), "no 交付后自评 step");
+// The eight parts, in the user's order.
+const order = ["1. **封面**：「设计意向」，下面是客户信息", "2. **客户简介及婚礼风格方向**", "3. **婚礼故事 / 主题延伸**", "4. **颜色搭配**", "5. **元素**", "6. **活动延伸及挑选**", "7. **花艺**", "8. **谢谢观看**"];
+const at = order.map((s) => skill.indexOf(s));
+assert.ok(at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])), "the skill lists the parts in order: " + JSON.stringify(at));
+for (const s of ["婚礼方向", '"pick": true', "parts", "新人报编号挑", "可挑选 01–05", "没写婚礼方向"]) assert.ok(skill.includes(s), "the skill says: " + s);
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log("WEDDING_INTENT_PROVE_OK=1");
