@@ -167,4 +167,99 @@ out = await shell.erpWhere(() => null, call({ ok: true, url: GOOD }));
 assert.deepEqual(out, { ok: false, error: "relay" });
 await relay.close();
 site.close();
+
+// --- company-erp-auto-v1: ERPNext's login page never shows in the frame -----------------------------------------
+const seen = [];
+const site2 = http.createServer((req, res) => {
+	seen.push({ url: req.url, cookie: req.headers.cookie || "" });
+	if (req.url.startsWith("/erp/tdh-sso/start?t=bad")) { res.writeHead(403, { "content-type": "text/html" }); return res.end("<p>used</p>"); }
+	if (req.url.startsWith("/erp/tdh-sso/start")) {
+		res.writeHead(302, { location: ERP + "/tdh-sso/authorize?state=s2", "set-cookie": "tdh_sso=signed; Path=/tdh-sso; HttpOnly; Secure" });
+		return res.end();
+	}
+	if (req.url.startsWith("/erp/login")) { res.writeHead(200, { "content-type": "text/html" }); return res.end("<html>ERPNext Sign In</html>"); }
+	if (req.url.startsWith("/erp/desk/") && !/(^|; )sid=good/.test(req.headers.cookie || "")) {
+		res.writeHead(301, { location: "/login?redirect-to=%2Fdesk%2Fhome" });
+		return res.end();
+	}
+	res.writeHead(200, { "content-type": "text/html" });
+	res.end("<html><head></head>desk as " + ((req.headers.cookie || "").match(/sid=(\w+)/) || [])[1] + "</html>");
+});
+await new Promise((r) => site2.listen(0, "127.0.0.1", r));
+let tickets = 0;
+let nextTicket = () => "https://erp.example/tdh-sso/start?t=t-fresh" + String(++tickets).padStart(10, "0");
+const relay2 = relayMod.startErpRelay({ site: "http://127.0.0.1:" + site2.address().port, ports: [0], ticket: async () => nextTicket() });
+const p2 = await relay2.ready;
+const PAGE = "text/html,application/xhtml+xml";
+const ask2 = (pathName, headers = {}) => new Promise((resolve, reject) => {
+	const req = http.request({ host: "127.0.0.1", port: p2, path: pathName, headers: Object.assign({ host: "127.0.0.1:" + p2, accept: PAGE }, headers) }, (res) => {
+		let b = "";
+		res.on("data", (c) => { b += c; });
+		res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: b }));
+	});
+	req.on("error", reject);
+	req.end();
+});
+const first = relay2.pageFor("https://erp.example/tdh-sso/start?t=t-first00000000");
+assert.ok(first.startsWith("http://127.0.0.1:" + p2 + "/tdh-sso/start?t="), "the desk's first link");
+// A ticket the site turns down gives the frame nothing.
+r = await ask2("/tdh-sso/start?t=bad0000000000");
+assert.equal(r.status, 403);
+assert.ok(!(r.headers["set-cookie"] || []).some((c) => c.startsWith(relayMod.FRAME_COOKIE + "=")), "no frame cookie for a ticket turned down");
+// A ticket the site lets in: the frame's cookie, besides the site's own.
+r = await ask2(new URL(first).pathname + new URL(first).search);
+assert.equal(r.status, 302);
+const fc = (r.headers["set-cookie"] || []).find((c) => c.startsWith(relayMod.FRAME_COOKIE + "="));
+assert.ok(fc && /HttpOnly/.test(fc) && /Path=\//.test(fc) && !/Secure/i.test(fc), "the frame's cookie: " + fc);
+assert.ok((r.headers["set-cookie"] || []).some((c) => c.startsWith("tdh_sso=")), "the site's cookie still comes back");
+const FRAME = fc.split(";", 1)[0];
+// The browser kept no session: ERPNext's redirect to its login becomes a fresh TDH login, as the same person.
+let before = seen.length;
+r = await ask2("/desk/home", { cookie: FRAME + "; desk_token=SECRET" });
+assert.equal(r.status, 302);
+assert.equal(r.headers.location, "/tdh-sso/start?t=t-fresh0000000001", "a fresh one-time link, the relay's address");
+assert.equal(tickets, 1);
+assert.ok(!seen.slice(before).some((x) => x.url.startsWith("/erp/login")), "ERPNext's login page is never asked for");
+assert.ok(!seen.some((x) => x.cookie.includes(relayMod.FRAME_COOKIE) || x.cookie.includes("desk_token")), "the frame's cookie stays here");
+// Asked for the login page itself (ERPNext's own 退出, an old bookmark): the same.
+before = seen.length;
+r = await ask2("/login?redirect-to=%2Fdesk%2Fselling", { cookie: FRAME });
+assert.equal(r.status, 302);
+assert.equal(r.headers.location, "/tdh-sso/start?t=t-fresh0000000002");
+assert.equal(seen.length, before, "not passed to the site");
+// With a session the page is ERPNext's, as before.
+r = await ask2("/desk/home", { cookie: FRAME + "; sid=good" });
+assert.equal(r.status, 200);
+assert.ok(r.body.includes("desk as good") && r.body.includes("data-tdh-embed"), "the page, with the shim");
+// An API call (not a page) that ERPNext sends to its login is left as it is (ERPNext's page handles it).
+r = await ask2("/desk/home", { cookie: FRAME, accept: "application/json" });
+assert.equal(r.status, 301);
+assert.equal(r.headers.location, "/login?redirect-to=%2Fdesk%2Fhome");
+// Not the desk's frame (no cookie, another key): TDH's note, never a login, no ticket.
+const t0 = tickets;
+for (const c of [undefined, relayMod.FRAME_COOKIE + "=guess", relayMod.FRAME_COOKIE + "=" + FRAME.split("=")[1].slice(1)]) {
+	r = await ask2("/login", c ? { cookie: c } : {});
+	assert.equal(r.status, 403, "not the frame: " + c);
+	assert.ok(r.body.includes("重新打开") && !r.body.includes("Sign In"), "TDH's note");
+}
+assert.equal(tickets, t0, "no ticket for them");
+// No ticket to be had: the note.
+nextTicket = () => "";
+r = await ask2("/login", { cookie: FRAME });
+assert.equal(r.status, 503);
+assert.ok(r.body.includes("重新打开"));
+nextTicket = () => "https://evil.example/login?t=t-fresh0000000099";
+r = await ask2("/login", { cookie: FRAME });
+assert.equal(r.status, 503, "only a one-time TDH link");
+// A browser that keeps nothing goes round at most a few times, then the note.
+r = await ask2("/login", { cookie: FRAME });
+assert.equal(r.status, 429, "the fifth in two minutes");
+assert.ok(r.body.includes("重新打开"));
+await relay2.close();
+site2.close();
+// The desk gives the relay its person's one-time link (index.js erpTicket).
+assert.equal(await shell.erpTicket(call({ ok: true, url: GOOD })), GOOD);
+assert.equal(await shell.erpTicket(call({ ok: false, error: "bad-token" }, false)), "");
+assert.match(fs.readFileSync(path.join(here, "..", "desk", "plugins", "company-shell", "lib", "index.js"), "utf8"),
+	/startErpRelay\(\{ site: siteBase, ticket: erpTicket \}\)/, "the desk's relay has the ticket");
 console.log("ERP_DESK_PROVE_OK=1");
