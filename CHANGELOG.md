@@ -4,6 +4,16 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.02.9
+
+**ERPNext 的单点登录能装到任何一台服务器，不再只认第一家的地址**
+- 用户（BIGDAY 上线 ERPNext）：照第一家的做法装一套干净的 ERPNext，接上 TDH 登录，从 TDH 左栏的「ERPNext」点开就用 TDH 账号登录。
+- 原因：`server/erp/install-erp-sso.py` 和 `server/erp/erp.caddy` 写死了第一家服务器的 Tailscale 主机名；ERPNext 后端换票、问用户是谁，只能走那台机器的 Tailscale Serve。BIGDAY 的服务器没装 Tailscale。
+- 站点按安装读（`company-erp-site-v1`）：ERPNext 站点名取自它自己的安装（`/opt/tdh-erpnext/.env` 的 `ERP_SITE_NAME`）。站点名就是本机 Tailscale 名，照旧走 Tailscale Serve；否则 ERPNext 后端走 TDH 站点自己的 `https://<site.yml 主机>:<端口>/erp/tdh-sso`：信任站点自己的根证书（安装时挑出能验过站点证书的那张，和镜像自带的根证书合成一份），用 WSL 看到的 Windows 主机地址（`tdh-erpnext-winhost.service` 每次发行版启动时更新，地址变了才重建 backend）。不新开任何端口，浏览器照旧只经桌面里的中转打开 ERPNext。
+- `erp.caddy` 不再带主机名，安装时填这家的 ERPNext 站点名放进 `runtime\caddy\ext`；内容没变就不碰 Caddy，变了先校验，Caddy 没有管理端口就等没有模型回复在流时再重启（同邮件的安装）。
+- `server/erp/erp-site-setup.py`：浏览器授权仍在 `<站点>/tdh-sso/authorize`，换票和用户信息改用 `CFG["sso"]`（没给就和以前一样）。
+- 证明：新增 `scripts/prove-erp-site.py`（站点读取、两条路线、`erp.caddy` 填名和拒绝坏名、`tdh-login.yaml`、用假 `ip`/`docker` 实跑 `winhost.sh` 三种情况、ERP 安装文件不含任何 tailnet 主机名），接进 CI。
+
 ## 2026.12.02.3
 
 **把烟台服务器上一直没进仓库的改动合回来（和烟台在用的版本对齐）**
