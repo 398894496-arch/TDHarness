@@ -412,11 +412,11 @@ window.__ModuleLoader__.load({
 		const TODAY_CSS = [
 			"body { --look-page: #f0f0ef; --look-glass: rgba(255,255,255,.62); --look-glass-line: rgba(255,255,255,.78); --look-card: #fff;",
 			"  --look-ink: #1c1c1e; --look-ink2: #6e6e73; --look-ink3: #a1a1a6; --look-soft: rgba(120,120,128,.10); --look-thumb: rgba(120,120,128,.14);",
-			"  --look-sky: #a9cbef; --look-mist: #cfe0f2; --look-peach: #f7dcc0; --look-accent: #2f6fe4; --look-red: #ff453a;",
+			"  --look-sky: #a9cbef; --look-mist: #cfe0f2; --look-peach: #f7dcc0; --look-accent: #2f6fe4; --look-red: #ff453a; --look-green: #30a46c; --look-orange: #c26a00;",
 			"  --look-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06); --look-float: 0 2px 8px rgba(0,0,0,.08), 0 10px 30px rgba(0,0,0,.08); }",
 			"body[data-ds-dark-theme] { --look-page: #161618; --look-glass: rgba(40,40,44,.6); --look-glass-line: rgba(255,255,255,.08); --look-card: #232326;",
 			"  --look-ink: #f2f2f4; --look-ink2: #a1a1a8; --look-ink3: #6c6c72; --look-soft: rgba(255,255,255,.07); --look-thumb: rgba(255,255,255,.14);",
-			"  --look-sky: #1f3a5e; --look-mist: #223349; --look-peach: #4a3626; --look-accent: #79a6ff;",
+			"  --look-sky: #1f3a5e; --look-mist: #223349; --look-peach: #4a3626; --look-accent: #79a6ff; --look-red: #ff6961; --look-green: #5fd38a; --look-orange: #ffb340;",
 			"  --look-shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.3); --look-float: 0 2px 8px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.35); }",
 			// The user (2026-11-24): 「左边能不能是毛玻璃，中间渐变也优化一下」 — the page is soft light (sky at the top left,
 			// apricot at the bottom right, mist between, as the chat column), so the left card has something to frost.
@@ -4498,7 +4498,62 @@ window.__ModuleLoader__.load({
 			".cs-sc-in { width: 100%; height: 30px; padding: 0 9px; border-radius: 9px; border: 1px solid var(--look-glass-line); background: var(--look-card); color: var(--look-ink); font: 13px " + FONT + "; box-sizing: border-box; }",
 			".cs-sc-team { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13.5px; } .cs-sc-team select { height: 28px; border-radius: 8px; }",
 			".cs-sc-hist { font-size: 12px; color: var(--look-ink2); line-height: 1.6; margin: 0; padding: 0; list-style: none; } .cs-sc-hist b { color: var(--look-ink); font-weight: 500; }",
-			".cs-sc-err { color: #e5484d; font-size: 12.5px; margin: 6px 0; } .cs-sc-note { color: var(--look-ink2); font-size: 12px; margin: 6px 0; }"
+			".cs-sc-err { color: #e5484d; font-size: 12.5px; margin: 6px 0; } .cs-sc-note { color: var(--look-ink2); font-size: 12px; margin: 6px 0; }",
+			// company-schedule-card-v2: the booking's own page. Skin colours (--look-*) only; the proof checks there is no other.
+			".cs-sk { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; font-family: " + FONT + "; color: var(--look-ink); }",
+			".cs-sk-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 2px 14px 8px; }",
+			".cs-sk-back { display: flex; align-items: center; gap: 2px; border: 0; background: transparent; color: var(--look-accent); font: 14px " + FONT + "; cursor: pointer; padding: 4px 4px 4px 0; }",
+			".cs-sk-sp { flex: 1; } .cs-sk-mwrap { position: relative; }",
+			".cs-sk-ib { width: 30px; height: 30px; border-radius: 10px; border: 0; display: grid; place-items: center; color: var(--look-ink2); background: var(--look-soft); cursor: pointer; }",
+			".cs-sk-ib:hover { color: var(--look-ink); }",
+			".cs-sk-ic { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }",
+			".cs-sk-menu { position: absolute; right: 0; top: 36px; z-index: 4; min-width: 132px; padding: 4px; border-radius: 12px; background: var(--look-card); box-shadow: var(--look-float); }",
+			".cs-sk-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--look-ink); font: 13.5px " + FONT + "; padding: 8px 10px; border-radius: 8px; cursor: pointer; }",
+			".cs-sk-menu button:hover { background: var(--look-soft); }",
+			".cs-sk-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 16px; display: flex; flex-direction: column; gap: 10px; }",
+			".cs-sk-card { flex: none; background: var(--look-card); border-radius: 16px; padding: 14px 16px; box-shadow: var(--look-shadow); }",
+			".cs-sk-name { font-size: 18px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }",
+			".cs-sk-link { border: 0; background: transparent; padding: 0; color: var(--look-accent); font: 500 12.5px " + FONT + "; cursor: pointer; } .cs-sk-name .cs-sk-link { font-size: 12px; }",
+			".cs-sk-meta { margin-top: 4px; font-size: 13px; color: var(--look-ink2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }",
+			".cs-sk-pill { font: 500 11.5px " + FONT + "; padding: 1px 8px; border-radius: 999px; border: 0; background: var(--look-soft); color: var(--look-ink2); }",
+			".cs-sk-pill.is-signed { color: var(--look-green); background: color-mix(in srgb, var(--look-green) 14%, transparent); }",
+			".cs-sk-pill.is-tent { color: var(--look-orange); background: color-mix(in srgb, var(--look-orange) 14%, transparent); }",
+			".cs-sk-pill.is-rush { color: var(--look-red); background: color-mix(in srgb, var(--look-red) 14%, transparent); font-size: 11px; }",
+			"button.cs-sk-pill:not(:disabled) { cursor: pointer; }",
+			".cs-sk-team { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }",
+			".cs-sk-who { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 999px; background: var(--look-soft); font-size: 12.5px; }",
+			".cs-sk-who i { width: 22px; height: 22px; border-radius: 50%; background: var(--look-card); display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 600; color: var(--look-ink2); }",
+			".cs-sk-who small { color: var(--look-ink3); font-size: 11.5px; } .cs-sk-none { font-size: 12.5px; color: var(--look-ink3); }",
+			".cs-sk-assign { margin-top: 10px; } .cs-sk-arow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; font-size: 13.5px; }",
+			".cs-sk-roles { display: flex; flex-wrap: wrap; gap: 4px; }",
+			".cs-sk-role { border: 0; border-radius: 999px; padding: 2px 8px; font: 12px " + FONT + "; background: var(--look-soft); color: var(--look-ink2); cursor: pointer; }",
+			".cs-sk-role.is-on { background: var(--look-ink); color: var(--look-card); }",
+			".cs-sk-k { font-size: 12px; color: var(--look-ink3); }",
+			".cs-sk-now { font-size: 17px; font-weight: 600; margin-top: 2px; display: flex; align-items: center; gap: 8px; }",
+			".cs-sk-due { font-size: 12.5px; margin-top: 2px; color: var(--look-ink2); } .cs-sk-due.is-late { color: var(--look-red); }",
+			".cs-sk-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 38px; width: 100%; box-sizing: border-box; border-radius: 12px; border: 0;",
+			"  font: 500 14px " + FONT + "; background: var(--look-soft); color: var(--look-ink); cursor: pointer; }",
+			".cs-sk-btn.is-main { background: var(--look-ink); color: var(--look-card); margin-top: 12px; } .cs-sk-btn:disabled { opacity: .5; cursor: default; }",
+			".cs-sk-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; } .cs-sk-two.is-one { grid-template-columns: 1fr; } .cs-sk-two .cs-sk-btn.is-main { margin-top: 0; }",
+			".cs-sk-jumpwrap select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }",
+			".cs-sk-h { display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 600; }",
+			".cs-sk-count { font-size: 12.5px; font-weight: 500; color: var(--look-accent); }",
+			".cs-sk-fold { font-size: 12.5px; color: var(--look-ink2); display: flex; align-items: center; gap: 6px; padding: 6px 0 4px; }",
+			".cs-sk-steps { list-style: none; margin: 0; padding: 0; }",
+			".cs-sk-steps li { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13.5px; border-bottom: .5px solid var(--look-soft); }",
+			".cs-sk-steps li:last-child { border-bottom: 0; } .cs-sk-steps li.cs-sk-checkli { display: block; padding: 0; border-bottom: 0; }",
+			".cs-sk-dot { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--look-ink3); flex: none; display: grid; place-items: center; box-sizing: border-box; }",
+			".cs-sk-dot .cs-sk-ic { width: 10px; height: 10px; stroke: var(--look-card); stroke-width: 3; }",
+			".cs-sk-steps li.is-done .cs-sk-dot, .cs-sk-dot.is-small { background: var(--look-green); border-color: var(--look-green); } .cs-sk-dot.is-small { width: 14px; height: 14px; }",
+			".cs-sk-steps li.is-done .cs-sk-sname { color: var(--look-ink2); }",
+			".cs-sk-steps li.is-cur { font-weight: 600; } .cs-sk-steps li.is-cur .cs-sk-dot { border-color: var(--look-ink); background: radial-gradient(circle, var(--look-ink) 0 3.5px, transparent 4px); }",
+			".cs-sk-d { margin-left: auto; font-size: 12px; color: var(--look-ink3); font-weight: 400; } .cs-sk-d.is-late { color: var(--look-red); font-weight: 500; }",
+			".cs-sk-check { display: flex; align-items: center; gap: 6px; margin: -2px 0 4px 26px; font-size: 12.5px; color: var(--look-ink2); font-weight: 400; }",
+			".cs-sk-check input, .cs-sk-arow input { accent-color: var(--look-accent); }",
+			".cs-sk-kv { display: grid; grid-template-columns: 64px 1fr; gap: 6px 10px; font-size: 13px; margin-top: 8px; } .cs-sk-kv > span:nth-child(odd) { color: var(--look-ink3); }",
+			".cs-sk-empty { margin-top: 10px; font-size: 12.5px; color: var(--look-ink2); display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--look-soft); border-radius: 10px; padding: 8px 10px; }",
+			".cs-sk-logh { display: flex; justify-content: space-between; width: 100%; border: 0; background: transparent; padding: 0; color: var(--look-ink2); font: 12.5px " + FONT + "; cursor: pointer; }",
+			".cs-sk-log .cs-sc-hist { margin-top: 8px; }"
 		].join("\n");
 		const SCHED_POLL_MS = 4000;
 		const sched = { on: false, cfg: null, data: null, err: "", cfgAt: 0, busy: null, timer: 0 };
@@ -4814,12 +4869,53 @@ window.__ModuleLoader__.load({
 							edit[s.id] ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { const e = Object.assign({}, edit); delete e[s.id]; editHook[1](e); } }, "取消") : null));
 				}));
 		}
+		// company-schedule-card-v2 (the user, 2026-12-03: a card opened must not show the other bookings when scrolled, its
+		// background must match the skin, 返回 is enough, and the buttons must make sense; the mockup 样稿): a booking opened
+		// is the column's whole page. A bar (‹ 返回, the folder, ⋯) over white cards that scroll by themselves; the list
+		// under it is not drawn at all. One dark button (this step done); red only for the step it is at, and only when late.
+		// Colours are the skin's (--look-*) only.
+		const SCHED_WEEK = "日一二三四五六";
+		const SCHED_DID = { create: "新建", "import": "导入", advance: "推进", assign: "分配", update: "改资料", archive: "归档", check: "勾选" };
+		const SCHED_ICON = {
+			back: "M14.5 6l-6 6 6 6",
+			folder: "M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
+			more: "M6 12h.01M12 12h.01M18 12h.01",
+			down: "M7 10l5 5 5-5",
+			tick: "M5 12.5l4.5 4.5L19 7.5"
+		};
+		function schedIcon(name) {
+			return React.createElement("svg", { className: "cs-sk-ic", viewBox: "0 0 24 24", "aria-hidden": "true" }, React.createElement("path", { d: SCHED_ICON[name] }));
+		}
+		function schedDate(iso) {
+			const s = String(iso || "");
+			return /^\d{4}-\d\d-\d\d/.test(s) ? new Date(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10))) : null;
+		}
+		function schedLongDay(iso) {
+			const d = schedDate(iso);
+			return d ? (d.getMonth() + 1) + " 月 " + d.getDate() + " 日 周" + SCHED_WEEK.charAt(d.getDay()) : String(iso || "");
+		}
+		function schedDaysPast(iso) {
+			const d = schedDate(iso);
+			if (!d) return 0;
+			const t = new Date();
+			t.setHours(0, 0, 0, 0);
+			return Math.round((t.getTime() - d.getTime()) / 86400000);
+		}
+		// A step's day on the card: its deadline (or the word the site gives it, 偶尔跟进 and the like).
+		function schedStepDay(s) {
+			if (!s || !s.due) return "";
+			return schedMD(s.due) + (s.due_label && s.due_label !== s.name ? " " + s.due_label : "");
+		}
 		function SchedSheet(props) {
 			const cfg = props.cfg;
 			const bHook = React.useState(null);
 			const editHook = React.useState(null);
 			const teamHook = React.useState(null);
 			const busyHook = React.useState(false);
+			const menuHook = React.useState(false);
+			const histHook = React.useState(false);
+			const doneHook = React.useState(false);
+			const scrollRef = React.useRef(null);
 			const rev = sched.data ? sched.data.rev : 0;
 			React.useEffect(function () {
 				let live = true;
@@ -4831,12 +4927,20 @@ window.__ModuleLoader__.load({
 				return function () { live = false; };
 			}, [props.id, rev]);
 			const b = bHook[0];
-			if (!b) return React.createElement("div", { className: "cs-sc-sheet" },
-				React.createElement("button", { type: "button", className: "cs-sc-back", onClick: props.close }, "‹ 返回"),
-				React.createElement("p", { className: "cs-today-empty" }, "正在打开…"));
+			const bar = function (tools) {
+				return React.createElement("div", { className: "cs-sk-bar" },
+					React.createElement("button", { type: "button", className: "cs-sk-back", onClick: props.close }, schedIcon("back"), "返回"),
+					React.createElement("span", { className: "cs-sk-sp" }), tools || null);
+			};
+			if (!b) return React.createElement("div", { className: "cs-sk" }, bar(),
+				React.createElement("div", { className: "cs-sk-scroll" }, React.createElement("p", { className: "cs-today-empty" }, "正在打开…")));
 			const stages = cfg.stages;
 			const cur = b.stage_index;
-			const next = cur >= 0 && cur < stages.length - 1 ? stages[cur + 1] : null;
+			const last = stages.length - 1;
+			const next = cur >= 0 && cur < last ? stages[cur + 1] : null;
+			const steps = b.steps || [];
+			const now = steps[cur] || null;
+			const busy = busyHook[0];
 			const run = function (route, body, okText) {
 				busyHook[1](true);
 				return schedDo(route, Object.assign({ id: b.id }, body), okText).then(function (j) { busyHook[1](false); if (j.ok && j.booking) bHook[1](Object.assign({}, b, j.booking)); return j; });
@@ -4844,104 +4948,191 @@ window.__ModuleLoader__.load({
 			const edit = editHook[0];
 			const team = teamHook[0];
 			const roles = cfg.roles || [];
-			return React.createElement("div", { className: "cs-sc-sheet" },
-				React.createElement("button", { type: "button", className: "cs-sc-back", onClick: props.close }, "‹ 返回"),
-				React.createElement("div", { className: "cs-sc-h" }, b.title),
-				React.createElement("div", { className: "cs-sc-meta" },
-					React.createElement("span", null, b.date + (b.days_left != null ? (b.days_left === 0 ? " · 就是今天" : b.days_left > 0 ? " · 还有 " + b.days_left + " 天" : " · " + (-b.days_left) + " 天前") : "")),
-					b.where ? React.createElement("span", null, "· " + b.where) : null,
-					React.createElement("button", { type: "button", className: "cs-sc-pill " + (b.status === "tentative" ? "is-tent" : "is-signed"), style: { border: 0, cursor: b.can_edit ? "pointer" : "default" },
-						title: b.can_edit ? "点一下切换已签 / 暂定" : "", disabled: !b.can_edit || busyHook[0],
-						onClick: function () { run("update", { status: b.status === "tentative" ? "signed" : "tentative" }); } }, b.status === "tentative" ? "暂定" : "已签"),
-					b.archived ? React.createElement("span", { className: "cs-sc-pill" }, "已归档") : null),
-				React.createElement("div", { className: "cs-sc-acts" },
-					next && b.can_edit ? React.createElement("button", { type: "button", className: "cs-sc-btn is-main", disabled: busyHook[0],
-						onClick: function () { run("advance", { from: b.stage }, function (j) { return j.what; }); } }, "「" + b.stage_name + "」做完 → " + next.name) : null,
-					// 改到某一步 (the user, 2026-12-03, 「加上」): an imported booking that is really further on is put right in one go.
-					// Forward, the steps passed count as done with their days not known; back, as 退回.
-					b.can_edit ? React.createElement("select", { className: "cs-sc-btn cs-sc-jump", value: "", disabled: busyHook[0], "aria-label": "改到某一步",
-						onChange: function (e) {
-							const to = e.target.value;
-							const i = stages.findIndex(function (x) { return x.id === to; });
-							if (i < 0 || i === cur) return;
-							const ask = i > cur ? "直接改到「" + stages[i].name + "」？前面没做的步骤记为做完（日期不知道）。"
-								: "改回「" + stages[i].name + "」？它和后面步骤的完成记录会清掉。";
-							if (window.confirm(ask)) run("advance", { to: to, jump: true }, function (j) { return j.what; });
-						} },
-						React.createElement("option", { value: "" }, "改到某一步…"),
-						stages.map(function (s, i) { return React.createElement("option", { key: s.id, value: s.id, disabled: i === cur }, s.name + (i === cur ? "（现在）" : "")); })) : null,
-					b.assist_text ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { schedAsk(b.assist_text); } }, "让助手做「" + b.stage_name + "」") : null,
-					React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { schedOpenFolder(b); } }, "打开文件夹")),
-				React.createElement("ul", { className: "cs-sc-steps" }, b.steps.map(function (s) {
-					const right = s.state === "done" ? (s.done_at ? schedMD(s.done_at) + " 完成" : "已完成")
-						: s.due ? (s.rush ? "加急 · " : s.late ? "已过 · " : "") + schedMD(s.due) + " " + (s.due_label && s.due_label !== s.name ? s.due_label : "截止") : "";
-					return React.createElement("li", { key: s.id, className: "is-" + s.state },
-						React.createElement("span", { className: "cs-sc-mark" }, s.state === "done" ? "✓" : ""),
-						React.createElement("span", null, s.name),
-						React.createElement("span", { className: "cs-sc-due" + (s.late ? " is-late" : "") }, right),
-						b.can_edit && s.state === "done" && s.id === (stages[cur - 1] || {}).id ? React.createElement("button", { type: "button", className: "cs-sc-back", style: { fontSize: 12 },
-							onClick: function () { if (window.confirm("退回到「" + s.name + "」？")) run("advance", { to: s.id, back: true }, "已退回"); } }, "退回") : null);
-				})),
-				(b.checks || []).length ? React.createElement("div", { style: { marginTop: 8 } }, b.checks.map(function (c) {
-					return React.createElement("label", { key: c.id, className: "cs-sc-team" },
-						React.createElement("input", { type: "checkbox", checked: !!c.on, disabled: !b.can_edit || busyHook[0], onChange: function (e) {
-							run("check", { check: c.id, on: e.target.checked }, e.target.checked ? "记下了：" + c.name : "取消了：" + c.name);
-						} }), " " + c.name + (c.on ? "（" + schedMD(c.at) + " " + c.by + "）" : ""));
-				})) : null,
-				React.createElement("h3", { style: { fontSize: 14.5, margin: "16px 0 6px" } }, "资料",
-					b.can_edit && !edit ? React.createElement("button", { type: "button", className: "cs-sc-back", style: { marginLeft: 10, fontSize: 12.5 },
-						onClick: function () { editHook[1](Object.assign({ date: b.date }, b.fields)); } }, "编辑") : null),
+			const roleName = function (id) { return ((roles.filter(function (r) { return r.id === id; })[0]) || {}).name || id; };
+			const reveal = function (sel) {
+				setTimeout(function () {
+					const el = scrollRef.current && scrollRef.current.querySelector(sel);
+					if (el && el.scrollIntoView) el.scrollIntoView({ block: "start", behavior: "smooth" });
+				}, 30);
+			};
+			const startEdit = function () { editHook[1](Object.assign({ date: b.date }, b.fields)); reveal(".cs-sk-info"); };
+			const signsAt = stages.map(function (x) { return !!x.signs; }).indexOf(true);
+			const jump = function (to) {
+				const i = stages.findIndex(function (x) { return x.id === to; });
+				if (i < 0 || i === cur) return;
+				const ask = i > cur ? "直接改到「" + stages[i].name + "」？前面没做的步骤记为做完（日期不知道）。"
+					: "改回「" + stages[i].name + "」？它和后面步骤的完成记录会清掉。";
+				if (window.confirm(ask)) run("advance", { to: to, jump: true }, function (j) { return j.what; });
+			};
+			// ⋯: what is used now and then.
+			const menu = [
+				["改动记录", function () { histHook[1](true); reveal(".cs-sk-log"); }],
+				b.can_assign ? ["分配负责人", function () {
+					const t = {};
+					b.team.forEach(function (m) { (t[m.login] = t[m.login] || []).push(m.role); });
+					teamHook[1](t);
+				}] : null,
+				b.can_edit && !b.archived && signsAt >= 0 && cur <= signsAt ? ["客人不要了", function () {
+					if (window.confirm("客人说不要了？这一场会归档，不再提醒跟进。")) run("archive", { archived: true, reason: "客人不要了" }, "已归档：客人不要了");
+				}] : null,
+				b.can_assign ? [b.archived ? "取消归档" : "归档", function () { run("archive", { archived: !b.archived }, b.archived ? "已取消归档" : "已归档"); }] : null
+			].filter(Boolean);
+			const tools = [
+				React.createElement("button", { key: "f", type: "button", className: "cs-sk-ib", title: "打开文件夹", "aria-label": "打开文件夹", onClick: function () { schedOpenFolder(b); } }, schedIcon("folder")),
+				React.createElement("span", { key: "m", className: "cs-sk-mwrap" },
+					React.createElement("button", { type: "button", className: "cs-sk-ib", title: "更多：改动记录、归档", "aria-label": "更多", "aria-expanded": menuHook[0],
+						onClick: function () { menuHook[1](!menuHook[0]); } }, schedIcon("more")),
+					menuHook[0] ? React.createElement("div", { className: "cs-sk-menu", role: "menu" }, menu.map(function (m) {
+						return React.createElement("button", { key: m[0], type: "button", role: "menuitem", onClick: function () { menuHook[1](false); m[1](); } }, m[0]);
+					})) : null)
+			];
+
+			// The head: the name (or the place, with a link to fill the names in), the day, the people.
+			const named = (cfg.title || []).some(function (k) { return String(b.fields[k] || "").trim(); });
+			const left = b.days_left == null ? "" : b.days_left === 0 ? "就是今天" : b.days_left > 0 ? "还有 " + b.days_left + " 天" : (-b.days_left) + " 天前";
+			const people = [];
+			b.team.forEach(function (m) {
+				let p = people.filter(function (x) { return x.login === m.login; })[0];
+				if (!p) { p = { login: m.login, name: m.name || m.login, roles: [] }; people.push(p); }
+				if (p.roles.indexOf(m.role_name) < 0) p.roles.push(m.role_name);
+			});
+			const head = React.createElement("section", { className: "cs-sk-card" },
+				React.createElement("div", { className: "cs-sk-name" }, named ? b.title : (b.where || b.title),
+					!named && b.can_edit ? React.createElement("button", { type: "button", className: "cs-sk-link", onClick: startEdit }, cfg.fill_name || "补名字") : null),
+				React.createElement("div", { className: "cs-sk-meta" },
+					[schedLongDay(b.date), left, b.where].filter(Boolean).join(" · "),
+					React.createElement("button", { type: "button", className: "cs-sk-pill " + (b.status === "tentative" ? "is-tent" : "is-signed"), disabled: !b.can_edit || busy,
+						title: b.can_edit ? "点一下切换已签 / 暂定" : "", onClick: function () { run("update", { status: b.status === "tentative" ? "signed" : "tentative" }); } },
+						b.status === "tentative" ? "暂定" : "已签"),
+					b.archived ? React.createElement("span", { className: "cs-sk-pill" }, "已归档") : null),
+				team ? React.createElement("div", { className: "cs-sk-assign" },
+					(cfg.people || []).map(function (p) {
+						const mine = team[p.login] || null;
+						return React.createElement("div", { key: p.login, className: "cs-sk-arow" },
+							React.createElement("label", null, React.createElement("input", { type: "checkbox", checked: !!mine, onChange: function (e) {
+								const on = e.target.checked;
+								teamHook[1](function (t0) {
+									const t = Object.assign({}, t0);
+									if (on) t[p.login] = t[p.login] || [(roles[0] || {}).id || ""]; else delete t[p.login];
+									return t;
+								});
+							} }), " " + p.name),
+							mine ? React.createElement("span", { className: "cs-sk-roles" }, roles.map(function (r) {
+								const on = mine.indexOf(r.id) >= 0;
+								return React.createElement("button", { key: r.id, type: "button", className: "cs-sk-role" + (on ? " is-on" : ""), "aria-pressed": on, onClick: function () {
+									teamHook[1](function (t0) {
+										const t = Object.assign({}, t0);
+										const now = t[p.login] || [];
+										const rs = now.indexOf(r.id) >= 0 ? now.filter(function (x) { return x !== r.id; }) : now.concat([r.id]);
+										if (rs.length) t[p.login] = rs;          // one role at least while the person is on it
+										return t;
+									});
+								} }, r.name);
+							})) : null);
+					}),
+					React.createElement("div", { className: "cs-sk-two" },
+						React.createElement("button", { type: "button", className: "cs-sk-btn is-main", disabled: busy, onClick: function () {
+							const list = [];
+							Object.keys(team).forEach(function (l) { team[l].forEach(function (r) { list.push({ login: l, role: r }); }); });
+							run("assign", { team: list }, "分好了，文件夹权限已跟着改").then(function (j) { if (j.ok) teamHook[1](null); });
+						} }, "保存分配"),
+						React.createElement("button", { type: "button", className: "cs-sk-btn", onClick: function () { teamHook[1](null); } }, "取消")))
+					: React.createElement("div", { className: "cs-sk-team" }, people.length ? people.map(function (p) {
+						return React.createElement("span", { key: p.login, className: "cs-sk-who" },
+							React.createElement("i", null, String(p.name || "?").charAt(0).toUpperCase()), p.name, React.createElement("small", null, p.roles.join(" · ")));
+					}) : React.createElement("span", { className: "cs-sk-none" }, "还没分配")));
+
+			// The step it is at: what, by when, the one dark button, 改到… and 让助手做.
+			const overdue = now && now.state === "now" && now.late && now.due ? schedDaysPast(now.due) : 0;
+			const nowCard = React.createElement("section", { className: "cs-sk-card" },
+				React.createElement("div", { className: "cs-sk-k" }, cur >= last ? "已经到" : "现在到"),
+				React.createElement("div", { className: "cs-sk-now" }, b.stage_name || "",
+					b.rush && !b.archived ? React.createElement("span", { className: "cs-sk-pill is-rush" }, "加急") : null),
+				now && now.due && cur < last ? React.createElement("div", { className: "cs-sk-due" + (now.late ? " is-late" : "") },
+					schedMD(now.due) + " " + (now.due_label && now.due_label !== now.name ? now.due_label : "截止") + (overdue > 0 ? " · 已过 " + overdue + " 天" : "")) : null,
+				next && b.can_edit ? React.createElement("button", { type: "button", className: "cs-sk-btn is-main", disabled: busy,
+					onClick: function () { run("advance", { from: b.stage }, function (j) { return j.what; }); } }, "做完了，进入「" + next.name + "」") : null,
+				b.can_edit || b.assist_text ? React.createElement("div", { className: "cs-sk-two" + (b.can_edit && b.assist_text ? "" : " is-one") },
+					b.can_edit ? React.createElement("label", { className: "cs-sk-btn cs-sk-jumpwrap" }, "改到…", schedIcon("down"),
+						React.createElement("select", { className: "cs-sc-jump", value: "", disabled: busy, "aria-label": "改到某一步", onChange: function (e) { jump(e.target.value); } },
+							React.createElement("option", { value: "" }, "改到某一步…"),
+							stages.map(function (s, i) { return React.createElement("option", { key: s.id, value: s.id, disabled: i === cur }, s.name + (i === cur ? "（现在）" : i < cur ? "（退回）" : "")); }))) : null,
+					b.assist_text ? React.createElement("button", { type: "button", className: "cs-sk-btn", onClick: function () { schedAsk(b.assist_text); } }, "让助手做") : null) : null);
+
+			// 进度: the steps done fold into one line; the rest one by one, grey; the one it is at bold (red when late).
+			const work = steps.slice(0, last);
+			const doneSteps = work.filter(function (s) { return s.state === "done"; });
+			const checksOf = function (id) { return (b.checks || []).filter(function (c) { return c.step === id; }); };
+			const checkRow = function (c, inList) {
+				const box = React.createElement("label", { key: "c-" + c.id, className: "cs-sk-check" },
+					React.createElement("input", { type: "checkbox", checked: !!c.on, disabled: !b.can_edit || busy, onChange: function (e) {
+						run("check", { check: c.id, on: e.target.checked }, e.target.checked ? "记下了：" + c.name : "取消了：" + c.name);
+					} }), c.name + (c.on ? "（" + schedMD(c.at) + " " + c.by + "）" : ""));
+				return inList ? React.createElement("li", { key: "c-" + c.id, className: "cs-sk-checkli" }, box) : box;
+			};
+			const stepRow = function (s) {
+				const isNow = s.state === "now";
+				const out = [React.createElement("li", { key: s.id, className: s.state === "done" ? "is-done" : isNow ? "is-cur" : "" },
+					React.createElement("span", { className: "cs-sk-dot" }, s.state === "done" ? schedIcon("tick") : null),
+					React.createElement("span", { className: "cs-sk-sname" }, s.name),
+					React.createElement("span", { className: "cs-sk-d" + (isNow && s.late ? " is-late" : "") },
+						s.state === "done" ? (s.done_at ? schedMD(s.done_at) : "") : schedStepDay(s)))];
+				checksOf(s.id).forEach(function (c) { out.push(checkRow(c, true)); });
+				return out;
+			};
+			const folded = !doneHook[0];
+			const pending = folded ? doneSteps.reduce(function (a, s) { return a.concat(checksOf(s.id).filter(function (c) { return !c.on; })); }, []) : [];
+			const progress = React.createElement("section", { className: "cs-sk-card" },
+				React.createElement("div", { className: "cs-sk-h" }, "进度", React.createElement("span", { className: "cs-sk-count" }, Math.min(Math.max(cur, 0), last) + " / " + last)),
+				doneSteps.length ? React.createElement("div", { className: "cs-sk-fold" },
+					React.createElement("span", { className: "cs-sk-dot is-small" }, schedIcon("tick")),
+					React.createElement("span", null, doneSteps.map(function (s) { return s.name; }).join(" · ") + " 已完成"),
+					React.createElement("button", { type: "button", className: "cs-sk-link", onClick: function () { doneHook[1](!doneHook[0]); } }, folded ? "展开" : "收起")) : null,
+				pending.map(function (c) { return checkRow(c, false); }),
+				React.createElement("ul", { className: "cs-sk-steps" }, (folded ? work.filter(function (s) { return s.state !== "done"; }) : work).reduce(function (a, s) { return a.concat(stepRow(s)); }, [])));
+
+			// 资料: the fields filled in; the empty ones on one grey line.
+			const filled = cfg.fields.filter(function (f) { return String(b.fields[f.key] || "").trim(); });
+			const empty = cfg.fields.filter(function (f) { return !String(b.fields[f.key] || "").trim(); });
+			const info = React.createElement("section", { className: "cs-sk-card cs-sk-info" },
+				React.createElement("div", { className: "cs-sk-h" }, "资料", b.can_edit && !edit ? React.createElement("button", { type: "button", className: "cs-sk-link", onClick: startEdit }, "编辑") : null),
 				edit ? React.createElement("div", null,
-					React.createElement("div", { className: "cs-sc-kv" },
+					React.createElement("div", { className: "cs-sk-kv" },
 						React.createElement("span", null, "日期"),
 						React.createElement("input", { className: "cs-sc-in", type: "date", value: edit.date || "", onChange: function (e) { editHook[1](Object.assign({}, edit, { date: e.target.value })); } }),
 						cfg.fields.map(function (f) {
 							return [React.createElement("span", { key: f.key + "-l" }, f.label),
 								React.createElement("input", { key: f.key, className: "cs-sc-in", value: edit[f.key] || "", onChange: function (e) { const o = Object.assign({}, edit); o[f.key] = e.target.value; editHook[1](o); } })];
 						})),
-					React.createElement("div", { className: "cs-sc-acts" },
-						React.createElement("button", { type: "button", className: "cs-sc-btn is-main", disabled: busyHook[0], onClick: function () {
+					React.createElement("div", { className: "cs-sk-two" },
+						React.createElement("button", { type: "button", className: "cs-sk-btn is-main", disabled: busy, onClick: function () {
 							const fields = {};
 							cfg.fields.forEach(function (f) { if ((edit[f.key] || "") !== (b.fields[f.key] || "")) fields[f.key] = edit[f.key] || ""; });
 							run("update", { date: edit.date, fields: fields }, "改好了").then(function (j) { if (j.ok) editHook[1](null); });
 						} }, "保存"),
-						React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { editHook[1](null); } }, "取消")))
-					: React.createElement("div", { className: "cs-sc-kv" }, cfg.fields.map(function (f) {
-						return [React.createElement("span", { key: f.key + "-l" }, f.label), React.createElement("span", { key: f.key }, b.fields[f.key] || "—")];
-					})),
-				React.createElement("h3", { style: { fontSize: 14.5, margin: "16px 0 6px" } }, "负责",
-					b.can_assign && !team ? React.createElement("button", { type: "button", className: "cs-sc-back", style: { marginLeft: 10, fontSize: 12.5 },
-						onClick: function () { const t = {}; b.team.forEach(function (m) { t[m.login] = m.role; }); teamHook[1](t); } }, "分配") : null),
-				team ? React.createElement("div", null,
-					(cfg.people || []).map(function (p) {
-						const on = Object.prototype.hasOwnProperty.call(team, p.login);
-						return React.createElement("div", { key: p.login, className: "cs-sc-team" },
-							React.createElement("label", { style: { flex: 1 } },
-								React.createElement("input", { type: "checkbox", checked: on, onChange: function (e) {
-									const t = Object.assign({}, team);
-									if (e.target.checked) t[p.login] = (roles[0] || {}).id || ""; else delete t[p.login];
-									teamHook[1](t);
-								} }), " " + p.name),
-							on ? React.createElement("select", { value: team[p.login], onChange: function (e) { const t = Object.assign({}, team); t[p.login] = e.target.value; teamHook[1](t); } },
-								roles.map(function (r) { return React.createElement("option", { key: r.id, value: r.id }, r.name); })) : null);
-					}),
-					React.createElement("div", { className: "cs-sc-acts" },
-						React.createElement("button", { type: "button", className: "cs-sc-btn is-main", disabled: busyHook[0], onClick: function () {
-							run("assign", { team: Object.keys(team).map(function (l) { return { login: l, role: team[l] }; }) }, "分好了，文件夹权限已跟着改").then(function (j) { if (j.ok) teamHook[1](null); });
-						} }, "保存分配"),
-						React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { teamHook[1](null); } }, "取消")))
-					: React.createElement("div", null, b.team.length ? b.team.map(function (m) {
-						return React.createElement("div", { key: m.login + m.role, className: "cs-sc-team" }, m.name, React.createElement("span", { className: "cs-sc-pill" }, m.role_name));
-					}) : React.createElement("p", { className: "cs-today-empty" }, "还没分配")),
-				React.createElement("div", { className: "cs-sc-acts" },
-					b.can_edit && !b.archived && cur <= stages.map(function (x) { return !!x.signs; }).indexOf(true) ? React.createElement("button", { type: "button", className: "cs-sc-btn",
-						onClick: function () { if (window.confirm("客人说不要了？这一场会归档，不再提醒跟进。")) run("archive", { archived: true, reason: "客人不要了" }, "已归档：客人不要了"); } }, "客人不要了") : null,
-					b.can_assign ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { run("archive", { archived: !b.archived }, b.archived ? "已取消归档" : "已归档"); } }, b.archived ? "取消归档" : "归档") : null),
-				React.createElement("h3", { style: { fontSize: 14.5, margin: "16px 0 6px" } }, "改动记录"),
-				React.createElement("ul", { className: "cs-sc-hist" }, (b.history || []).slice(0, 30).map(function (x, i) {
+						React.createElement("button", { type: "button", className: "cs-sk-btn", onClick: function () { editHook[1](null); } }, "取消")))
+					: React.createElement(React.Fragment, null,
+						filled.length ? React.createElement("div", { className: "cs-sk-kv" }, filled.map(function (f) {
+							return [React.createElement("span", { key: f.key + "-l" }, f.label), React.createElement("span", { key: f.key }, b.fields[f.key])];
+						})) : null,
+						empty.length ? React.createElement("div", { className: "cs-sk-empty" },
+							React.createElement("span", null, empty.map(function (f) { return f.label; }).join("、") + " 还没填"),
+							b.can_edit ? React.createElement("button", { type: "button", className: "cs-sk-link", onClick: startEdit }, "补充") : null) : null));
+
+			// 改动记录: one line (how many, the latest); open it to see them all.
+			const hist = b.history || [];
+			const lastOne = hist[0] || null;
+			const log = React.createElement("section", { className: "cs-sk-card cs-sk-log" },
+				React.createElement("button", { type: "button", className: "cs-sk-logh", "aria-expanded": histHook[0], onClick: function () { histHook[1](!histHook[0]); } },
+					React.createElement("span", null, "改动记录 · " + hist.length + " 条"),
+					React.createElement("span", null, lastOne ? String(lastOne.at || "").slice(5, 16).replace("T", " ") + " " + (SCHED_DID[lastOne.do] || lastOne.do || "") : "")),
+				histHook[0] ? React.createElement("ul", { className: "cs-sc-hist" }, hist.slice(0, 50).map(function (x, i) {
 					return React.createElement("li", { key: i }, String(x.at || "").slice(5, 16).replace("T", " ") + " ", React.createElement("b", null, x.who), " " + x.what +
 						(x.changes && x.changes.length ? "：" + x.changes.map(function (c) { return c.field + " " + (c.from || "空") + " → " + (c.to || "空"); }).join("；") : ""));
-				})));
+				})) : null);
+
+			return React.createElement("div", { className: "cs-sk" }, bar(tools),
+				React.createElement("div", { className: "cs-sk-scroll", ref: scrollRef }, head, nowCard, progress, info, log));
 		}
 		function SchedToday(props) {
 			const s = props.sched;
@@ -4951,12 +5142,20 @@ window.__ModuleLoader__.load({
 			const sheetHook = React.useState("");
 			const stageHook = React.useState("");
 			const qHook = React.useState("");
+			// company-schedule-card-v2: a booking opened is the whole page (the list is not drawn under it); back, the list
+			// is where it was.
+			const scrollRef = React.useRef(null);
+			const keptTop = React.useRef(0);
+			React.useLayoutEffect(function () {
+				if (!openHook[0] && scrollRef.current && keptTop.current) scrollRef.current.scrollTop = keptTop.current;
+			}, [openHook[0], !!data]);
 			if (!data) return React.createElement("div", { className: "cs-today" }, props.dateLine,
 				React.createElement("p", { className: "cs-today-empty" }, s.err || "正在读档期…"));
+			if (openHook[0]) return React.createElement(SchedSheet, { key: openHook[0], id: openHook[0], cfg: cfg, close: function () { openHook[1](""); } });
 			const list = data.bookings || [];
 			const live = list.filter(function (b) { return !b.archived; });
 			const warnName = ((cfg.stages || []).filter(function (x) { return x.id === cfg.warn_before; })[0] || {}).name || "";
-			const open = function (id) { openHook[1](id); };
+			const open = function (id) { keptTop.current = scrollRef.current ? scrollRef.current.scrollTop : 0; openHook[1](id); };
 			const card = function (title, count, body, extra) {
 				return React.createElement("section", { className: "cs-today-card" },
 					React.createElement("h3", null, title, React.createElement("small", null, count ? String(count) : ""), extra || null), body);
@@ -5007,7 +5206,7 @@ window.__ModuleLoader__.load({
 					props.verdict && props.verdict.length ? props.card("等我审批", props.verdict, "") : null
 				];
 			}
-			return React.createElement("div", { className: "cs-today" },
+			return React.createElement("div", { className: "cs-today", ref: scrollRef },
 				props.dateLine,
 				React.createElement(BrowserCard, null),
 				React.createElement("div", { className: "cs-sc-top" },
@@ -5018,8 +5217,7 @@ window.__ModuleLoader__.load({
 				s.err ? React.createElement("p", { className: "cs-sc-err" }, s.err) : null,
 				React.createElement.apply(null, [React.Fragment, null].concat(body)),
 				React.createElement("p", { className: "cs-today-foot" }, "点一场看详情、推进、开文件夹；改动别人马上能看到"),
-				openHook[0] ? React.createElement(SchedSheet, { key: openHook[0], id: openHook[0], cfg: cfg, close: function () { openHook[1](""); } }) : null,
-				sheetHook[0] === "new" ? React.createElement(SchedForm, { cfg: cfg, close: function (id) { sheetHook[1](""); if (id) openHook[1](id); } }) : null,
+				sheetHook[0] === "new" ? React.createElement(SchedForm, { cfg: cfg, close: function (id) { sheetHook[1](""); if (id) open(id); } }) : null,
 				sheetHook[0] === "import" ? React.createElement(SchedImport, { close: function () { sheetHook[1](""); } }) : null,
 				sheetHook[0] === "settings" ? React.createElement(SchedSettings, { close: function () { sheetHook[1](""); } }) : null);
 		}
