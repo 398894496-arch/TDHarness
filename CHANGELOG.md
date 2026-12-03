@@ -6,11 +6,12 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 
 ## 2026.12.03.1
 
-**档期：场次详情里能直接改到某一步，不用一步一步推**
+**档期：场次详情里能直接改到某一步，不用一步一步推；右栏「今天」标签叫「档期」**
 - 用户（BIGDAY）：导入的场次大多停在「设计意向」，其实很多已经走到后面，「今天」满屏加急；对「加一个『直接改到某一步』的下拉」的回答是「加上」。
 - 改到某一步（`company-schedule-v1`）：场次详情里「X 做完 → 下一步」旁边有「改到某一步」下拉，列出全部步骤（含「完成」），这一场的人和管理员能用。往后改，中间没做的步骤记为做完、日期不知道（`done[步骤] = null`），这一步的时限从改的那天算；往前改和「退回」一样，那一步和后面的完成记录清掉。服务器是 `advance` 带 `jump: true`，改动记录写明从哪一步改到哪一步。
+- 右栏标签改名（`company-schedule-tab-v1`，用户：「今天 就可以改成 婚礼或者档期」）：开了档期时，「今天｜聊天｜工件」里的「今天」叫站点配置 `schedule.json` 的 `tab`（最多 6 个字；婚礼配置写「档期」，想叫「婚礼」改配置就行）；没写 `tab` 或没开档期的站点照旧叫「今天」。面板内容和日期行不变。**升级时注意**：服务器上的 `runtime\schedule.json` 是之前拷的，要加上 `"tab": "档期"`（或重新拷 `scripts/fixtures/schedule/wedding.json`，时限改动在 `schedule-settings.json` 里，不受影响）。
 - 助手技能 `company-schedule` 也认「这场其实已经到 X 了」，用 `advance` 带 `jump: true`，先跟用户确认。
-- 证明：`scripts/prove-schedule.py` 加了往后跳、往前跳、不在这场的人被拒、改动记录、加急和待办消失、询单跳过签单变已签；`scripts/prove-schedule-desk.mjs` 在详情页用下拉把 5 天后的一场改到「布置」，加急没了。
+- 证明：`scripts/prove-schedule.py` 加了往后跳、往前跳、不在这场的人被拒、改动记录、加急和待办消失、询单跳过签单变已签；`scripts/prove-schedule-desk.mjs` 在详情页用下拉把 5 天后的一场改到「布置」，加急没了；开了档期时标签是配置里的「档期」，没开时还是「今天」。
 
 ## 2026.12.03
 

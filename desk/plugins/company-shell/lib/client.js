@@ -4497,7 +4497,8 @@ window.__ModuleLoader__.load({
 		const SCHED_POLL_MS = 4000;
 		const sched = { on: false, cfg: null, data: null, err: "", cfgAt: 0, busy: null, timer: 0 };
 		const schedWatch = new Set();
-		function schedEmit() { schedWatch.forEach(function (fn) { fn(); }); }
+		const schedTabWatch = new Set();
+		function schedEmit() { schedWatch.forEach(function (fn) { fn(); }); schedTabWatch.forEach(function (fn) { fn(); }); }
 		function schedCall(route, body) {
 			return fetch("/company/schedule/call", {
 				method: "POST",
@@ -4558,6 +4559,19 @@ window.__ModuleLoader__.load({
 				};
 			}, []);
 			return sched;
+		}
+		// company-schedule-tab-v1 (the user, 2026-12-03: 今天 may be called by the site's own word): with 档期 on, the column's 今天 tab carries the
+		// site's own word (schedule.json "tab"); a site without 档期, or without the word, keeps 今天. It only listens: the
+		// asking every few seconds stays with 今天's page; the site's config is asked once if nothing has asked it yet.
+		function SchedTabLabel() {
+			const hook = React.useState(0);
+			React.useEffect(function () {
+				const fn = function () { hook[1](function (n) { return n + 1; }); };
+				schedTabWatch.add(fn);
+				if (!sched.cfgAt && !sched.busy) schedLoad(false);
+				return function () { schedTabWatch.delete(fn); };
+			}, []);
+			return sched.on && sched.cfg && sched.cfg.tab ? String(sched.cfg.tab) : "今天";
 		}
 		// A change made here: the answer's booking at once, then the whole list (the rev moved).
 		function schedDo(route, body, okText) {
@@ -10095,7 +10109,7 @@ window.__ModuleLoader__.load({
 									key: x[0], type: "button", role: "tab", "data-page": x[0], "aria-selected": page === x[0],
 									className: "cs-dock-tab" + (page === x[0] ? " is-on" : ""),
 									onClick: function () { if (page !== x[0]) flowSwap(function () { pageHook[1](x[0]); }); }
-								}, x[1], x[0] === "chat" && unread > 0 && page !== "chat" ? React.createElement("i", { className: "cs-dock-dot" }) : null);
+								}, x[0] === "today" ? React.createElement(SchedTabLabel) : x[1], x[0] === "chat" && unread > 0 && page !== "chat" ? React.createElement("i", { className: "cs-dock-dot" }) : null);
 							}))),
 					React.createElement("div", { className: "cs-dock-body" + (page === "today" ? " is-today" : "") },
 						page === "today" ? React.createElement(TodayPane) : null,
@@ -12029,6 +12043,7 @@ window.__ModuleLoader__.load({
 		exports.panelsForRole = panelsForRole;
 		exports.MailPage = MailPage;
 		exports.TodayPane = TodayPane;          // company-schedule-v1: its proof renders it
+		exports.SchedTabLabel = SchedTabLabel;  // company-schedule-tab-v1: and the 今天 tab's name
 		exports.panelsForDesk = panelsForDesk;
 		exports.workspaceKeeper = workspaceKeeper;
 		exports.apply = apply;

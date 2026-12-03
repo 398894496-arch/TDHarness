@@ -106,7 +106,7 @@ try {
 
 	// ---- a page per person: client.js's real TodayPane ----
 	const page = (who, siteOff) => {
-		const dom = new JSDOM('<!doctype html><html><head></head><body><div id="col"></div></body></html>', { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1:9/" });
+		const dom = new JSDOM('<!doctype html><html><head></head><body><div id="tab"></div><div id="col"></div></body></html>', { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1:9/" });
 		const w = dom.window;
 		const seen = [];
 		w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
@@ -134,9 +134,12 @@ try {
 		const exp = mod.factory((n) => (n === "react" ? w.React : n === "react-dom" ? w.ReactDOM : any));
 		const rootEl = w.ReactDOM.createRoot(w.document.getElementById("col"));
 		rootEl.render(w.React.createElement(exp.TodayPane));
+		const tabEl = w.ReactDOM.createRoot(w.document.getElementById("tab"));
+		tabEl.render(w.React.createElement(exp.SchedTabLabel));
 		const p = {
 			w, seen,
 			text: () => w.document.getElementById("col").textContent,
+			tab: () => w.document.getElementById("tab").textContent,
 			all: (sel) => Array.from(w.document.querySelectorAll(sel)),
 			async until(fn, what, ms = 9000) {
 				for (let t = 0; t < ms; t += 100) { if (fn()) return; await sleep(100); }
@@ -152,7 +155,7 @@ try {
 				Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(el, value);
 				el.dispatchEvent(new w.Event("input", { bubbles: true }));
 			},
-			close() { try { rootEl.unmount(); } catch {} w.close(); },
+			close() { try { rootEl.unmount(); tabEl.unmount(); } catch {} w.close(); },
 		};
 		pages.push(p);
 		return p;
@@ -166,6 +169,8 @@ try {
 	assert.ok(boss.all(".cs-sc-row.is-warn").some((e) => e.textContent.includes(W2)), "five days away, not at 定制: yellow");
 	assert.ok(boss.all(".cs-sc-dots i").length >= 1 && boss.all(".cs-sc-dots i.is-tent").length >= 1, "the calendar dots, a tentative one orange");
 	console.log("ok   the admin: four blocks in order, 待分配, 导入, yellow, calendar dots");
+	for (const p of [boss, amy]) await p.until(() => p.tab() === "档期", "the 今天 tab carries the site's word");
+	console.log("ok   with 档期 on, the column's 今天 tab is called 档期 (schedule.json \"tab\")");
 	assert.ok(amy.text().includes(W1) && !amy.text().includes(W2) && !amy.text().includes(W3), "amy sees her booking only");
 	assert.ok(bob.text().includes(W2) && !bob.text().includes(W1), "bob sees his booking only");
 	assert.ok(!amy.text().includes("待分配") && !amy.text().includes("导入"), "no 待分配, no 导入 for an employee");
@@ -249,7 +254,9 @@ try {
 	const plain = page("amy", true);
 	await plain.until(() => plain.text().includes("点一项打开任务卡"), "the 今天 it had");
 	assert.ok(!plain.text().includes("订单进度") && !plain.text().includes("档期日历"), "no 档期 blocks there");
-	console.log("ok   a site without 档期 keeps the 今天 it had");
+	await sleep(300);
+	assert.equal(plain.tab(), "今天", "and its tab is still 今天");
+	console.log("ok   a site without 档期 keeps the 今天 it had, and its tab is still 今天");
 } finally {
 	for (const p of pages) p.close();
 	api.kill();
