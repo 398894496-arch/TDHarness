@@ -1,0 +1,19 @@
+# company-library-v1, company-upscale-v1: the 素材库 (server/library_api.py) and the 超分 button (server/upscale_sr.py)
+# in the people service, for desks that reach the site from outside (a desk on the server goes to 4181 directly).
+# Without these the catch-all file server answers their POSTs with 405 (BIGDAY, 2026-12-03).
+handle /company/ext/library/* {
+	reverse_proxy 127.0.0.1:4181 {
+		transport http {
+			read_timeout 150s
+			write_timeout 150s
+		}
+	}
+}
+handle /company/ext/upscale/* {
+	reverse_proxy 127.0.0.1:4181 {
+		transport http {
+			read_timeout 150s
+			write_timeout 150s
+		}
+	}
+}

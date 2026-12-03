@@ -111,6 +111,16 @@ def main():
     check('("erp", "mail", "library")' in sp, "a site can turn the tab on")
     sk = (ROOT / "desk" / "pack" / "common" / "skills" / "material-library" / "SKILL.md").read_text(encoding="utf-8")
     check("name: material-library" in sk and "/ingest" in sk and "/list" in sk and "/used" in sk and "立刻停" in sk, "the skill")
+    # Desks outside the server reach these through the site's Caddy (company_ext routes are not let through unless
+    # named): library.caddy sends both to the people service, and its installer puts it in runtime\caddy\ext.
+    cad = (ROOT / "server" / "library" / "library.caddy").read_text(encoding="utf-8")
+    for route in ("/company/ext/library/*", "/company/ext/upscale/*"):
+        check(("handle " + route + " {") in cad, "Caddy lets " + route + " through")
+    check(cad.count("reverse_proxy 127.0.0.1:4181") == 2 and cad.count("{") == cad.count("}"), "to the people service, braces balanced")
+    inst = (ROOT / "server" / "library" / "install-library.ps1").read_bytes()
+    check(all(b < 128 for b in inst), "installer is ASCII (Windows PowerShell 5.1)")
+    it = inst.decode("ascii")
+    check("caddy\\ext\\library.caddy" in it and "'validate'" in it and "LIBRARY_INSTALL_OK=1" in it, "installer copies, validates, says done")
     print("LIBRARY_PROVE_OK=1")
 
 
