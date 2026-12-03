@@ -35,7 +35,7 @@ POST /company/ext/workbench/<route> with the person's desk token:
   opp_convert {name}                                an order: a booking made from it (schedule_api create)
   lead_convert {name}                               an opportunity with this enquiry as its party
   order_list {stage?, service?, q?, tag?, page?, size?, sort?}    the bookings I see, as orders; counts per step
-  order_get {id}  order_advance {id, to?, back?}  order_save {id, ext}
+  order_get {id}  order_advance {id, to?, back?, jump?}  order_save {id, ext}   (jump: 改到某一步, 档期's own)
   calendar {month: YYYY-MM, layers?: [orders, opps]}
   item_list {path?, group?, q?, sort?, page?, size?}  item_get {name}  item_save {name?, fields} (admin)
   case_list {kind?, tag?, color?, q?, page?, size?}   case_get {name}  case_save {name?, fields} (admin)
@@ -1011,7 +1011,7 @@ def r_order_get(ctx, p):
 
 def r_order_advance(ctx, p):
     _scfg(ctx)
-    body = {k: p[k] for k in ("id", "to", "from", "back") if k in p}
+    body = {k: p[k] for k in ("id", "to", "from", "back", "jump") if k in p}
     status, res, sctx = schedule_api.handle("advance", body, ctx["row"], ctx["people"], ctx["runtime"], ctx.get("company"), today=_today(ctx))
     ctx["folders_changed"] = bool(sctx.get("folders_changed"))
     if status != 200:

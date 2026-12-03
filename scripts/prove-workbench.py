@@ -243,6 +243,13 @@ def prove_routes(rt: Path, company: Path, people: dict) -> None:
     st, adv = call(rt, company, people, "bob", "order_advance", {"id": bid})
     sst, sget, _ = schedule_api.handle("get", {"id": bid}, dict(people["bob"], login="bob"), people, rt, company)
     check(st == 200 and adv["order"]["stage"] == sget["booking"]["stage"] == "intent", "a step moved here is moved in 档期 (one store)")
+    # 改到某一步 (档期's advance with jump, the user 2026-12-03): forward and back from the order page, the same booking
+    st, jf = call(rt, company, people, "bob", "order_advance", {"id": bid, "to": "make", "jump": True})
+    sst, sget, _ = schedule_api.handle("get", {"id": bid}, dict(people["bob"], login="bob"), people, rt, company)
+    check(st == 200 and jf["order"]["stage"] == sget["booking"]["stage"] == "make" and any("直接改到" in (h.get("what") or "") for h in sget["booking"]["history"]),
+          "改到某一步 forward: 档期 has it, its history says so")
+    st, jb = call(rt, company, people, "bob", "order_advance", {"id": bid, "to": "intent", "jump": True})
+    check(st == 200 and jb["order"]["stage"] == "intent", "改到某一步 back")
     st, sv = call(rt, company, people, "bob", "order_save", {"id": bid, "ext": {"hall": "一号厅", "legacy_status": "改不了"}})
     check(st == 200 and sv["order"]["ext"].get("hall") == "一号厅" and "legacy_status" not in sv["order"]["ext"], "an order's own fields (not the old system's)")
     st, x = call(rt, company, people, "cat", "order_get", {"id": bid})

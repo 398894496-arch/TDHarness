@@ -11636,7 +11636,17 @@ window.__ModuleLoader__.load({
 				h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "订单状态",
 					h("span", { className: "wb-acts" },
 						o.can_edit && !o.archived && cur < last ? h("button", { type: "button", className: "wb-btn main", disabled: busy, onClick: function () { move({ from: o.stage }); } }, "推进到「" + o.steps[cur + 1].name + "」") : null,
-						o.can_edit && !o.archived && cur > 0 ? h("button", { type: "button", className: "wb-btn", disabled: busy, onClick: function () { move({ to: o.steps[cur - 1].id, back: true }); } }, "退回一步") : null)),
+						o.can_edit && !o.archived && cur > 0 ? h("button", { type: "button", className: "wb-btn", disabled: busy, onClick: function () { move({ to: o.steps[cur - 1].id, back: true }); } }, "退回一步") : null,
+						// 改到某一步 (the user, 2026-12-03): the same as 今天's sheet, 档期's own advance with jump.
+						o.can_edit && !o.archived ? h("select", { className: "wb-sel", value: "", disabled: busy, "aria-label": "改到某一步", onChange: function (e) {
+							const to = e.target.value;
+							const i = (o.steps || []).findIndex(function (x) { return x.id === to; });
+							if (i < 0 || i === cur) return;
+							const ask = i > cur ? "直接改到「" + o.steps[i].name + "」？前面没做的步骤记为做完（日期不知道）。"
+								: "改回「" + o.steps[i].name + "」？它和后面步骤的完成记录会清掉。";
+							if (window.confirm(ask)) move({ to: to, jump: true });
+						} }, h("option", { value: "" }, "改到某一步…"),
+							(o.steps || []).map(function (s2, i) { return h("option", { key: s2.id, value: s2.id, disabled: i === cur }, s2.name + (i === cur ? "（现在）" : "")); })) : null)),
 					h("div", { className: "wb-steps" }, (o.steps || []).map(function (s) {
 						return h("div", { key: s.id, className: s.state === "done" ? "d" : s.state === "now" ? "n" : "t" }, h("span", { className: "mk" }), h("span", null, s.name),
 							s.due ? h("span", { className: "due" + (s.late ? " late" : "") }, (s.rush ? "加急 · " : s.late ? "已超期 · " : "") + s.due.replace(/-/g, "/") + " 前") : s.done_at ? h("span", { className: "due" }, s.done_at.replace(/-/g, "/")) : null);

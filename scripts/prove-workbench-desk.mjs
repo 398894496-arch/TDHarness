@@ -167,6 +167,17 @@ try {
 	boss.click("订单管理");
 	await boss.until(() => boss.text().includes("店内订单") && boss.all(".wb-quick button").length >= 5 && boss.all(".wb-tbl tbody tr").length >= 1, "the orders");
 	assert.ok(boss.text().includes("订单就是「今天」里的场次"), "the orders are the bookings");
+	// 改到某一步 in an order's detail (档期's advance with jump)
+	boss.w.confirm = () => true;
+	boss.all(".wb-tbl tbody tr")[0].click();
+	await boss.until(() => boss.all("select[aria-label=改到某一步]").length === 1, "the order's detail has 改到某一步");
+	const jumpSel = boss.all("select[aria-label=改到某一步]")[0];
+	const target = Array.from(jumpSel.options).find((o) => o.value && !o.disabled && o.textContent === "定制");
+	Object.getOwnPropertyDescriptor(boss.w.HTMLSelectElement.prototype, "value").set.call(jumpSel, target.value);
+	jumpSel.dispatchEvent(new boss.w.Event("change", { bubbles: true }));
+	await boss.until(() => boss.all(".wb-steps .n").some((e) => e.textContent.includes("定制")), "the order is now at 定制");
+	console.log("ok   订单详情: 改到某一步 (档期's jump)");
+	boss.all(".wb-sheet-h button[aria-label=返回]")[0].click();
 	boss.click("日历看板");
 	await boss.until(() => boss.all(".wb-calg2 .w").length === 7, "the calendar");
 	assert.equal(boss.all(".wb-calg2 .w")[0].textContent, "星期天", "the week starts on Sunday");
