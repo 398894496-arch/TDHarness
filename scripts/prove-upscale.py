@@ -204,6 +204,40 @@ def main():
     check("grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); grid-auto-rows: max-content" in cl2 and "columns: 220px" not in cl2, "the 素材库 grid lines up (no CSS columns)")
     check("function loadMore()" in cl2 and "offset: list.items.length" in cl2 and "onScroll: onGridScroll" in cl2, "the next 120 when scrolled")
 
+    # company-library-dedupe-v1: the same picture resized or turned left to right is a duplicate; another is not.
+    from PIL import ImageOps
+    import random
+    def scene(seed):
+        rnd = random.Random(seed)
+        im = Image.new("RGB", (900, 1200), (rnd.randint(0, 255), rnd.randint(0, 255), rnd.randint(0, 255)))
+        dr = __import__("PIL.ImageDraw", fromlist=["ImageDraw"]).Draw(im)
+        for _ in range(60):
+            x, y = rnd.randint(0, 800), rnd.randint(0, 1100)
+            dr.rectangle((x, y, x + rnd.randint(40, 300), y + rnd.randint(40, 300)), fill=(rnd.randint(0, 255), rnd.randint(0, 255), rnd.randint(0, 255)))
+        return im
+    A, B = scene(11), scene(12)
+    pa, pa_m = ing.phash(A), ing.phash(ImageOps.mirror(A))
+    check(ing.same_picture(ing.phash(A.resize((630, 840))), "", pa), "the same picture smaller is a duplicate")
+    check(ing.same_picture(ing.phash(ImageOps.mirror(A)), ing.phash(A), pa), "turned left to right is a duplicate")
+    check(not ing.same_picture(ing.phash(B), ing.phash(ImageOps.mirror(B)), pa), "another picture is not")
+    rt2, co2 = tmp / "rt-dup", tmp / "co-dup"
+    rt2.mkdir()
+    root2 = lib.lib_root(co2)
+    for d in lib.SUBDIRS.values():
+        (root2 / d).mkdir(parents=True)
+    con = lib.connect(rt2)
+    for iid, pic, source, score in (("1" * 16, A, "往期案例", 50), ("2" * 16, A.resize((700, 933)), "小红书", 92),
+                                    ("3" * 16, B, "小红书", 80), ("4" * 16, ImageOps.mirror(B), "小红书", 75)):
+        pic.save(root2 / lib.SUBDIRS["o"] / (iid + ".jpg"), "JPEG", quality=90)
+        con.execute("INSERT INTO items (id, phash, status, scene, zone, materials, colors, label, score, w, h, src_w, src_h, source, added_at, liked_by, notes, sub) "
+                    "VALUES (?,?,'ok','户外','主仪式','[]','[]','x',?,1,1,1,1,?,1,'[]','{}','{}')", (iid, ing.phash(pic), score, source))
+    con.commit()
+    check(ing.dedupe(con, co2) == 2, "two duplicates turned away")
+    st = {r["id"][0]: (r["status"], r["reason"] or "") for r in con.execute("SELECT id, status, reason FROM items")}
+    con.close()
+    check(st["1"][0] == "ok" and st["2"] == ("rejected", "重复：和 " + "1" * 16 + " 是同一张图"), "the company's own stays, the repost goes: %s" % st)
+    check(st["3"][0] == "ok" and st["4"][0] == "rejected" and "3" * 16 in st["4"][1], "of two posts the higher score stays, the mirrored one goes")
+
     # Wiring.
     pa = (ROOT / "server" / "people-api.py").read_text(encoding="utf-8")
     check('path.startswith("/company/ext/upscale/")' in pa and "upscale_sr.handle(" in pa and "_upscale_img(" in pa, "people service routes")
