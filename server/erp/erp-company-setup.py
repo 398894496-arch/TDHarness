@@ -26,6 +26,13 @@ if not frappe.is_setup_complete():
     out["wizard"] = (res or {}).get("status") if isinstance(res, dict) else str(res)[:80]
     frappe.db.commit()
 out["setup_complete"] = bool(frappe.is_setup_complete())
+# company-erp-lang-v1 (BIGDAY, 2026-12-03: tdh's ERPNext came up in English though the system's language was zh): the
+# wizard leaves the defaults "lang" and "language" in English whatever language it was given, and every user made later
+# (the roster sync's) takes "language" from them. They, and the system's, are the setup language.
+frappe.db.set_default("lang", CFG["language"])
+frappe.db.set_default("language", CFG["language"])
+frappe.db.set_single_value("System Settings", "language", CFG["language"])
+frappe.db.commit()
 for c in CFG["companies"][1:]:
     if not frappe.db.exists("Company", c["name"]):
         frappe.get_doc({"doctype": "Company", "company_name": c["name"], "abbr": c["abbr"], "default_currency": CFG["currency"],
@@ -47,6 +54,7 @@ out["accounts"] = {c["name"]: frappe.db.count("Account", {"company": c["name"]})
 out["internal_customers"] = frappe.get_all("Customer", filters={"is_internal_customer": 1}, pluck="name")
 out["internal_suppliers"] = frappe.get_all("Supplier", filters={"is_internal_supplier": 1}, pluck="name")
 out["language"] = frappe.db.get_single_value("System Settings", "language")
+out["default_language"] = frappe.db.get_default("language")
 out["time_zone"] = frappe.db.get_single_value("System Settings", "time_zone")
 out["default_company"] = frappe.db.get_default("company")
 out["fiscal_years"] = frappe.get_all("Fiscal Year", fields=["name", "year_start_date", "year_end_date"])

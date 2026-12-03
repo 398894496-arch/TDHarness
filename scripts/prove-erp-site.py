@@ -11,6 +11,7 @@
   backend alone when it has that address, recreates it (with tdh-login.yaml in the stack) when the address changed,
   does nothing where the site reach was not set up.
 - erp-site-setup.py: the browser authorizes at <base>/tdh-sso; token and userinfo at CFG["sso"].
+- erp-company-setup.py: after the wizard the defaults lang and language are the setup language (users made later take it).
 - None of the ERP install's files names a site (a tailnet host).
 Prints ERP_SITE_PROVE_OK=1.
 """
@@ -121,6 +122,9 @@ def main() -> None:
     check('"authorize_url": base + "/tdh-sso/authorize"' in setup and '"access_token_url": sso + "/token"' in setup
           and '"api_endpoint": sso + "/userinfo"' in setup and 'CFG.get("sso") or base + "/tdh-sso"' in setup,
           "erp-site-setup: the browser at <base>/tdh-sso, the backend at CFG[sso]")
+    comp = (ERP / "erp-company-setup.py").read_text(encoding="utf-8")
+    check('frappe.db.set_default("lang", CFG["language"])' in comp and 'frappe.db.set_default("language", CFG["language"])' in comp
+          and comp.index("set_default(\"language\"") > comp.index("setup_complete({"), "after the wizard, new users' language is the setup language")
     inst = (ERP / "install-erp-sso.py").read_text(encoding="utf-8")
     check('"sso": sso' in inst and 'install_routes(site)' in inst, "the installer passes sso on and installs the routes")
     for f in ("install-erp-sso.py", "erp.caddy", "erp-site-setup.py", "erp-company-setup.py", "../erp_sso.py", "../erp_data.py"):
