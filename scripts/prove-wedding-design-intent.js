@@ -14,6 +14,11 @@
 // wedding-intent-order-v3 (the user: 「第一页是设计意向 下面是客户信息 第二页客户简介及婚礼风格方向 … 最后一页是谢谢观看」):
 // the cover is 设计意向 + the couple's details, 新人资讯 names the 婚礼方向, a 主题延伸 page after 设计主题, pages to pick
 // from number their pictures across the whole document, the last page is 谢谢观看; the skill lists the eight parts in order.
+// wedding-intent-standard-v4 (the company's design lead picked eleven of its own 设计意向 as the standard): "chapters" —
+// Wedding Design on the cover, 方案目录, numbered chapter pages (3-1 / 3-2 for outdoor and indoor); 场地实景图 (the place
+// as it is, its areas boxed and named, a line to a photograph of the spot); DESIGN STYLE n (counted again after a chapter);
+// ·设计元素-<区>; 婚礼元素 (a part of the story made into something to do); 主题设计 (key moments, traits, KEYWORDS); the
+// skill writes down the standard taken from the eleven, and an older spec prints as before.
 // Prints WEDDING_INTENT_PROVE_OK=1.
 "use strict";
 const assert = require("assert");
@@ -229,7 +234,7 @@ for (const s of [
   "元素 + 做法", "木质造型&缠绕式花艺结合", "不写诗化词", "海天借景",
   "3–5 种", "4 张同一类的图", "大型拱门架构", "板正方框架构",
   "户外婚礼必须有「互动游戏」和「婚礼氛围 / After Party」两个区",
-  "配色给 2–3 套", "风格方向页", "材质页",
+  "配色至少 2 套", "风格方向页", "材质页",
   "颜色跟这套配色走", "户外区只放户外的图", "水印、logo", "商品品牌", "塑料感、卡通感", "要清晰",
   "设计方向 Direction", "Inspiration", "Pantone", "两层色点",
 ]) assert.ok(skill.toLowerCase().includes(s.toLowerCase()), "the skill says: " + s);
@@ -239,5 +244,85 @@ const order = ["1. **封面**：「设计意向」，下面是客户信息", "2.
 const at = order.map((s) => skill.indexOf(s));
 assert.ok(at.every((i, k) => i > 0 && (k === 0 || i > at[k - 1])), "the skill lists the parts in order: " + JSON.stringify(at));
 for (const s of ["婚礼方向", '"pick": true', "parts", "新人报编号挑", "可挑选 01–05", "没写婚礼方向"]) assert.ok(skill.includes(s), "the skill says: " + s);
+
+// wedding-intent-standard-v4: the pages of the newer cases.
+const Q = Array.from({ length: 30 }, (_, i) => pic("q" + i, i === 0 ? 1600 : 1000, i === 0 ? 900 : 1300));
+const std = {
+  brand, chapters: { photos: [Q[1]] },
+  cover: { date: "2026 / 10 / 06", couple: "甲 & 乙", venue: "Wedding Reception @草坪" },
+  info: { rows: [["新郎", "甲"], ["新娘", "乙"], ["婚礼方向", "森系 白绿"]], photos: [Q[2]] },
+  theme: { keywords: ["海边", "渡轮"], title: "潮汐相遇", lines: ["一"], photo: Q[3], traits: ["温柔", { text: "勇敢", key: true }, " "],
+    story: [["一开始", "同一班渡轮"], "正式认识 —— 同一个潜水小组", "在一起", ["", ""]] },
+  palettes: [{ name: "A", main: ["#ffffff", "#a9bdd3", "#3f5f93"], accent: ["#5f8a3a"], photos: [Q[4], Q[5], Q[6]] }],
+  pages: [
+    { chapter: "场地实景图", en: "Wedding Site photos", note: "OUTDOOR", no: "3-1" },
+    { site: Q[0], title: "户外实景图", shots: [Q[7], path.join(tmp, "gone.jpg")], marks: [{ text: "泳池 主仪式区", at: "40% 10%", box: "20% 30%", shot: 0 }, { text: "迎宾区", at: "60% 45%" }, { text: "坏的", at: "x" }, { text: "连不上", at: "10% 90%", shot: 5 }] },
+    { site: path.join(tmp, "no-aerial.jpg"), marks: [] },
+    { chapter: "灵感元素运用", en: "Wedding inspiration element", no: "4-1" },
+    { style: "白色花串 / 质感花艺架构 / 优雅端庄", items: [Q[8], Q[9], Q[10], Q[11]] },
+    { style: "布幔造型／柔软飘逸", items: [Q[12], Q[13], Q[14], Q[15]] },
+    { story: "迷雾入场", text: "新娘沿着花瓣通道穿过薄雾走向仪式区。", items: [Q[16], Q[17], Q[18]] },
+    { element: "迎宾区", pick: true, items: [{ image: Q[19], label: "花艺拱门" }, Q[20], Q[21]] },
+    { chapter: "室内婚礼风格", en: "Wedding Inspirational elements", no: "4-2", note: "INDOOR" },
+    { style: "蜡烛烛光 / 简约典雅", items: [Q[22], Q[23], Q[24], Q[25]] },
+    { element: "空的", items: [path.join(tmp, "none.jpg")] },
+  ],
+  end: { qr: brand.logo },
+};
+const sr = run(std, "std");
+assert.strictEqual(sr.status, 0, sr.stderr + sr.stdout);
+const sm = /HTML_OK=(.+) pages=(\d+)/.exec(sr.stdout);
+const shtml = fs.readFileSync(sm[1], "utf8");
+const ss = shtml.split("<section ").slice(1);
+assert.deepStrictEqual(ss.map((s) => (/^class="page (is-[a-z-]+)?/.exec(s) || [])[1] || "ref"),
+  ["is-cover", "is-toc", "is-chapter", "is-info", "is-chapter", "is-story", "is-theme", "is-palette", "is-chapter", "is-site", "is-chapter", "is-style", "is-style", "is-story-element", "is-element", "is-chapter", "is-style", "is-end"],
+  "cover, 方案目录, 1 基本资讯, 2 主题及配色 (故事, 设计主题, 配色), 3-1 场地实景图, 4-1 元素, 4-2 室内, 谢谢观看; a site without its picture and an empty element page left out");
+const spage = (cls) => ss.filter((s) => s.startsWith('class="page ' + cls + '"'));
+assert.ok(spage("is-cover")[0].includes('<div class="cover solo std"><div class="wd">Wedding Design</div><div class="kicker">设计意向</div>'), "the cover of the newer cases: Wedding Design over 设计意向");
+const toc = spage("is-toc")[0];
+assert.deepStrictEqual([...toc.matchAll(/<span class="tp">(PART \d+)<\/span><b>([^<]+)<\/b><span class="te">([^<]*)<\/span>/g)].map((x) => x.slice(1).join(" ")),
+  ["PART 1 基本资讯 Basic information", "PART 2 主题及配色 Theme and color", "PART 3 场地实景图 Wedding Site photos", "PART 4 灵感元素运用 Wedding inspiration element"], "方案目录: one line per part (4-1 and 4-2 are one part)");
+assert.ok(toc.includes('class="toc-line"') && (toc.match(/<figure class="ph/g) || []).length === 1, "a line, the picture on the right");
+const chs = spage("is-chapter").map((s) => [/<div class="ch-en">([^<]*)</.exec(s)[1], /<div class="ch-zh">([^<]*)</.exec(s)[1], /<div class="ch-no">([^<]*)</.exec(s)[1]].join(" "));
+assert.deepStrictEqual(chs, ["Wedding information ·婚礼基本资讯 1", "Wedding theme and color ·婚礼主题及配色 2", "Wedding Site photos ·场地实景图（OUTDOOR） 3-1", "Wedding inspiration element ·灵感元素运用 4-1", "Wedding Inspirational elements ·室内婚礼风格（INDOOR） 4-2"], "numbered chapter pages");
+const story = spage("is-story")[0];
+assert.ok(story.includes(">关 键 节 点</div>") && story.includes(">情 绪 传 递</div>") && story.includes(">KEYWORDS</div>"), "主题设计: key moments, traits, KEYWORDS");
+assert.deepStrictEqual([...story.matchAll(/<div class="node"[^>]*>([^<]*)</g)].map((x) => x[1]), ["一开始", "—— 同一班渡轮", "正式认识", "—— 同一个潜水小组", "—— 在一起"], "each moment: when —— what; an empty one left out");
+assert.ok(story.includes('<div class="trait key"') && (story.match(/class="trait/g) || []).length === 2, "traits, the key one larger, an empty one left out");
+const site = spage("is-site")[0];
+assert.ok(site.includes(">·户外实景图</span>") && (site.match(/<figure class="ph/g) || []).length === 2, "场地实景图: the place and the one photograph there is");
+assert.ok((site.match(/class="mkbox"/g) || []).length === 1 && (site.match(/<b class="mk"/g) || []).length === 3 && site.includes(">泳池 主仪式区</b>") && site.includes(">迎宾区</b>") && !site.includes("坏的"), "areas named on it, one boxed; a mark without a place left out");
+assert.ok((site.match(/<path /g) || []).length === 1 && site.includes('<svg class="lines"'), "a line from the boxed area to its photograph; none to a photograph that is not there");
+const styles = spage("is-style");
+assert.ok(styles[0].includes('<span class="ds">Design style 1</span><span class="sz">设计风格</span><span class="sk">白色花串 / 质感花艺架构 / 优雅端庄</span>') && styles[1].includes(">Design style 2<") && styles[1].includes(">布幔造型 / 柔软飘逸<"), "DESIGN STYLE 1, 2 with their words");
+assert.ok(styles[2].includes(">Design style 1<"), "counted again after a chapter (the indoor styles)");
+for (const st of styles) assert.strictEqual((st.match(/<figure class="ph/g) || []).length, 4, "four pictures a style");
+const el = spage("is-element")[0];
+assert.ok(el.includes(">·设计元素-迎宾区</span>") && (el.match(/<figure class="ph/g) || []).length === 3 && /<figcaption[^>]*>·花艺拱门<\/figcaption>/.test(el), "·设计元素-迎宾区: the pictures across the page");
+assert.deepStrictEqual([...el.matchAll(/<b class="no"[^>]*>(\d+)<\/b>/g)].map((x) => x[1]), ["01", "02", "03"], "an element page can be picked from");
+const se = spage("is-story-element")[0];
+assert.ok(hd("婚礼元素", "Inspiration").test(se) && se.includes('<div class="story-t">迷雾入场</div>') && se.includes("穿过薄雾") && (se.match(/<figure class="ph/g) || []).length === 3, "婚礼元素: the story made into something to do, three pictures");
+const ssum = mk.pages(std).summary;
+assert.strictEqual(ssum.length, ss.length, "one line per page");
+for (const want of ["方案目录 PART 1 基本资讯 / PART 2 主题及配色 / PART 3 场地实景图 / PART 4 灵感元素运用 照片 1", "章节 3-1 Wedding Site photos ·场地实景图（OUTDOOR）",
+  "故事 关键节点 3 条 情绪传递 2 个", "场地实景图「户外实景图」 标注 3 处：泳池 主仪式区 / 迎宾区 / 连不上 现场照片 1 张（连线 1 条）",
+  "设计风格 1「白色花串 / 质感花艺架构 / 优雅端庄」 4 张", "设计风格 2「布幔造型 / 柔软飘逸」 4 张", "婚礼元素「迷雾入场」 18 字 照片 3", "可挑选 01–03 设计元素-迎宾区 3 张：花艺拱门 / （无标签） / （无标签）"]) {
+  assert.ok(ssum.includes(want), "PAGE: " + want + "\n" + ssum.join(" | "));
+}
+for (const p of ["gone.jpg", "no-aerial.jpg", "none.jpg"]) assert.ok(sr.stdout.includes("IMG_MISSING " + path.join(tmp, p)), "named when it cannot be read: " + p);
+const sdup = JSON.parse(JSON.stringify(std));
+sdup.pages[1].shots = [Q[8]];
+const sd = run(sdup, "std-dup");
+assert.ok(sd.status === 5 && sd.stderr.includes("IMG_DUP " + Q[8]) && sd.stderr.includes("pages[1] 户外实景图 / pages[4] 白色花串 / 质感花艺架构 / 优雅端庄"), "the pictures of the new pages are checked for twice too: " + sd.stderr);
+assert.ok(!html.includes("is-chapter") && !html.includes("is-toc") && !html.includes('class="wd"'), "without chapters: no 目录, no chapter pages, the cover as before");
+
+// The standard, written down in the skill.
+for (const s of ["设计意向标准", "这个是我最希望的每场的品质和效果对比", "户外的婚礼意向 至少这个标准", "这就是没故事的 就有架构层次 新的想法给到新人",
+  "效果对比", "场地实景图", "设计风格至少 5 种", "架构层次", "新的想法", "按宾客走的先后排", "配色 4 套", "故事落地至少 2 处", "至少 5 个",
+  '"chapters": true', '{"site":', '{"style":', '{"element":', '{"story":', '"story"', "traits", "方案目录", "章节页", "3-1", "繁体"]) {
+  assert.ok(skill.includes(s), "the skill says (the standard): " + s);
+}
+assert.ok(!/bobbi/i.test(skill), "a person of one company is not named in the common skill");
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log("WEDDING_INTENT_PROVE_OK=1");

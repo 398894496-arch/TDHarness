@@ -22,6 +22,16 @@
 // pages marked "pick" number their pictures so the couple can pick by number; the last page is 谢谢观看. The order is
 // cover, 新人资讯, 设计主题 (+ 主题延伸), 配色, then the spec's pages as written (元素, 活动延伸及挑选, 花艺), 谢谢观看.
 //
+// wedding-intent-standard-v4 (2026-12-03: the company's design lead picked eleven of its own 设计意向 as the standard,
+// one comment each): the pages those have and this had not. "chapters": true — Wedding Design over 设计意向 on the cover,
+// a 方案目录 (PART 1 基本资讯 …), and a numbered chapter page before each part (Wedding information 1, Wedding theme and
+// color 2, then every { "chapter" } of the pages: 场地实景图 3, 灵感元素运用 4, "no": "3-1" / "3-2" for outdoor and
+// indoor). 场地实景图 { "site" }: the place as it is, each area named on it (a box, a line to a photograph of that spot),
+// before that area's 设计元素 — the comparison of the place now and what it is to become. { "style" }: DESIGN STYLE n —
+// three or four words and four pictures of one way to do the ceremony. { "element" }: ·设计元素-<区>, four to six
+// pictures across the page. { "story" }: 婚礼元素 — a part of the couple's story made into something the guests do.
+// theme.story / theme.traits: 主题设计 — the key moments of their story and what they are like (KEYWORDS), before the theme.
+//
 //   node make-pdf.js <spec.json> <out.pdf>
 //
 // spec.json — pictures are files on this computer; one that is not there is left out, never invented. A picture is a
@@ -45,7 +55,15 @@
 //                 { "keyword": "自然 / 灵动 / 留白", "colors": ["#…", …], "items": [ … 5 ] },              ← 风格方向
 //                 { "material": "Curtain", "title": "帷幔", "items": [ … 3 ] },                            ← 材质
 //                 { "divider": "· 主仪式区设计元素" },                                                    ← a section page
-//                 { "pick": true, "groups": [ { "title": "游戏互动", "items": [ … ] } ] } ],   ← numbered: the couple picks
+//                 { "pick": true, "groups": [ { "title": "游戏互动", "items": [ … ] } ] },   ← numbered: the couple picks
+//                 { "chapter": "场地实景图", "en": "Wedding Site photos", "note": "OUTDOOR", "no": "3-1" },   ← with "chapters"
+//                 { "site": "…/aerial.jpg", "title": "户外实景图", "shots": [ "…/pool.jpg" ],
+//                   "marks": [ { "text": "泳池 主仪式区", "at": "40% 10%", "box": "22% 18%", "shot": 0 }, { "text": "迎宾区", "at": "60% 45%" } ] },
+//                 { "style": "暮光之城 / 森林大树 / 木质椅子", "items": [ … 4 ] },                      ← DESIGN STYLE 1, 2 …
+//                 { "element": "迎宾区", "items": [ … 4–6 ] },                                        ← ·设计元素-迎宾区
+//                 { "story": "迷雾入场", "text": "新娘沿花瓣通道…", "items": [ … 3 ] } ],             ← 婚礼元素
+//   "chapters": true | { "photos": [ "…", "…" ] },              ← 方案目录 + chapter pages; photos on the 目录
+//   theme.story: [ ["一开始", "越南小饭馆蹭车"], … ], theme.traits: [ "活泼开朗", { "text": "勇敢", "key": true } ]   ← 主题设计
 //   "end":      { "qr": "…/qr.png" }                              ← 谢谢观看, with the QR under it
 // }
 // Prints PDF_OK=<out> pages=<n> (TDH_PDF_HTML_ONLY=1: HTML_OK=<html> pages=<n>, nothing printed).
@@ -213,6 +231,7 @@ function row(items, x, y, w, hmax, o) {
   const h = Math.min(hmax, (w - gap * (items.length - 1)) / sum);
   const total = sum * h + gap * (items.length - 1);
   let cx = x + (w - total) / 2;
+  if (o.vcenter) y += Math.round((hmax - h) / 2); // a row shorter than its room sits in the middle of it
   let html = "";
   const under = y + h + (o.reflect ? o.reflect + 6 : 0);
   // One line under each picture, one size for the whole row: a long label makes the row's labels smaller rather than
@@ -246,6 +265,8 @@ const region = (t) => String(t || "").replace(/\s*参考\s*$/, "").trim() || Str
 function coverPage(spec, t, themed) {
   const c = spec.cover || {};
   const meta = '<div class="meta"><div>' + esc([c.date, c.couple].filter(Boolean).join("   ")) + "</div><div>" + esc(c.venue || "") + "</div></div>";
+  // With chapters (the newer cases): Wedding Design, large, over 设 计 意 向.
+  if (spec.chapters) return frame(spec, '<div class="cover solo std"><div class="wd">Wedding Design</div><div class="kicker">设计意向</div>' + meta + "</div>", "is-cover");
   if (themed) return frame(spec, '<div class="cover solo"><div class="kicker">设计意向</div>' + meta + "</div>", "is-cover");
   const en = c.en || "";
   const title = c.title && c.title !== "设计意向" ? '<h1>' + esc(c.title) + "</h1>" : "";
@@ -381,6 +402,155 @@ function refPage(spec, pg, kept, num) {
   return frame(spec, h, direction ? "is-direction" : "is-ref");
 }
 
+// ---------- wedding-intent-standard-v4: the pages of the newer cases ----------
+// The chapters (spec.chapters): 基本资讯 and 主题及配色 by themselves, then every { "chapter": … } of the pages; a page
+// before any chapter of the pages gets 灵感元素运用. no: "3-1" / "3-2" for one chapter in two places (outdoor, indoor).
+function chaptersOf(spec, hasInfo, hasTheme) {
+  if (!spec.chapters) return null;
+  const list = [];
+  let n = 0;
+  const add = (c, at) => {
+    const given = String(c.no || "").trim();
+    const major = given ? parseInt(given, 10) || n + 1 : ++n;
+    if (major > n) n = major;
+    list.push(Object.assign({}, c, { no: given || String(major), major, at }));
+  };
+  if (hasInfo) add({ zh: "婚礼基本资讯", en: "Wedding information", toc: "基本资讯", tocEn: "Basic information" }, "info");
+  if (hasTheme) add({ zh: "婚礼主题及配色", en: "Wedding theme and color", toc: "主题及配色", tocEn: "Theme and color" }, "theme");
+  let open = false;
+  (Array.isArray(spec.pages) ? spec.pages : []).forEach((pg, i) => {
+    if (!pg || typeof pg !== "object") return;
+    const zh = typeof pg.chapter === "string" ? pg.chapter.trim() : "";
+    if (zh) {
+      add({ zh, en: String(pg.en || "").trim(), note: String(pg.note || "").trim(), toc: String(pg.toc || zh).trim(), tocEn: String(pg.tocEn || pg.en || "").trim(), no: pg.no }, i);
+      open = true;
+    } else if (!open) {
+      add({ zh: "灵感元素运用", en: "Wedding inspiration element", toc: "灵感元素运用", tocEn: "Inspiration element" }, "before:" + i);
+      open = true;
+    }
+  });
+  return list;
+}
+
+function chapterPage(spec, c) {
+  const zh = "·" + c.zh + (c.note ? "（" + c.note + "）" : "");
+  return frame(spec, '<div class="ch-en">' + esc(c.en) + '</div><div class="ch-zh">' + esc(zh) + '</div><div class="ch-no">' + esc(c.no) + "</div>", "is-chapter");
+}
+
+// 方案目录: PART 1 基本资讯 Basic information …, a line, one or two pictures (or DESIGN Catalogue when there are none).
+function tocPage(spec, t, chapters) {
+  const seen = new Set();
+  const parts = chapters.filter((c) => !seen.has(c.major) && seen.add(c.major));
+  const ph = pics((typeof spec.chapters === "object" && spec.chapters.photos) || [], 2);
+  let h = '<div class="toc">' + parts.map((c) => '<div><span class="tp">PART ' + c.major + "</span><b>" + esc(c.toc) + '</b><span class="te">' + esc(c.tocEn || "") + "</span></div>").join("") + '</div><i class="toc-line"></i>';
+  if (ph.length) {
+    if (ph[1]) h += photo(ph[1], 1300, 290, 480, 640, {});
+    else h += '<div class="band" style="' + box(1300, 290, 480, 640) + ";background:linear-gradient(160deg," + rgba(t.light, 0.95) + "," + rgba(t.light, 0.35) + ')"></div>';
+    h += photo(ph[0], 1130, 350, 460, 600, { cls: "card" });
+  } else {
+    h += '<div class="toc-design"><b>DESIGN</b><span>Catalogue</span></div>';
+  }
+  return { html: frame(spec, h, "is-toc"), parts, photos: ph.length };
+}
+
+// 故事 (主题设计): the couple's key moments down the left (一开始 —— …), what they are like on the right, KEYWORDS.
+const TRAITS = [[1430, 360], [1190, 420], [1580, 448], [1340, 516], [1160, 576], [1600, 584], [1380, 646], [1200, 712], [1560, 716]];
+function storyPage(spec, t, story, traits) {
+  let h = '<div class="hd plain" style="left:150px;top:190px"><span class="zh" style="font-size:42px;letter-spacing:6px">主题设计</span></div>';
+  h += '<div class="qt" style="left:470px;top:282px">关 键 节 点</div><div class="qt" style="left:1330px;top:282px">情 绪 传 递</div>';
+  h += '<div class="band" style="' + box(150, 352, 980, 470) + ";background:linear-gradient(90deg," + rgba(t.sig, 0.55) + " 0%," + rgba(t.sig, 0.25) + " 55%," + rgba(t.sig, 0) + ' 100%)"></div>';
+  h += '<div class="band" style="' + box(640, 800, 1280, 112) + ";background:linear-gradient(90deg," + rgba(t.sig, 0) + " 0%," + rgba(t.sig, 0.45) + " 45%," + rgba(t.sig, 0.7) + ' 100%)"></div><div class="kwbig">KEYWORDS</div>';
+  const step = Math.min(50, 430 / Math.max(1, story.length));
+  story.forEach((s, i) => {
+    const y = 378 + i * step;
+    if (s.when) h += '<div class="node" style="right:' + px(1920 - 640) + ";top:" + px(y) + '">' + esc(s.when) + "</div>";
+    h += '<div class="node" style="left:650px;top:' + px(y) + '">—— ' + esc(s.what) + "</div>";
+  });
+  traits.forEach((k, i) => {
+    const s = TRAITS[traits.length > 1 ? Math.round((i * (TRAITS.length - 1)) / (traits.length - 1)) : 4];
+    h += '<div class="trait' + (k.key ? " key" : "") + '" style="left:' + px(Math.min(s[0], 1760 - cjkW(k.text, k.key ? 48 : 30, 4))) + ";top:" + px(s[1]) + '">' + esc(k.text) + "</div>";
+  });
+  return frame(spec, h, "is-story");
+}
+const storyOf = (th) => (Array.isArray(th && th.story) ? th.story : []).map((s) => {
+  if (Array.isArray(s)) return { when: String(s[0] || "").trim(), what: String(s[1] || "").trim() };
+  const m = /^(.*?)\s*[—–-]{2,}\s*(.*)$/.exec(String(s || "").trim());
+  return m ? { when: m[1].trim(), what: m[2].trim() } : { when: "", what: String(s || "").trim() };
+}).filter((s) => s.what).slice(0, 9);
+const traitsOf = (th) => (Array.isArray(th && th.traits) ? th.traits : []).map((k) => (typeof k === "string" ? { text: k } : k || {})).filter((k) => String(k.text || "").trim()).slice(0, 9);
+
+// 场地实景图 — what the place looks like now, each area named on it, a line from an area to a photograph of that spot;
+// the area's 设计元素 pages come after it, so the couple sees the place as it is and what it is to become.
+const pct = (s) => { const m = /^\s*(\d{1,3}(?:\.\d+)?)%\s+(\d{1,3}(?:\.\d+)?)%\s*$/.exec(String(s || "")); return m ? [Math.min(100, +m[1]), Math.min(100, +m[2])] : null; };
+function sitePage(spec, pg) {
+  const main = pics([pg.site], 1)[0];
+  const shots = pics(pg.shots, 3);
+  const color = hexOk(pg.color) ? pg.color : "#d2453a";
+  const title = String(pg.title || "场地实景图").trim();
+  let h = '<div class="hd plain" style="left:150px;top:196px"><span class="zh" style="font-size:36px;letter-spacing:4px">·' + esc(title) + "</span></div>";
+  const d = dims(main.image), a = d ? d.w / d.h : 1.5;
+  const aw = shots.length ? 1130 : 1620, ah = 610;
+  let W = aw, H = W / a;
+  if (H > ah) { H = ah; W = H * a; }
+  const X = 150 + (aw - W) / 2, Y = 290 + (ah - H) / 2;
+  h += photo({ image: main.image }, X, Y, W, H, {});
+  const sh = [];
+  if (shots.length) {
+    const gap = 12, each = (ah - gap * (shots.length - 1)) / shots.length;
+    shots.forEach((s, i) => {
+      const w = Math.min(450, Math.max(220, each * aspect(s))), sx = 1320 + (450 - w), sy = 290 + i * (each + gap);
+      h += photo(s, sx, sy, w, each, {});
+      sh.push({ x: sx, y: sy + each / 2 });
+    });
+  }
+  let lines = "";
+  const marks = (Array.isArray(pg.marks) ? pg.marks : []).filter((m) => m && String(m.text || "").trim() && pct(m.at)).slice(0, 8);
+  marks.forEach((m) => {
+    const [mx, my] = pct(m.at), x = X + (W * mx) / 100, y = Y + (H * my) / 100, b = pct(m.box);
+    if (b) h += '<i class="mkbox" style="' + box(x, y, (W * b[0]) / 100, (H * b[1]) / 100) + ";border-color:" + color + '"></i>';
+    h += '<b class="mk" style="left:' + px(b ? x + 10 : x) + ";top:" + px(b ? y + 10 : y) + ";color:" + color + (b ? "" : ";transform:translate(-50%,-50%)") + '">' + esc(String(m.text).trim()) + "</b>";
+    const to = sh[Number.isInteger(m.shot) ? m.shot : -1];
+    if (to) {
+      const fx = b ? x + (W * b[0]) / 100 : x, fy = b ? y + (H * b[1]) / 200 : y;
+      lines += '<circle cx="' + Math.round(fx) + '" cy="' + Math.round(fy) + '" r="6" fill="' + color + '"/><path d="M' + Math.round(fx) + " " + Math.round(fy) + " H" + Math.round(to.x - 26) + " V" + Math.round(to.y) + " H" + Math.round(to.x) + '" fill="none" stroke="' + color + '" stroke-width="3"/>';
+    }
+  });
+  if (lines) h += '<svg class="lines" width="1920" height="1080" viewBox="0 0 1920 1080">' + lines + "</svg>";
+  return { html: frame(spec, h, "is-site"), title, marks: marks.map((m) => String(m.text).trim()), shots: shots.length, linked: (lines.match(/<path/g) || []).length };
+}
+
+// 设计风格 (DESIGN STYLE n): three or four words for one way of doing the ceremony, four pictures of it, full width.
+function stylePage(spec, pg, no, num) {
+  const items = pics(pg.items, 5);
+  const words = String(pg.style).split(/\s*[\/／]\s*/).map((w) => w.trim()).filter(Boolean);
+  let h = '<div class="st-head"><span class="ds">Design style ' + no + '</span><span class="sz">' + esc(String(pg.title || "设计风格").trim()) + '</span><span class="sk">' + esc(words.join(" / ")) + "</span></div>";
+  const labels = items.some((x) => x.label);
+  h += row(items, 60, 330, 1800, labels ? 470 : 560, { gap: 8, num, vcenter: true }).html;
+  return { html: frame(spec, h, "is-style"), items, words };
+}
+
+// ·设计元素-<区>: one area (or one thing of an area: 仪式区 纱帘元素, 大型立体 logo), four to six pictures, full width.
+function elementPage(spec, pg, num) {
+  const items = pics(pg.items, 6);
+  const name = String(pg.element).trim();
+  let h = '<div class="hd plain" style="left:150px;top:196px"><span class="zh" style="font-size:40px;letter-spacing:3px">·设计元素-' + esc(name) + "</span></div>";
+  const labels = items.some((x) => x.label);
+  h += row(items, 60, labels ? 300 : 318, 1800, labels ? 500 : 570, { gap: 8, num, vcenter: true }).html;
+  return { html: frame(spec, h, "is-element"), items, name };
+}
+
+// 婚礼元素: a part of the couple's story made into something the guests do or see (迷雾入场, 旅行记忆互动) — a few
+// lines on a band, three pictures.
+function storyElementPage(spec, t, pg) {
+  const items = pics(pg.items, 3);
+  let h = heading("婚礼元素", "Inspiration", 150, 186);
+  h += '<div class="band" style="' + box(0, 360, 1060, 440) + ";background:linear-gradient(90deg," + rgba(t.light, 0) + " 0%," + rgba(t.light, 0.75) + " 30%," + rgba(t.light, 0.95) + ' 100%)"></div>';
+  h += '<div class="story-t">' + esc(String(pg.story).trim()) + '</div><div class="story-x" style="color:' + t.dk + '">' + esc(String(pg.text || "").trim()) + "</div>";
+  const at = [[1060, 290, 420, 600, ""], [1440, 300, 340, 290, "card"], [1400, 610, 380, 280, "card"]];
+  items.forEach((x, i) => { h += photo(x, at[i][0], at[i][1], at[i][2], at[i][3], { cls: at[i][4] }); });
+  return { html: frame(spec, h, "is-story-element"), items };
+}
+
 function pages(spec) {
   const out = [];
   const sum = [];
@@ -390,9 +560,25 @@ function pages(spec) {
   let picked = 0; // pictures numbered so far on the pages to pick from
   const c = spec.cover || {};
   const themed = !!(spec.theme && (Array.isArray(spec.theme.keywords) || spec.theme.title));
+  const story = storyOf(spec.theme), traits = traitsOf(spec.theme);
+  const rows = ((spec.info || {}).rows || []).filter((r) => Array.isArray(r) && r.length >= 1 && String(r[0] || "").trim());
+  const chapters = chaptersOf(spec, rows.length > 0, themed || story.length > 1 || palettesOf(spec).length > 0);
+  let styleNo = 0; // DESIGN STYLE 1, 2, … — counted again after each chapter page
+  const chapterAt = (at) => {
+    for (const ch of (chapters || []).filter((x) => x.at === at)) {
+      out.push(chapterPage(spec, ch));
+      sum.push("章节 " + ch.no + " " + (ch.en ? ch.en + " " : "") + "·" + ch.zh + (ch.note ? "（" + ch.note + "）" : ""));
+      styleNo = 0;
+    }
+  };
   out.push(coverPage(spec, t, themed));
   sum.push("封面「设计意向」 " + [c.date, c.couple, c.venue].map((v) => String(v || "").trim() || "（空）").join(" / ") + (!themed && c.title ? " 主题「" + c.title + "」" : ""));
-  const rows = ((spec.info || {}).rows || []).filter((r) => Array.isArray(r) && r.length >= 1 && String(r[0] || "").trim());
+  if (chapters && chapters.length) {
+    const r = tocPage(spec, t, chapters);
+    out.push(r.html);
+    sum.push("方案目录 " + r.parts.map((p) => "PART " + p.major + " " + p.toc).join(" / ") + " 照片 " + r.photos);
+  }
+  chapterAt("info");
   if (rows.length) {
     const r = infoPage(spec, t, rows);
     out.push(r.html);
@@ -400,6 +586,11 @@ function pages(spec) {
     const tbd = rows.filter((x) => !val(x)).map((x) => x[0]);
     const dir = rows.find((x) => /方向|风格/.test(x[0]));
     sum.push("新人资讯 " + rows.length + " 行 照片 " + r.photos + (dir && val(dir) ? " 婚礼方向：" + val(dir) : dir ? "" : " 没写婚礼方向") + (tbd.length ? " 待定：" + tbd.join("、") : ""));
+  }
+  chapterAt("theme");
+  if (story.length > 1) {
+    out.push(storyPage(spec, t, story, traits));
+    sum.push("故事 关键节点 " + story.length + " 条 情绪传递 " + traits.length + " 个");
   }
   if (themed) {
     const r = themePage(spec, t);
@@ -421,22 +612,60 @@ function pages(spec) {
     out.push(frame(spec, heading("场地布局", "", 150, 205) + '<div class="layout">' + img(lay.photo) + (lay.note ? "<p>" + esc(lay.note) + "</p>" : "") + "</div>"));
     sum.push("场地布局");
   }
-  for (const pg of Array.isArray(spec.pages) ? spec.pages : []) {
-    if (!pg || typeof pg !== "object") continue;
+  const numbered = (n, num) => (num ? "可挑选 " + String(num).padStart(2, "0") + "–" + String(num + n - 1).padStart(2, "0") + " " : "");
+  (Array.isArray(spec.pages) ? spec.pages : []).forEach((pg, i) => {
+    if (!pg || typeof pg !== "object") return;
+    chapterAt("before:" + i);
+    chapterAt(i);
+    if (typeof pg.chapter === "string" && pg.chapter.trim()) return;
+    if (isPic(pg.site)) {
+      const r = sitePage(spec, pg);
+      out.push(r.html);
+      sum.push("场地实景图「" + r.title + "」 标注 " + r.marks.length + " 处" + (r.marks.length ? "：" + r.marks.join(" / ") : "") + " 现场照片 " + r.shots + " 张" + (r.linked ? "（连线 " + r.linked + " 条）" : ""));
+      return;
+    }
+    if (typeof pg.style === "string" && pg.style.trim()) {
+      const n = pics(pg.items, 5).length;
+      if (!n) return;
+      const num = pg.pick ? picked + 1 : 0;
+      const r = stylePage(spec, pg, ++styleNo, num);
+      if (pg.pick) picked += n;
+      out.push(r.html);
+      sum.push(numbered(n, num) + "设计风格 " + styleNo + "「" + r.words.join(" / ") + "」 " + n + " 张");
+      return;
+    }
+    if (typeof pg.element === "string" && pg.element.trim()) {
+      const n = pics(pg.items, 6).length;
+      if (!n) return;
+      const num = pg.pick ? picked + 1 : 0;
+      const r = elementPage(spec, pg, num);
+      if (pg.pick) picked += n;
+      out.push(r.html);
+      sum.push(numbered(n, num) + "设计元素-" + r.name + " " + n + " 张：" + labels(pg.items).join(" / "));
+      return;
+    }
+    if (typeof pg.story === "string" && pg.story.trim()) {
+      const r = storyElementPage(spec, t, pg);
+      if (r.items.length) { out.push(r.html); sum.push("婚礼元素「" + pg.story.trim() + "」 " + [...String(pg.text || "").trim()].length + " 字 照片 " + r.items.length); }
+      return;
+    }
+    legacyPage(pg);
+  });
+  function legacyPage(pg) {
     if (typeof pg.divider === "string" && pg.divider.trim()) {
       out.push(frame(spec, '<div class="band" style="' + box(330, 470, 1260, 140) + ";background:linear-gradient(90deg," + rgba(t.sig, 0) + "," + rgba(t.sig, 0.35) + " 50%," + rgba(t.sig, 0) + ')"></div><div class="divider">' + esc(pg.divider) + "</div>"));
       sum.push("分区页「" + pg.divider.trim() + "」");
-      continue;
+      return;
     }
     if (typeof pg.keyword === "string" && pg.keyword.trim()) {
       const r = keywordPage(spec, pg);
       if (r.items.length) { out.push(r.html); sum.push("风格方向 Keyword " + pg.keyword.trim() + " 色条 " + r.colors + " 照片 " + r.items.length); }
-      continue;
+      return;
     }
     if (typeof pg.material === "string" && pg.material.trim()) {
       const r = materialPage(spec, pg);
       if (r.items.length) { out.push(r.html); sum.push("材质 " + pg.material.trim() + (pg.title ? "「" + pg.title + "」" : "") + " 照片 " + r.items.length); }
-      continue;
+      return;
     }
     const kept = (pg.groups || []).filter((g) => g && pics(g.items).length).slice(0, 2);
     if (kept.length) {
@@ -556,6 +785,36 @@ figcaption { text-align: center; font-size: 23px; letter-spacing: 3px; color: #2
 .thanks .ty { font: 132px/1.15 ${SCRIPT}; white-space: nowrap; }
 .thanks .ty-zh { margin-top: 40px; font-size: 40px; letter-spacing: 18px; color: #333; }
 .thanks .qr { display: block; margin: 46px auto 0; width: 170px; height: 170px; object-fit: contain; }
+/* wedding-intent-standard-v4 */
+.cover.std .wd { position: absolute; left: 0; right: 0; top: 280px; font: 300 112px/1 ${LATIN}; letter-spacing: 1px; color: #3a3430; }
+.cover.std .kicker { top: 438px; font-size: 46px; letter-spacing: 26px; }
+.cover.std .meta { top: 735px; color: #2a2a2a; }
+.ch-en { left: 230px; width: 1060px; top: 452px; text-align: center; font: 300 82px/1 ${LATIN}; color: #111; white-space: nowrap; z-index: 2; }
+.ch-zh { left: 230px; width: 1060px; top: 568px; text-align: center; font-size: 42px; letter-spacing: 4px; color: #1a1a1a; z-index: 2; }
+.ch-no { left: 1300px; width: 520px; top: 368px; text-align: center; font: 300 250px/1 ${LATIN}; color: ${a}; white-space: nowrap; z-index: 2; }
+.toc { left: 160px; width: 500px; top: 282px; height: 630px; display: flex; flex-direction: column; justify-content: space-around; text-align: right; z-index: 2; }
+.toc div { display: flex; flex-direction: column; gap: 10px; }
+.toc .tp { font: 300 30px/1 ${LATIN}; letter-spacing: 1px; color: #333; }
+.toc b { font-weight: 400; font-size: 34px; letter-spacing: 3px; color: #222; }
+.toc .te { font: 300 30px/1 ${LATIN}; color: #333; }
+.toc-line { left: 700px; top: 275px; width: 3px; height: 640px; background: #4a4a4a; z-index: 2; }
+.toc-design { left: 900px; top: 470px; z-index: 2; }
+.toc-design b { display: block; font: 300 92px/1 ${LATIN}; letter-spacing: 2px; color: #222; }
+.toc-design span { display: block; margin: -36px 0 0 -70px; font: 140px/1 ${SCRIPT}; color: ${a}; }
+.node { font-size: 26px; letter-spacing: 3px; line-height: 1.2; white-space: nowrap; z-index: 2; }
+.trait { font-size: 30px; letter-spacing: 4px; white-space: nowrap; z-index: 2; }
+.trait.key { font-size: 48px; letter-spacing: 6px; }
+.kwbig { left: 1080px; top: 806px; font: 300 108px/1 ${LATIN}; letter-spacing: 6px; color: #fff; z-index: 3; }
+figure.ph.site { background: #eee; }
+.mkbox { border: 3px solid; z-index: 4; }
+.mk { z-index: 5; padding: 6px 14px; border-radius: 4px; background: rgba(255,255,255,.88); font-size: 26px; letter-spacing: 2px; font-weight: 400; white-space: nowrap; }
+svg.lines { left: 0; top: 0; z-index: 4; pointer-events: none; }
+.st-head { left: 150px; top: 200px; display: flex; align-items: baseline; gap: 36px; white-space: nowrap; color: ${a}; z-index: 3; }
+.st-head .ds { font: 300 64px/1 ${LATIN}; font-variant: small-caps; letter-spacing: 2px; }
+.st-head .sz { font-size: 50px; letter-spacing: 10px; }
+.st-head .sk { font-size: 34px; letter-spacing: 6px; }
+.story-t { left: 200px; top: 410px; font-size: 42px; letter-spacing: 6px; z-index: 2; }
+.story-x { left: 200px; top: 490px; width: 720px; font-size: 27px; line-height: 1.9; letter-spacing: 2px; z-index: 2; }
 `;
 }
 
@@ -570,9 +829,12 @@ function refs(spec) {
   (Array.isArray(spec.palettes) ? spec.palettes : []).forEach((p, i) => ((p && p.photos) || []).forEach((x) => add(x, "配色方案 " + ((p && p.name) || "ABCDEFG"[i]))));
   ((spec.palette || {}).photos || []).forEach((x) => add(x, "配色方案"));
   if (lay.photo) add(lay.photo, "场地布局");
+  if (spec.chapters && typeof spec.chapters === "object") (spec.chapters.photos || []).forEach((x) => add(x, "方案目录"));
   (Array.isArray(spec.pages) ? spec.pages : []).forEach((pg, i) => {
     if (!pg || typeof pg !== "object") return;
-    const name = pg.subtitle || pg.keyword || pg.material || "";
+    const name = pg.subtitle || pg.keyword || pg.material || pg.style || (pg.element ? "设计元素-" + pg.element : "") || pg.story || pg.title || "";
+    if (pg.site) add(pg.site, "pages[" + i + "] " + name);
+    (pg.shots || []).forEach((x) => add(x, "pages[" + i + "] " + name));
     (pg.items || []).forEach((x) => add(x, "pages[" + i + "] " + name));
     (pg.groups || []).forEach((g) => ((g && g.items) || []).forEach((x) => add(x, "pages[" + i + "] " + ((g && g.title) || name))));
   });
