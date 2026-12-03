@@ -48,6 +48,7 @@ FIELDS = {
         ("lost_at", "Datetime", "", "流失时间"), ("source_note", "Small Text", "", "来源备注"), ("store", "Data", "", "店铺"),
         ("list", "Data", "", "所在列表"), ("opportunity", "Data", "", "生成的机会"), ("order", "Data", "", "生成的订单"),
         ("src", "Data", "", "导入来源"), ("by", "Data", "", "最后改动人"),
+        ("batch", "Data", "", "清理批次"), ("prev_state", "Data", "", "清理前状态"),
     ],
     "Opportunity": [
         ("state", "Data", "", "状态"), ("event_date", "Date", "", "日期"), ("slot", "Data", "", "时段"), ("venue", "Data", "", "地点"),
@@ -64,6 +65,7 @@ FIELDS = {
         ("bride_phone", "Data", "", "电话二"), ("planner", "Small Text", "", "策划师"), ("tables", "Data", "", "桌数"), ("scene", "Data", "", "场景"),
         ("groom_job", "Data", "", "行业一"), ("bride_job", "Data", "", "行业二"), ("other_contact", "Data", "", "其他联系方式"),
         ("guests_note", "Small Text", "", "来宾说明"),
+        ("batch", "Data", "", "清理批次"), ("prev_state", "Data", "", "清理前状态"),
     ],
     "Item": [
         ("cat2", "Data", "", "类别2"), ("qty", "Float", "", "数量"), ("price", "Float", "", "单价"), ("use_price", "Float", "", "使用价"),
@@ -301,7 +303,7 @@ def ensure_schema(setup: Erp, labels: dict | None = None) -> dict:
                 out["fields_kept"] += 1
             else:
                 doc = {"dt": dt, "fieldname": fname, "fieldtype": ftype, "label": _label(labels, prefix[dt], key, neutral),
-                       "insert_after": after, "no_copy": 1 if key in ("src", "booking", "opportunity", "order") else 0}
+                       "insert_after": after, "no_copy": 1 if key in ("src", "booking", "opportunity", "order", "batch", "prev_state") else 0}
                 if options:
                     doc["options"] = options
                 if key in ("src",):

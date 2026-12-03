@@ -1221,5 +1221,88 @@
   "20-50万",
   "50-100万",
   "100万以上"
+ ],
+ "cadence": {
+  "after": [
+   2,
+   3,
+   7
+  ],
+  "stall_days": 14,
+  "stall_window": 60,
+  "remind_hour": 9
+ },
+ "cleanup": [
+  {
+   "id": "opp_past",
+   "kind": "opp",
+   "label": "婚期已经过了、三个月没人跟进的机会",
+   "reason": "婚期已过",
+   "where": [
+    [
+     "state",
+     "in",
+     "$open"
+    ],
+    [
+     "event_date",
+     "days",
+     [
+      -36500,
+      -1
+     ]
+    ],
+    [
+     "last_contact",
+     "older",
+     90
+    ]
+   ]
+  },
+  {
+   "id": "opp_nodate",
+   "kind": "opp",
+   "label": "没写婚期、半年没人跟进的机会",
+   "reason": "长期未跟进",
+   "where": [
+    [
+     "state",
+     "in",
+     "$open"
+    ],
+    [
+     "event_date",
+     "empty"
+    ],
+    [
+     "last_contact",
+     "older",
+     180
+    ]
+   ]
+  },
+  {
+   "id": "lead_old",
+   "kind": "lead",
+   "label": "一年前留的、从没跟进过的客资",
+   "reason": "超过一年未跟进",
+   "where": [
+    [
+     "state",
+     "in",
+     "$open"
+    ],
+    [
+     "added_at",
+     "older",
+     365
+    ],
+    [
+     "contacts",
+     "lte",
+     0
+    ]
+   ]
+  }
  ]
 }

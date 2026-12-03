@@ -2820,6 +2820,10 @@ def workbench_request(route: str, payload: dict, token: str) -> tuple:
                                              erp=workbench_erp.service_erp(runtime))
     if ctx.get("folders_changed"):
         body["folder_ready"] = secure_folders_wait(60)
+    if ctx.get("notify") and _chat_api_key():
+        # Someone was put on an enquiry or opportunity: TDH助手 tells them now (in the background, the answer does not wait).
+        lines = list(ctx["notify"])
+        threading.Thread(target=lambda: [chat_send("tdh-assist", who, text) for who, text in lines], name="workbench-tell", daemon=True).start()
     try:
         (ROOT / "logs").mkdir(parents=True, exist_ok=True)
         with (ROOT / "logs" / "workbench.log").open("a", encoding="utf-8") as fh:
@@ -2834,8 +2838,12 @@ def schedule_notify_once(now: datetime | None = None) -> list:
     gets their own steps due today or late, from TDH助手 in the chat. Returns [(login, result)] for the proof."""
     runtime = TOKEN_STORE.parent
     cfg = schedule_api.load_config(runtime)
+    # company-workbench-v1: the enquiries and opportunities due today go into the same morning message (one, not two).
+    wcfg = workbench_api.load_config(runtime)
+    werp = workbench_erp.service_erp(runtime) if wcfg else None
     now = now or datetime.now()
-    if not cfg or now.hour < int(cfg.get("remind_hour") or 9) or not _chat_api_key():
+    hour = int(cfg.get("remind_hour") or 0) if cfg else int(workbench_api.cadence(wcfg)["remind_hour"]) if wcfg else 9
+    if not (cfg or werp) or now.hour < (hour or 9) or not _chat_api_key():
         return []
     state_file = runtime / "schedule-notify-state.json"
     day = now.strftime("%Y-%m-%d")
@@ -2845,7 +2853,14 @@ def schedule_notify_once(now: datetime | None = None) -> list:
         state = {}
     told = set(state.get("told") or []) if state.get("day") == day else set()
     out = []
-    for login, text in schedule_api.reminders(cfg, runtime, people_by_login(), now.date()).items():
+    texts = schedule_api.reminders(cfg, runtime, people_by_login(), now.date()) if cfg else {}
+    if werp is not None:
+        try:
+            for login, text in workbench_api.reminders(runtime, people_by_login(), werp, now).items():
+                texts[login] = texts[login] + "\n\n" + text if login in texts else text
+        except Exception:  # noqa: BLE001 - ERPNext down: the 档期 lines still go
+            pass
+    for login, text in texts.items():
         if login in told:
             continue
         r = chat_send("tdh-assist", login, text)

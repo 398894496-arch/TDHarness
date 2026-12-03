@@ -14,6 +14,7 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - 导入：`server/workbench_import.py setup|run|check|undo`，可以重复跑，只补空字段，不覆盖后来改过的；旧系统的人名对不上花名册的原样留着，可在 `runtime/workbench-aliases.json` 对照。映射说明在 `docs/workbench-erp-mapping.zh.md`。
 - 安装：`server/workbench/install-workbench.ps1`（站点 Caddy 路由 `workbench.caddy`、ERPNext 字段和账号、重启人员服务）。
 - 证明：`scripts/prove-workbench.py`（假 ERPNext + 真人员服务，100 多项）、`scripts/prove-workbench-desk.mjs`（真 React 按人渲染）。
+- 转化（用户 2026-12-03「做1-3」）：①旧数据清理：管理员在「销售设置 → 旧数据清理」按站点的规则（婚期已过且三个月没跟、没写日期且半年没跟、一年前留的从没跟的客资）先看条数和名字，确认后整批标流失、写原因，按批次随时整批撤回；②跟进节奏：新客户当天首跟，写沟通记录不填下次就按节奏排（第一次后 2 天、第二次后 3 天、之后每周，站点配置 `cadence`），管理员分配给谁、TDH助手马上在聊天里告诉他；右栏「今天」多一块「要跟进的客户」（已过几天标红，点一下打开工作台里那一条），管理员另有「客户待分配」「两周没签的机会」；早上 9 点的聊天提醒把客户跟进和档期合成一条；③助手技能 `company-workbench`（随包带，安装脚本放进公司 `_skills`）：一句话或聊天截图，助手找到客户、记沟通、改资料、定下次跟进，新客户先给人看一眼再建。
 
 **ERPNext 的单点登录能装到任何一台服务器，不再只认第一家的地址**
 - 用户（BIGDAY 上线 ERPNext）：照第一家的做法装一套干净的 ERPNext，接上 TDH 登录，从 TDH 左栏的「ERPNext」点开就用 TDH 账号登录。

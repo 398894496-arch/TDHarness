@@ -676,6 +676,36 @@ def _ensure_source(ctx, v: str) -> None:
         pass
 
 
+CADENCE = {"after": [2, 3, 7], "stall_days": 14, "stall_window": 60, "remind_hour": 9}
+
+
+def cadence(cfg: dict) -> dict:
+    c = dict(CADENCE)
+    if isinstance(cfg.get("cadence"), dict):
+        c.update({k: v for k, v in cfg["cadence"].items() if k in CADENCE})
+    return c
+
+
+def next_after(cfg: dict, contacts: int, now: datetime) -> str:
+    """The next contact the cadence gives after this many (the user, 2026-12-03: the same day, 48 hours, day 5, then weekly)."""
+    after = [int(x) for x in cadence(cfg)["after"]] or [7]
+    days = after[min(max(contacts, 1), len(after)) - 1]
+    return (now + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _tell(ctx, kind: str, r: dict, logins, why: str) -> None:
+    """A chat line to each person newly on a record (people-api.py sends it from TDH助手): right away, not tomorrow."""
+    me = ctx["row"].get("login")
+    for x in logins:
+        if x == me or x not in ctx["people"]:
+            continue
+        what = str(ctx["cfg"]["labels"].get(kind) or ("机会" if kind == "opp" else "客资"))
+        name = r.get("customer") or r.get("title") or r.get("phone") or r.get("name")
+        bits = [str(b) for b in (r.get("event_date"), r.get("venue"), r.get("source")) if b]
+        ctx.setdefault("notify", []).append((x, "🔔 %s分给你了：%s%s。%s今天先联系一次，在 TDH「ERP → 销售管理」或右栏「今天」里写沟通记录。"
+                                              % (what, name, "（" + " · ".join(bits) + "）" if bits else "", why)))
+
+
 def r_opp_save(ctx, p):
     cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
     me = row["login"]
@@ -694,8 +724,16 @@ def r_opp_save(ctx, p):
             raise Refused("这一条没有分给你。", 403)
         if "state" in f:
             f["status"] = _erp_status(cfg, "opp", f["state"])
+        added = [x for x in _logins(f.get("followers")) if x not in _logins(r.get("followers"))] if "followers" in f else []
+        if added:
+            if (_as_dt(r.get("next_contact")) or datetime.min) < now and "next_contact" not in f:
+                f["next_contact"] = now.strftime("%Y-%m-%d %H:%M:%S")
+            if r.get("state") == st.get("new") and "state" not in f:
+                f["state"] = (st.get("open") or [""])[0]
+                f["status"] = _erp_status(cfg, "opp", f["state"])
         _write(ctx, "opp", r["name"], f)
         _audit(ctx, "update", "opp", r["name"], f.keys())
+        _tell(ctx, "opp", dict(r, **f), added, "")
         return r_opp_get(ctx, {"name": r["name"]})
     if not f.get("customer") and (f.get("groom") or f.get("bride")):
         f["customer"] = "&".join(x for x in (f.get("groom"), f.get("bride")) if x)
@@ -707,6 +745,7 @@ def r_opp_save(ctx, p):
     f.setdefault("state", (st.get("open") or [""])[0] if f["followers"] else st.get("new", ""))
     if not f.get("title"):
         f["title"] = (f.get("event_date") or "").replace("-", "/") + (f.get("venue") or f.get("customer") or "")
+    f.setdefault("next_contact", now.strftime("%Y-%m-%d %H:%M:%S"))         # 首跟: the same day
     doc = dict(f, party=party["name"], added_by=me, added_at=now.strftime("%Y-%m-%d %H:%M:%S"), contacts=0)
     erp_doc = _to_doc("opp", doc)
     erp_doc.update({"opportunity_from": "Lead", "party_name": party["name"], "company": _company(ctx),
@@ -719,6 +758,7 @@ def r_opp_save(ctx, p):
     _drop_cache(ctx, "opp")
     _drop_cache(ctx, "lead")
     _audit(ctx, "create", "opp", got.get("name", ""), f.keys())
+    _tell(ctx, "opp", f, _logins(f.get("followers")), "")
     return r_opp_get(ctx, {"name": got["name"]})
 
 
@@ -737,17 +777,27 @@ def r_lead_save(ctx, p):
         r = _one(ctx, "lead", p["name"])
         if "state" in f:
             f["status"] = _erp_status(cfg, "lead", f["state"])
+        added = [x for x in _logins(f.get("followers")) if x not in _logins(r.get("followers"))] if "followers" in f else []
+        if added:
+            if (_as_dt(r.get("next_contact")) or datetime.min) < now and "next_contact" not in f:
+                f["next_contact"] = now.strftime("%Y-%m-%d %H:%M:%S")
+            if r.get("state") == st.get("new") and "state" not in f and len(st.get("open") or []) > 1:
+                f["state"] = st["open"][1]
+                f["status"] = _erp_status(cfg, "lead", f["state"])
         _write(ctx, "lead", r["name"], f)
         _audit(ctx, "update", "lead", r["name"], f.keys())
+        _tell(ctx, "lead", dict(r, **f), added, "")
         return r_lead_get(ctx, {"name": r["name"]})
     if not f.get("customer") and not f.get("phone"):
         raise Refused("至少写上%s或%s。" % (label(cfg, "lead", "customer", "姓名"), label(cfg, "lead", "phone", "电话")))
     f.setdefault("customer", f.get("phone"))
     f.setdefault("followers", "" if _admin(row) else me)
     f.setdefault("state", (st.get("open") or ["", ""])[1] if f["followers"] and len(st.get("open") or []) > 1 else st.get("new", ""))
+    f.setdefault("next_contact", now.strftime("%Y-%m-%d %H:%M:%S"))         # 首跟: the same day
     f.update(list="lead", added_by=me, added_at=now.strftime("%Y-%m-%d %H:%M:%S"), contacts=0, status=_erp_status(cfg, "lead", f["state"]))
     got = _write(ctx, "lead", "", f)
     _audit(ctx, "create", "lead", got.get("name", ""), f.keys())
+    _tell(ctx, "lead", f, _logins(f.get("followers")), "")
     return r_lead_get(ctx, {"name": got["name"]})
 
 
@@ -768,6 +818,8 @@ def _follow(ctx, p, kind):
         ch["last_note"] = note[:200]
     if p.get("next_contact"):
         ch.update(_clean(kind, {"next_contact": p["next_contact"]}, {"next_contact"}))
+    else:                                               # the cadence: 48 hours after the first, day 5 after the second
+        ch["next_contact"] = next_after(cfg, ch["contacts"], now)
     st = cfg.get(kind + "_states") or {}
     if r.get("state") == st.get("new") and len(st.get("open") or []) > 1:
         ch["state"] = st["open"][0] if kind == "opp" else st["open"][1]
@@ -866,7 +918,8 @@ def r_lead_convert(ctx, p):
     followers = r.get("followers") or ("" if _admin(row) else row["login"])
     f = {"customer": r.get("customer"), "phone": r.get("phone"), "source": r.get("source"), "source_note": r.get("source_note"),
          "kind": r.get("kind"), "budget": r.get("budget"), "followers": followers, "state": (st.get("open") or [""])[0] if followers else st.get("new", ""),
-         "added_by": row["login"], "added_at": now.strftime("%Y-%m-%d %H:%M:%S"), "contacts": 0, "title": r.get("customer") or ""}
+         "added_by": row["login"], "added_at": now.strftime("%Y-%m-%d %H:%M:%S"), "contacts": 0, "title": r.get("customer") or "",
+         "next_contact": now.strftime("%Y-%m-%d %H:%M:%S")}
     doc = _to_doc("opp", f)
     doc.update({"opportunity_from": "Lead", "party_name": r["name"], "company": _company(ctx), "transaction_date": now.date().isoformat(),
                 "status": "Open", "opportunity_type": "Sales", "tdh_by": row["login"]})
@@ -1363,6 +1416,154 @@ def r_stats(ctx, p):
             "by_month": [{"month": k, "count": v} for k, v in sorted(months.items())[-24:]]}
 
 
+def _open_states(cfg, kind) -> list:
+    return list((cfg.get(kind + "_states") or {}).get("open") or [])
+
+
+def follow_items(ctx, who: str | None, until: datetime) -> list:
+    """Open enquiries and opportunities whose next contact is due by `until` (late first), of `who` (None: everyone's)."""
+    out = []
+    for kind in ("opp", "lead"):
+        opens = _open_states(ctx["cfg"], kind)
+        for r in rows(ctx, kind):
+            if r.get("state") not in opens:
+                continue
+            if who is not None and who not in _logins(r.get("followers")):
+                continue
+            nc = _as_dt(r.get("next_contact"))
+            if nc is None or nc > until:
+                continue
+            out.append({"kind": kind, "name": r["name"], "title": r.get("customer") or r.get("title") or r.get("phone") or r["name"],
+                        "sub": " · ".join(str(x) for x in (r.get("event_date"), r.get("venue"), r.get("source")) if x),
+                        "due": nc.strftime("%Y-%m-%d %H:%M"), "late_days": max(0, (until.date() - nc.date()).days),
+                        "contacts": int(float(r.get("contacts") or 0)), "who": _names(ctx["people"], _logins(r.get("followers")))})
+    out.sort(key=lambda x: x["due"])
+    return out
+
+
+def r_today(ctx, p):
+    """要跟进的客户: my enquiries and opportunities due today or late; an admin also sees the ones nobody has yet and the
+    opportunities two weeks old without an order (the cadence's stall_days, within stall_window)."""
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    end = now.replace(hour=23, minute=59, second=59)
+    me = row.get("login")
+    out = {"ok": True, "items": follow_items(ctx, me, end)[:100]}
+    if _admin(row):
+        c = cadence(cfg)
+        new = []
+        for kind in ("opp", "lead"):
+            st = cfg.get(kind + "_states") or {}
+            new += [{"kind": kind, "name": r["name"], "title": r.get("customer") or r.get("title") or r.get("phone") or r["name"],
+                     "sub": " · ".join(str(x) for x in (r.get("added_at"), r.get("source")) if x), "added_at": r.get("added_at")}
+                    for r in rows(ctx, kind) if r.get("state") in _open_states(cfg, kind) and not _logins(r.get("followers"))
+                    and not str(r.get("followers_text") or "").strip() and r.get("state") == st.get("new")]
+        stalled = []
+        for r in rows(ctx, "opp"):
+            a = _as_dt(r.get("added_at"))
+            if r.get("state") in _open_states(cfg, "opp") and a and now - timedelta(days=int(c["stall_window"])) <= a <= now - timedelta(days=int(c["stall_days"])):
+                stalled.append({"kind": "opp", "name": r["name"], "title": r.get("customer") or r.get("title") or r["name"],
+                                "sub": "%d 天了还没签 · %s" % ((now - a).days, r.get("followers_names") or _names(ctx["people"], _logins(r.get("followers"))) or "没人跟")})
+        # nobody on them yet: the recent ones by name, the older ones a number (they belong to 旧数据清理)
+        recent = now - timedelta(days=int(c["stall_window"]))
+        fresh = [x for x in new if (_as_dt(x.get("added_at")) or datetime.min) >= recent]
+        out["new"] = fresh[:50]
+        out["new_older"] = len(new) - len(fresh)
+        out["stalled"] = stalled[:50]
+    return out
+
+
+def _cleanup_rules(cfg) -> list:
+    return [r for r in (cfg.get("cleanup") or []) if isinstance(r, dict) and r.get("id") and r.get("kind") in ("opp", "lead")]
+
+
+def r_cleanup(ctx, p):
+    """清理旧数据 (admins): {dry: true} says how many each of the site's rules would close, with a few names; {rule, dry: false}
+    closes them as lost with the rule's reason, keeps their state before in tdh_prev_state and the batch in tdh_batch (undo)."""
+    cfg, row, now = ctx["cfg"], ctx["row"], _now(ctx)
+    if not _admin(row):
+        raise Refused("只有管理员能清理。", 403)
+    rules = _cleanup_rules(cfg)
+    if p.get("dry", True):
+        out = []
+        for rule in rules:
+            hit = [r for r in rows(ctx, rule["kind"]) if matches(cfg, rule["kind"], r, rule.get("where"), row["login"], now)]
+            out.append({"id": rule["id"], "kind": rule["kind"], "label": rule.get("label") or rule["id"], "reason": rule.get("reason") or "",
+                        "count": len(hit), "sample": [r.get("customer") or r.get("title") or r.get("phone") or r["name"] for r in hit[:8]]})
+        batches = {}
+        for kind in ("opp", "lead"):
+            for r in rows(ctx, kind):
+                if r.get("batch"):
+                    b = batches.setdefault(r["batch"], {"batch": r["batch"], "count": 0, "reason": r.get("lost_reason") or ""})
+                    b["count"] += 1
+        return {"ok": True, "rules": out, "batches": sorted(batches.values(), key=lambda b: b["batch"], reverse=True)}
+    rule = next((x for x in rules if x["id"] == p.get("rule")), None)
+    if rule is None:
+        raise Refused("没有这条清理规则。")
+    kind = rule["kind"]
+    st = cfg.get(kind + "_states") or {}
+    batch = "c-" + now.strftime("%Y%m%d%H%M%S")
+    hit = [r for r in rows(ctx, kind) if matches(cfg, kind, r, rule.get("where"), row["login"], now)]
+    done = 0
+    for r in hit:
+        _write(ctx, kind, r["name"], {"state": st.get("lost"), "status": _erp_status(cfg, kind, st.get("lost")), "prev_state": r.get("state") or "",
+                                      "batch": batch, "lost_reason": rule.get("reason") or "清理", "lost_at": now.strftime("%Y-%m-%d %H:%M:%S")})
+        done += 1
+    _audit(ctx, "cleanup", kind, batch, [rule["id"], str(done)])
+    return {"ok": True, "batch": batch, "closed": done}
+
+
+def r_cleanup_undo(ctx, p):
+    cfg, row = ctx["cfg"], ctx["row"]
+    if not _admin(row):
+        raise Refused("只有管理员能撤回。", 403)
+    batch = str(p.get("batch") or "")
+    if not re.fullmatch(r"c-\d{14}", batch):
+        raise Refused("没有这一批。")
+    back = 0
+    for kind in ("opp", "lead"):
+        for r in rows(ctx, kind):
+            if r.get("batch") != batch:
+                continue
+            prev = r.get("prev_state") or (_open_states(cfg, kind) or [""])[0]
+            _write(ctx, kind, r["name"], {"state": prev, "status": _erp_status(cfg, kind, prev), "prev_state": "", "batch": "", "lost_reason": "", "lost_at": None})
+            back += 1
+    _audit(ctx, "cleanup_undo", "-", batch, [str(back)])
+    return {"ok": True, "batch": batch, "restored": back}
+
+
+def reminders(runtime: Path, people: dict, erp, now: datetime | None = None) -> dict:
+    """login -> the morning's chat lines (people-api.py adds them to the 档期 ones): their enquiries and opportunities due
+    today or late; for an admin, how many nobody has yet."""
+    cfg = load_config(runtime)
+    if not cfg or erp is None:
+        return {}
+    now = now or datetime.now()
+    ctx = {"row": {"login": "", "role": "admin"}, "people": people, "runtime": Path(runtime), "now": now, "erp": erp, "cfg": cfg, "scfg": {}}
+    out = {}
+    mine: dict = {}
+    for kind in ("opp", "lead"):
+        opens = _open_states(cfg, kind)
+        try:
+            recs = rows(ctx, kind)
+        except Refused:
+            return {}
+        for r in recs:
+            nc = _as_dt(r.get("next_contact"))
+            if r.get("state") not in opens or nc is None or nc.date() > now.date():
+                continue
+            for login in _logins(r.get("followers")):
+                mine.setdefault(login, []).append((nc, r))
+    for login, lst in mine.items():
+        if (people.get(login, {}).get("status") or "active") != "active":
+            continue
+        lst.sort(key=lambda x: x[0])
+        lines = ["· %s%s%s" % (r.get("customer") or r.get("title") or r.get("phone") or "", "（%s）" % r["venue"] if r.get("venue") else "",
+                               "，已过 %d 天" % (now.date() - nc.date()).days if nc.date() < now.date() else "，今天") for nc, r in lst[:10]]
+        out[login] = "📞 今天要跟进的客户（%d）：\n%s%s\n在 TDH「ERP → 销售管理」或右栏「今天」写沟通记录，下一次会按节奏自动排好。" % (
+            len(lst), "\n".join(lines), "\n……还有 %d 个" % (len(lst) - 10) if len(lst) > 10 else "")
+    return out
+
+
 ROUTES = {
     "config": r_config, "home": r_home,
     "opp_list": r_opp_list, "opp_get": r_opp_get, "opp_save": r_opp_save, "opp_follow": r_opp_follow, "opp_lose": r_opp_lose,
@@ -1375,6 +1576,7 @@ ROUTES = {
     "item_list": r_item_list, "item_get": r_item_get, "item_save": r_item_save,
     "case_list": r_case_list, "case_get": r_case_get, "case_save": r_case_save,
     "task_list": r_task_list, "customer_list": r_customer_list, "stats": r_stats,
+    "today": r_today, "cleanup": r_cleanup, "cleanup_undo": r_cleanup_undo,
 }
 
 

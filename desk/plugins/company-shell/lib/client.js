@@ -4961,6 +4961,7 @@ window.__ModuleLoader__.load({
 					card("最近的" + cfg.noun, near.length, near.length ? near.map(function (b) { return React.createElement(SchedBookingRow, { key: b.id, b: b, open: open, warnName: warnName }); })
 						: React.createElement("p", { className: "cs-today-empty" }, (cfg.near_days || 7) + " 天内没有" + cfg.noun)),
 					card("今天要做的", dueRows.length + taskRows.length, dueRows.length + taskRows.length ? dueRows.concat(taskRows) : React.createElement("p", { className: "cs-today-empty" }, "今天没有到期的事")),
+					React.createElement(WbFollowCard, { key: "wb-follow" }),
 					data.admin && unassigned.length ? card("待分配", unassigned.length, live.filter(function (b) { return unassigned.indexOf(b.id) >= 0; }).map(function (b) {
 						return React.createElement(SchedBookingRow, { key: b.id, b: b, open: open, warnName: warnName });
 					})) : null,
@@ -5025,6 +5026,7 @@ window.__ModuleLoader__.load({
 				dateLine,
 				React.createElement(BrowserCard, null),
 				card("今天要做的", due, "今天没有到期的事"),
+				React.createElement(WbFollowCard, null),
 				verdict.length ? card("等我审批", verdict, "") : null,
 				later.length ? card("接下来", later, "") : null,
 				React.createElement("p", { className: "cs-today-foot" }, "点一项打开任务卡；早报和通话纪要在「聊天」里"));
@@ -10872,11 +10874,13 @@ window.__ModuleLoader__.load({
 			const h = React.createElement;
 			const [m, setM] = React.useState("perm");
 			const admins = (cfg.people || []).filter(function (p) { return p.admin; });
-			const menu = [["perm", "销售权限设置"], ["limit", "期限设置"], ["sea", "公海配置"], ["lost", "流失消息通知"], ["tag", "机会标签设置"], ["auto", "客资自动分配设置"]];
+			const menu = [["perm", "销售权限设置"], ["limit", "期限设置"], ["sea", "公海配置"], ["lost", "流失消息通知"], ["tag", "机会标签设置"], ["auto", "客资自动分配设置"]]
+				.concat(cfg.me && cfg.me.admin ? [["clean", "旧数据清理"]] : []);
 			let body;
-			if (m === "perm") body = h("div", { className: "wb-sec" }, h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "谁能看哪些客户，跟 TDH 花名册走：管理员看全部、能分配跟进人和确认流失；其他人看自己跟进、接待或添加的。"),
+			if (m === "clean") body = h(WbCleanup, null);
+			else if (m === "perm") body = h("div", { className: "wb-sec" }, h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "谁能看哪些客户，跟 TDH 花名册走：管理员看全部、能分配跟进人和确认流失；其他人看自己跟进、接待或添加的。"),
 				h("div", { className: "wb-fields" }, h("div", { className: "wide" }, h("span", null, "销售负责人"), h("b", null, (cfg.people || []).length ? "花名册里的管理员" : "—"))));
-			else if (m === "limit") body = h("div", { className: "wb-muted", style: { fontSize: 12.5, lineHeight: 1.8 } }, "「超期未跟进」按每条的下次跟进时间算：过了还没跟进就算超期。订单各步的时限在「今天」页的「时限」里由管理员改。");
+			else if (m === "limit") body = h("div", { className: "wb-muted", style: { fontSize: 12.5, lineHeight: 1.8 } }, "跟进节奏：新客户当天第一次联系；第一次之后 2 天、第二次之后 3 天（第 5 天）、之后每 7 天，写沟通记录时没填下次跟进就按这个排好。过了下次跟进时间还没跟就算「超期未跟进」；建了两周还没签的机会，管理员的「今天」里会列出来。订单各步的时限在「今天」页的「时限」里改。");
 			else if (m === "lost") body = h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "员工标流失会先进「流失待审核」，管理员确认后才算「已流失」；管理员看得到全部已流失的机会。");
 			else if (m === "tag") body = h("div", { className: "wb-sec" }, h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "分类看板的列："), h("div", { className: "wb-types" }, ["未分类机会", "已生成订单", "已流失", cfg.visited || "已到店"].map(function (t) { return h("button", { key: t, type: "button" }, t); })));
 			else body = h(WbEmpty, { icon: "people", title: m === "sea" ? "公海没有开通" : "客资自动分配没有开通", note: "需要的话再开。" });
@@ -10884,6 +10888,37 @@ window.__ModuleLoader__.load({
 				h("div", { className: "wb-split", style: { border: ".5px solid var(--b1)", borderRadius: 10, minHeight: 280 } },
 					h("div", { className: "l" }, menu.map(function (x) { return h("button", { key: x[0], type: "button", className: m === x[0] ? "on" : "", onClick: function () { setM(x[0]); } }, x[1]); })),
 					h("div", { className: "r", style: { padding: 14 } }, body)));
+		}
+		function WbCleanup() {
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			const [busy, setBusy] = React.useState("");
+			const [msg, setMsg] = React.useState("");
+			const load = function () { return wbCall("cleanup", { dry: true }).then(setJ); };
+			React.useEffect(function () { load(); }, []);
+			if (!j) return h("div", { className: "wb-muted" }, "正在数…");
+			if (!j.ok) return h("div", { className: "wb-err", style: { margin: 0 } }, j.error);
+			const run = function (rule) {
+				setBusy(rule.id);
+				wbCall("cleanup", { rule: rule.id, dry: false }).then(function (x) { setBusy(""); setMsg(x.ok ? "已清理 " + x.closed + " 条（批次 " + x.batch + "），可以撤回。" : x.error); load(); });
+			};
+			const undo = function (b) {
+				setBusy(b.batch);
+				wbCall("cleanup_undo", { batch: b.batch }).then(function (x) { setBusy(""); setMsg(x.ok ? "已撤回 " + x.restored + " 条。" : x.error); load(); });
+			};
+			return h("div", { className: "wb-sec" },
+				h("div", { className: "wb-muted", style: { fontSize: 12.5, lineHeight: 1.7 } }, "把已经没希望的旧单标成流失（写明原因），「超期未跟进」才是真正要打的电话。每次清理是一批，随时整批撤回。"),
+				msg ? h("div", { className: "wb-infobar" }, msg) : null,
+				(j.rules || []).map(function (r) {
+					return h("div", { key: r.id, className: "wb-plan" }, h("b", null, r.label + "：" + r.count + " 条"),
+						h("small", null, "标成流失，原因「" + r.reason + "」" + (r.sample.length ? "。比如：" + r.sample.join("、") : "")),
+						h("div", { className: "wb-acts" }, h("button", { type: "button", className: "wb-btn main", disabled: !r.count || !!busy, onClick: function () { run(r); } }, busy === r.id ? "正在清理…" : "确认清理这 " + r.count + " 条")));
+				}),
+				(j.batches || []).length ? h(React.Fragment, null, h("div", { className: "hd" }, "清理过的批次"),
+					j.batches.map(function (b) {
+						return h("div", { key: b.batch, className: "wb-plan" }, h("b", null, b.batch + " · " + b.count + " 条"), h("small", null, "原因「" + b.reason + "」"),
+							h("div", { className: "wb-acts" }, h("button", { type: "button", className: "wb-btn", disabled: !!busy, onClick: function () { undo(b); } }, busy === b.batch ? "正在撤回…" : "整批撤回")));
+					})) : null);
 		}
 		const WB_OPP_DATES = [["added_at", "按添加日期"], ["event_date", "按宴会日期"], ["converted_at", "生成订单日期"], ["last_contact", "上次记录时间"], ["next_contact", "计划跟进日期"], ["lost_at", "流失时间"], ["visit_at", "预计进店时间"]];
 		const WB_LEAD_DATES = [["added_at", "按添加日期"], ["last_contact", "上次记录时间"], ["next_contact", "计划跟进日期"]];
@@ -11169,11 +11204,7 @@ window.__ModuleLoader__.load({
 			const idle = wbAgo(r.last_contact || r.added_at);
 			const fv = function (k) { const x = r[k]; return x == null || x === "" ? h("span", { className: "wb-emptyc" }, "暂无") : String(x); };
 			const kv = function (pairs) { return h("div", { className: "wb-fields" }, pairs.map(function (p, i) { return h("div", { key: i, className: p[2] ? "wide" : "" }, h("span", null, p[0]), h("b", null, p[1])); })); };
-			const openNew = function () {
-				const d = new Date(Date.now() + 7 * 864e5);
-				setNext(wbYmd(d) + "T" + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"));
-				setAdding(true);
-			};
+			const openNew = function () { setNext(""); setAdding(true); };
 			const acts = h("div", { className: "wb-acts" },
 				r.can_edit ? h("button", { type: "button", className: "wb-btn", onClick: function () { setEdit(true); } }, "编辑") : null,
 				!isLost ? h("button", { type: "button", className: "wb-btn danger", onClick: function () { setLose(""); } }, kind === "opp" ? "流失/删除" : "流失") : null,
@@ -11197,6 +11228,7 @@ window.__ModuleLoader__.load({
 				h("div", { className: "wb-types" }, (cfg.note_types || []).map(function (t) { const on = types.indexOf(t) >= 0; return h("button", { key: t, type: "button", className: on ? "on" : "", onClick: function () { setTypes(on ? types.filter(function (x) { return x !== t; }) : types.concat([t])); } }, t); })),
 				h("div", { style: { display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 12, color: "var(--ink2)" } },
 					"下次跟进", h("input", { type: "datetime-local", value: next, style: { width: 200, height: 28, border: ".5px solid var(--b2)", borderRadius: 7, padding: "0 6px", background: "var(--base)" }, onChange: function (e) { setNext(e.target.value); } }),
+					next ? null : h("span", { className: "wb-muted" }, "不填就按节奏排（第一次后 2 天，第二次后 3 天，之后每周）"),
 					kind === "opp" ? h("label", { style: { display: "inline-flex", alignItems: "center", gap: 5 } }, h("input", { type: "checkbox", checked: visited, onChange: function (e) { setVisited(e.target.checked); } }), "这次已到店") : null),
 				h("div", { className: "wb-acts", style: { justifyContent: "flex-end" } },
 					h("button", { type: "button", className: "wb-btn", onClick: function () { setAdding(false); } }, "取消"),
@@ -11962,6 +11994,45 @@ window.__ModuleLoader__.load({
 					h("div", { className: "wb-muted", style: { fontSize: 12, padding: 8 } }, "没有会话")),
 				h("div", { className: "r" }, h(WbEmpty, { icon: "msg", title: "没有消息", note: "同事之间的消息在右边的「聊天」里；订单各步到期的提醒，TDH助手每天会在聊天里发给负责人。" })));
 		}
+		// 今天's 「要跟进的客户」 and the morning message open a record in the ERP tab: the page reads the jump when it is
+		// shown (or right away when it already is).
+		let wbSelectFn = null;
+		let wbJump = null;
+		const wbJumpWatch = new Set();
+		function wbGoto(view, want) {
+			wbJump = { view: view, want: Object.assign({ at: Date.now() }, want || {}) };
+			wbJumpWatch.forEach(function (fn) { fn(); });
+			if (wbSelectFn) wbSelectFn();
+		}
+		function WbFollowCard() {
+			const h = React.createElement;
+			const [j, setJ] = React.useState(null);
+			React.useEffect(function () {
+				let live = true;
+				const load = function () { wbCall("today", {}).then(function (x) { if (live) setJ(x); }); };
+				load();
+				const t = setInterval(function () { if (!document.hidden) load(); }, 60000);
+				return function () { live = false; clearInterval(t); };
+			}, []);
+			if (!j || !j.ok) return null;
+			const items = j.items || [];
+			const row = function (x, extra) {
+				return h("div", { key: x.kind + x.name, className: "cs-sc-row", role: "button", tabIndex: 0, onClick: function () { wbGoto("sales", { tab: x.kind, open: x.name }); } },
+					h("span", { className: "cs-today-box" }),
+					h("span", { className: "cs-sc-main" }, h("div", { className: "cs-sc-t" }, x.title), h("div", { className: "cs-sc-sub" }, x.sub || (x.kind === "lead" ? "客资" : "机会"))),
+					extra || null);
+			};
+			const sec = function (title, list, body) {
+				return h("section", { className: "cs-today-card" }, h("h3", null, title, h("small", null, list.length ? String(list.length) : "")), body);
+			};
+			return h(React.Fragment, null,
+				sec("要跟进的客户", items, items.length ? items.map(function (x) {
+					return row(x, h("span", { className: "cs-sc-due" + (x.late_days ? " is-late" : " is-today") }, x.late_days ? "已过 " + x.late_days + " 天" : "今天"));
+				}) : h("p", { className: "cs-today-empty" }, "今天没有要跟进的客户")),
+				(j.new || []).length ? sec("客户待分配", j.new, j.new.map(function (x) { return row(x, h("span", { className: "cs-sc-due is-late" }, "没人跟")); })) : null,
+				j.new_older ? h("p", { className: "cs-today-foot" }, "另有 " + j.new_older + " 条更早的没人跟，到「ERP → 销售管理 → 销售设置 → 旧数据清理」里一次清掉") : null,
+				(j.stalled || []).length ? sec("两周没签的机会", j.stalled, j.stalled.slice(0, 8).map(function (x) { return row(x, null); })) : null);
+		}
 		function WorkbenchPage() {
 			const h = React.createElement;
 			const state = useWbCfg();
@@ -11972,6 +12043,12 @@ window.__ModuleLoader__.load({
 			const [want, setWant] = React.useState(null);
 			const [menu, setMenu] = React.useState(false);
 			const go = function (v, w) { setView(v); setWant(w ? Object.assign({ at: Date.now() }, w) : null); };
+			React.useEffect(function () {
+				const take = function () { if (wbJump) { const x = wbJump; wbJump = null; setView(x.view); setWant(x.want); } };
+				take();
+				wbJumpWatch.add(take);
+				return function () { wbJumpWatch.delete(take); };
+			}, []);
 			const admin = !!(cfg && cfg.me && cfg.me.admin);
 			if (!cfg) {
 				return h("div", { className: "wb-root" }, state.err ? h(WbEmpty, { icon: state.code === "workbench-off" ? "box" : "lock", title: state.code === "workbench-off" ? "这个站点还没有开工作台" : "工作台没打开", note: state.err },
@@ -13470,6 +13547,7 @@ window.__ModuleLoader__.load({
 
 			// company-workbench-v1: 工作台 (the ERP seat) and 案例; 设置 → ERPNext's own pages.
 			wbErpFn = function () { try { ctx.layout.selectPanel(ERP_PANEL); } catch (err) {} };
+			wbSelectFn = function () { try { ctx.layout.selectPanel(WB_PANEL); } catch (err) {} };
 			ctx.slots.inject("main", function () {
 				return ctx.slots.register({
 					name: "main",

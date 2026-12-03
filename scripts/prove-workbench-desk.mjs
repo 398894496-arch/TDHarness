@@ -78,7 +78,7 @@ try {
 	for (const l of ["boss", "amy", "cat"]) tok[l] = JSON.parse((await post("/company/login", { username: l, password: "pw-" + l + "-123" })).body).gw_token;
 
 	const page = (who, which) => {
-		const dom = new JSDOM('<!doctype html><html><head></head><body><div id="col" style="width:760px"></div></body></html>', { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1:9/" });
+		const dom = new JSDOM('<!doctype html><html><head></head><body><div id="col" style="width:760px"></div><div id="col2" style="width:760px"></div></body></html>', { runScripts: "outside-only", pretendToBeVisual: true, url: "http://127.0.0.1:9/" });
 		const w = dom.window;
 		const seen = [];
 		w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
@@ -102,8 +102,9 @@ try {
 		const any = new Proxy(function () { return null; }, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : any), apply: () => null });
 		const exp = mod.factory((n) => (n === "react" ? w.React : n === "react-dom" ? w.ReactDOM : any));
 		const rootEl = w.ReactDOM.createRoot(w.document.getElementById("col"));
-		const render = () => rootEl.render(w.React.createElement(which === "cases" ? exp.CasesPage : exp.WorkbenchPage, { key: Math.random() }));
+		const render = () => rootEl.render(w.React.createElement(which === "cases" ? exp.CasesPage : which === "today" ? exp.TodayPane : exp.WorkbenchPage, { key: Math.random() }));
 		render();
+		let root2 = null;
 		const p = {
 			w, seen, render,
 			text: () => w.document.getElementById("col").textContent,
@@ -118,7 +119,8 @@ try {
 				assert.ok(hit.length, who + ": nothing to click with " + text);
 				hit[0].click();
 			},
-			close() { try { rootEl.unmount(); } catch {} w.close(); },
+			mountWorkbench() { root2 = w.ReactDOM.createRoot(w.document.getElementById("col2")); root2.render(w.React.createElement(exp.WorkbenchPage)); },
+			close() { try { rootEl.unmount(); if (root2) root2.unmount(); } catch {} w.close(); },
 		};
 		pages.push(p);
 		return p;
@@ -172,6 +174,17 @@ try {
 	await boss.until(() => boss.text().includes("物品查档") && boss.all(".wb-igrid img").length >= 2, "the store");
 	assert.ok(boss.all(".wb-igrid img").every((i) => /^\/company\/workbench\/img\?k=item&n=.+&s=t$/.test(i.getAttribute("src"))), "small pictures through the desk's host");
 	console.log("ok   订单管理 (the bookings, the step links), 日历看板 (Sunday first), 仓库管理 (pictures)");
+
+	// 3b. 今天: 要跟进的客户 (the user, 2026-12-03: follow-ups in 今天, one click to the record).
+	const td = page("amy", "today");
+	await td.until(() => td.text().includes("要跟进的客户") && td.text().includes("甲&乙"), "amy's 今天 has her follow-up");
+	assert.ok(td.all(".cs-sc-due.is-late").some((e) => /已过 \d+ 天/.test(e.textContent)), "a late follow-up says how many days");
+	assert.ok(!td.text().includes("客户待分配"), "no admin lists for amy");
+	td.all(".cs-sc-row").find((e) => e.textContent.includes("甲&乙")).click();
+	td.mountWorkbench();
+	const col2 = () => td.w.document.getElementById("col2").textContent;
+	await td.until(() => td.attr("#col2 [data-company-workbench]", "data-company-workbench") === "sales" && col2().includes("主要信息") && col2().includes("甲&乙"), "the click opens the record in the ERP tab");
+	console.log("ok   今天: 要跟进的客户 (late ones say so), a click opens the record in 工作台");
 
 	// 4. 案例.
 	const cases = page("cat", "cases");

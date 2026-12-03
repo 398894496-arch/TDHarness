@@ -320,8 +320,69 @@ def prove_routes(rt: Path, company: Path, people: dict) -> None:
     check(st == 200 and dl["total"] >= 2, "filter by another date (添加日期)")
     st, c = call(rt, company, people, "boss", "config")
     check(st == 200 and c.get("roles") and c.get("note_types") and any(p["admin"] for p in c["people"]), "config: the roles (按人员), 沟通类型, who is an admin")
+    prove_follow_up(rt, company, people)
     audit = (rt / wa.AUDIT_NAME).read_text(encoding="utf-8")
     check('"do": "convert"' in audit and "13600000000" not in audit, "the audit has the changes, never a phone")
+
+
+def prove_follow_up(rt: Path, company: Path, people: dict) -> None:
+    """The user, 2026-12-03 (1-3): clear the old ones, follow up on a rhythm (the same day, 48 hours, day 5, weekly) through
+    今天 and the chat, and let the assistant write it down."""
+    now = NOW
+    def handle(login, route, p):
+        return wa.handle(route, p, dict(people[login], login=login), people, rt, company, erp=we.service_erp(rt), now=now)
+    # a new one: first contact the same day; the admin put amy on it: amy is told right away
+    st, b, ctx = handle("boss", "opp_save", {"fields": {"customer": "节奏甲", "event_date": d(80), "venue": "某酒店", "followers": "amy", "source": "直客"}})
+    rec = b["record"]
+    check(st == 200 and rec["next_contact"][:10] == d(0) and rec["state"] == "跟进中", "a new opportunity: its first contact is today")
+    told = ctx.get("notify") or []
+    check(len(told) == 1 and told[0][0] == "amy" and "节奏甲" in told[0][1] and "今天先联系一次" in told[0][1], "the one put on it is told in the chat right away")
+    st, b, ctx = handle("bob", "opp_save", {"fields": {"customer": "自己的客户", "event_date": d(90)}})
+    check(st == 200 and not ctx.get("notify"), "nobody is told about their own new one")
+    # the rhythm: no next contact given -> 2 days after the first, 3 after the second, then weekly
+    st, b, _ = handle("amy", "opp_follow", {"name": rec["name"], "note": "第一次电话"})
+    n1 = b["record"]["next_contact"][:10]
+    st, b, _ = handle("amy", "opp_follow", {"name": rec["name"], "note": "第二次"})
+    n2 = b["record"]["next_contact"][:10]
+    st, b, _ = handle("amy", "opp_follow", {"name": rec["name"], "note": "第三次"})
+    n3 = b["record"]["next_contact"][:10]
+    check((n1, n2, n3) == (d(2), d(3), d(7)), "the rhythm: 2 days after the first, 3 after the second, then a week (%s %s %s)" % (n1, n2, n3))
+    st, b, _ = handle("amy", "opp_follow", {"name": rec["name"], "note": "约好了", "next_contact": d(1, "%Y-%m-%d 10:00")})
+    check(b["record"]["next_contact"].startswith(d(1)), "a next contact the person names wins")
+    # an admin assigns an unassigned one: due today, the person told
+    o3 = next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O3")
+    st, b, ctx = handle("boss", "opp_save", {"name": o3["name"], "fields": {"followers": "cat"}})
+    check(st == 200 and b["record"]["state"] == "跟进中" and (ctx.get("notify") or [("",)])[0][0] == "cat", "an admin assigns 待分配: it is open, cat is told")
+    # 今天: cat has it (it was due yesterday), the admin has the ones nobody has and the stalled ones
+    st, t, _ = handle("cat", "today", {})
+    check(st == 200 and any(x["name"] == o3["name"] for x in t["items"]) and "new" not in t, "今天: cat's own follow-ups (no admin lists)")
+    st, t, _ = handle("boss", "today", {})
+    check(st == 200 and isinstance(t.get("new"), list) and isinstance(t.get("stalled"), list), "今天 for an admin: 待分配 and two weeks without an order")
+    st, t, _ = handle("amy", "today", {})
+    check(not any(x["name"] == rec["name"] for x in t["items"]), "a follow-up done (next one tomorrow) is not in today's list")
+    # the morning message: each person their own, due today or late
+    r = wa.reminders(rt, people, we.service_erp(rt), now)
+    check("今天要跟进的客户" in r.get("cat", "") and "节奏甲" not in r.get("amy", ""), "the morning lines: cat's due ones; amy's done one not there")
+    # 清理: the dry run counts, the run closes with the reason and a batch, the undo brings them back
+    st, old, _ = handle("boss", "opp_save", {"fields": {"customer": "早就办完了", "event_date": d(-30), "followers": "bob"}})
+    check(st == 200 and old["record"]["state"] == "跟进中", "an open one whose day has passed (never followed)")
+    st, x, _ = handle("amy", "cleanup", {})
+    check(st == 403, "only an admin cleans up")
+    st, dry, _ = handle("boss", "cleanup", {"dry": True})
+    rules = {r["id"]: r for r in dry["rules"]}
+    check(st == 200 and set(rules) == {"opp_past", "opp_nodate", "lead_old"}, "the site's three rules")
+    past = rules["opp_past"]["count"]
+    check(past >= 1, "an open opportunity whose day has passed and nobody followed for 90 days is found (%d)" % past)
+    st, run, _ = handle("boss", "cleanup", {"rule": "opp_past", "dry": False})
+    closed = [r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("batch") == run["batch"]]
+    check(st == 200 and run["closed"] == past == len(closed) and all(r["state"] == "已流失" and r["lost_reason"] == "婚期已过" and r["prev_state"] for r in closed),
+          "cleaned: lost with the rule's reason, the state before kept")
+    st, dry2, _ = handle("boss", "cleanup", {"dry": True})
+    check({r["id"]: r for r in dry2["rules"]}["opp_past"]["count"] == 0 and any(b["batch"] == run["batch"] for b in dry2["batches"]), "nothing left for that rule; the batch is listed")
+    st, und, _ = handle("boss", "cleanup_undo", {"batch": run["batch"]})
+    back = [r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r["name"] in {c["name"] for c in closed}]
+    check(st == 200 and und["restored"] == past and all(r["state"] == c["prev_state"] and not r.get("batch") for r, c in zip(sorted(back, key=lambda r: r["name"]), sorted(closed, key=lambda r: r["name"]))),
+          "the batch undone: each back to the state it had")
 
 
 class Site:
@@ -398,7 +459,7 @@ def prove_service(root: Path, rt: Path) -> None:
         j = json.loads(raw)
         check(st == 200 and j["total"] >= 3, "a desk token lists the opportunities (%s)" % st)
         st, _, raw = site.req("/company/ext/workbench/opp_list", {}, cat)
-        check(st == 200 and json.loads(raw)["total"] == 0, "cat's list is cat's")
+        check(st == 200 and json.loads(raw)["total"] == 1, "cat's list is cat's (the one the admin gave him)")
         st, ctype, raw = site.req("/company/ext/workbench/img/item/C001?s=t", None, cat, method="GET")
         check(st == 200 and ctype == "image/jpeg" and raw.endswith("thumb-白色花架_1.jpeg".encode()), "a picture by GET with a desk token (%s)" % st)
         st, _, raw = site.req("/company/ext/workbench/img/item/C001?s=t", None, "", method="GET")
@@ -413,12 +474,15 @@ def prove_service(root: Path, rt: Path) -> None:
 
 
 def prove_files() -> None:
+    skill = (ROOT / "desk" / "pack" / "common" / "skills" / "company-workbench" / "SKILL.md").read_text(encoding="utf-8")
+    check(skill.startswith("---\nname: company-workbench\n") and "`pack` 填 `workbench`" in skill and "/opp_follow" in skill and "截图" in skill,
+          "the pack carries the assistant's skill (follow-ups, screenshots)")
     caddy = (ROOT / "server" / "workbench" / "workbench.caddy").read_text(encoding="utf-8")
     check("handle /company/ext/workbench/*" in caddy and "127.0.0.1:4181" in caddy, "the Caddy route sends /company/ext/workbench/* to the people service")
     inst = (ROOT / "server" / "workbench" / "install-workbench.ps1").read_bytes()
     check(all(b < 128 for b in inst), "install-workbench.ps1 is ASCII (Windows PowerShell 5.1)")
     t = inst.decode("ascii")
-    check("caddy\\ext\\workbench.caddy" in t and "workbench_import.py'), 'setup'" in t and "Autostart-PeopleApi" in t and "WORKBENCH_INSTALL_OK=1" in t,
+    check("skills\\company-workbench" in t and "caddy\\ext\\workbench.caddy" in t and "workbench_import.py'), 'setup'" in t and "Autostart-PeopleApi" in t and "WORKBENCH_INSTALL_OK=1" in t,
           "the install script puts the route in, sets up ERPNext, restarts the people service")
     sys.path.insert(0, str(ROOT / "server" / "site-patches"))
     import patch_site_brand as b  # noqa: E402

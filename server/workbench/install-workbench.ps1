@@ -1,4 +1,5 @@
 # company-workbench-v1: the workbench (the ERP tab) on this server (server\workbench_api.py and workbench_erp.py inside the people service).
+# 0. The agent's skill company-workbench into company\_skills (its source: desk\pack\common\skills).
 # 1. Its route in Caddy (workbench.caddy in runtime\caddy\ext), reloaded (or restarted when Caddy has no admin endpoint):
 #    desks that reach the site from outside get to the people service, not the catch-all file server's 405.
 # 2. Where the site has runtime\workbench.json and ERPNext (runtime\erp-sso.json): the pack's ERPNext user, its custom
@@ -21,6 +22,14 @@ function Native([string]$exe, [string[]]$argv) {
 
 foreach ($f in @((Join-Path $Repo 'server\workbench_api.py'), (Join-Path $Repo 'server\workbench_erp.py'), (Join-Path $Pack 'workbench.caddy'))) {
   if (-not (Test-Path -LiteralPath $f)) { throw ('missing ' + $f) }
+}
+
+# ---- 0. The agent's skill company-workbench in company\_skills (desks take it when TDH starts; every pack carries it too) ----
+$Skill = Join-Path $Repo 'desk\pack\common\skills\company-workbench'
+$skills = Join-Path $Root 'company\_skills'
+if ((Test-Path -LiteralPath (Join-Path $Skill 'SKILL.md')) -and (Test-Path -LiteralPath $skills)) {
+  Copy-Item -LiteralPath $Skill -Destination $skills -Recurse -Force
+  Write-Output 'SKILL=company-workbench'
 }
 
 # ---- 1. Caddy ----
