@@ -4,6 +4,15 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.03.5
+
+**案例导入：旧系统超过 140 个字的图片地址不再让整个案例存不进去**
+- 用户（BIGDAY 正式导入 860 个案例）：`failed 690`，原因是「TDH Case Image，第 3 行：“导入来源”…」——图片子表的「导入来源」是 Data，ERPNext 的 Data 最多 140 个字符，旧系统的 COS 地址最长 153（导出里 17,406 张超过 140）；一行超长整个案例都存不进去。
+- 改（`company-workbench-cases-v3`）：图片子表的「导入来源」「小图」和案例的「封面小图」改成 Small Text（text 列，没有 140 的限制；图片、封面本身是 Attach Image，本来就是 text）。`setup`（安装脚本会跑）把服务器上已经建好的单据就地改类型，别的不动。查过其他存地址、路径的字段：视频链接、价格说明、标签、颜色已经是 Small Text；`lib:` 路径现在最长 92 个字也改成了不限长；案例的「导入来源」（`yowed:<id>`）42 个字，不用改。
+- 报告：图片、小图、封面只在 ERPNext 存进去以后才计数（以前存失败的案例也算进了 `pictures`）。
+- 证明：假 ERPNext 也照 ERPNext 拒绝超过 140 个字的 Data 值；导出里加了一张 184 个字地址的图；旧单据的两种形状（第一版、上一版 src 是 Data）都能就地改好，第二次不再改；`failed 0`。`scripts/prove-workbench.py` 132 项，有没有 Pillow 都过。
+- 发版后重跑 `--only case`：复制和小图都已经做好，会跳过，只把 690 个案例的图片表存进去；应是 `failed 0`、`pictures_waiting 10`（10 张图 404，另 1 个 404 是封面）。
+
 ## 2026.12.03.4
 
 **案例筛选在任何宽度都只占一行，「更多」靠在行尾**

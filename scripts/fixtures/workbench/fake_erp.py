@@ -99,6 +99,31 @@ class FakeErp:
             return doc.get("email")
         return doc.get("name") or secrets.token_hex(5)
 
+    def fields_of(self, dt: str) -> dict:
+        """fieldname -> (fieldtype, options, label) from a DocType made here and the Custom Fields on dt."""
+        out = {f["fieldname"]: (f.get("fieldtype"), f.get("options"), f.get("label") or f["fieldname"])
+               for f in (self.docs.get("DocType", {}).get(dt) or {}).get("fields") or []}
+        for cf in self.docs.get("Custom Field", {}).values():
+            if cf.get("dt") == dt:
+                out[cf["fieldname"]] = (cf.get("fieldtype"), cf.get("options"), cf.get("label") or cf["fieldname"])
+        return out
+
+    def too_long(self, dt: str, doc: dict, row: int = 0) -> str:
+        """ERPNext's own refusal: a Data field holds 140 characters at most (a varchar(140) column), its tables' rows too."""
+        if dt in ("DocType", "Custom Field") or not isinstance(doc, dict):
+            return ""
+        fields = self.fields_of(dt)
+        for k, v in doc.items():
+            ft, opt, label = fields.get(k, (None, None, k))
+            if ft == "Data" and v is not None and len(str(v)) > 140:
+                return "%s%s：“%s”（%s…）的值太长，最多 140 个字符" % (dt, "，第%d行" % row if row else "", label, str(v)[:60])
+            if ft == "Table" and isinstance(v, list):
+                for i, child in enumerate(v):
+                    bad = self.too_long(opt, child, i + 1)
+                    if bad:
+                        return bad
+        return ""
+
     # ---- the API ----
     def serve(self, h, method):
         u = urllib.parse.urlparse(h.path)
@@ -179,6 +204,10 @@ class FakeErp:
             if method == "GET":
                 d = self.docs.get(dt, {}).get(name)
                 return (200, {"data": d}) if d else (404, {"exc_type": "DoesNotExistError"})
+            if method in ("POST", "PUT"):
+                long = self.too_long(dt, json.loads(raw or b"{}"))
+                if long:
+                    return 417, {"exc_type": "CharacterLengthExceededError", "_server_messages": json.dumps([json.dumps({"message": long})])}
             if method == "POST":
                 doc = json.loads(raw or b"{}")
                 if doc.get("status") in self.fail_status_on_insert.get(dt, set()):

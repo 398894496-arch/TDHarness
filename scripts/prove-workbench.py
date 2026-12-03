@@ -106,17 +106,28 @@ def prove_module(root: Path, erp: FakeErp) -> tuple:
     again = json.loads(out.splitlines()[0])
     check(again["schema"]["fields_made"] == 0 and again["schema"]["doctypes_made"] == 0 and not again["user"].get("created")
           and not again["schema"].get("doctypes_changed"), "a second setup changes nothing")
-    # a showcase DocType made by the first version (BIGDAY's): no video, no music, tags and colours as Data, pictures without src
+    # a showcase DocType made by the first version: no video, no music, tags / colours / the small copies' paths as Data
+    # (140 characters), pictures without src
     dt = erp.docs["DocType"][we.CASE_DOCTYPE]
-    dt["fields"] = [dict(f, fieldtype="Data") if f["fieldname"] in ("tags", "colors", "price_note") else f for f in dt["fields"] if f["fieldname"] not in ("video", "music")]
-    erp.docs["DocType"][we.CASE_IMAGE_DOCTYPE]["fields"] = [f for f in erp.docs["DocType"][we.CASE_IMAGE_DOCTYPE]["fields"] if f["fieldname"] != "src"]
+    dt["fields"] = [dict(f, fieldtype="Data") if f["fieldname"] in ("tags", "colors", "price_note", "cover_thumb") else f for f in dt["fields"] if f["fieldname"] not in ("video", "music")]
+    idt = erp.docs["DocType"][we.CASE_IMAGE_DOCTYPE]
+    idt["fields"] = [dict(f, fieldtype="Data") if f["fieldname"] == "thumb" else f for f in idt["fields"] if f["fieldname"] != "src"]
     rc, out = quiet(wi.main, ["setup", "--runtime", str(rt)])
     up = json.loads(out.splitlines()[0])["schema"].get("doctypes_changed") or {}
     got = {f["fieldname"]: f for f in erp.docs["DocType"][we.CASE_DOCTYPE]["fields"]}
-    check(sorted(up.get(we.CASE_DOCTYPE, [])) == sorted(["+video", "+music", "tags:Small Text", "colors:Small Text", "price_note:Small Text"])
-          and up.get(we.CASE_IMAGE_DOCTYPE) == ["+src"] and got["tags"]["fieldtype"] == "Small Text"
+    check(sorted(up.get(we.CASE_DOCTYPE, [])) == sorted(["+video", "+music", "tags:Small Text", "colors:Small Text", "price_note:Small Text", "cover_thumb:Small Text"])
+          and sorted(up.get(we.CASE_IMAGE_DOCTYPE, [])) == ["+src", "thumb:Small Text"] and got["tags"]["fieldtype"] == "Small Text"
           and [f["fieldname"] for f in erp.docs["DocType"][we.CASE_DOCTYPE]["fields"]][-1] == "images",
-          "setup brings an older showcase DocType up: video, music and the pictures' src added (before the table), tags widened (%s)" % up)
+          "setup brings an older showcase DocType up: video, music and the pictures' src added (before the table), Data widened (%s)" % up)
+    check("最多 140 个字符" in erp.too_long(we.CASE_IMAGE_DOCTYPE, {"caption": "x" * 141}) and not erp.too_long(we.CASE_IMAGE_DOCTYPE, {"src": "x" * 400}),
+          "the stand-in ERPNext refuses a Data value over 140 characters, as ERPNext does; Small Text takes a long link")
+    # the second version (on the server until 2026-12-04): the pictures' src a Data field, too short for the old system's links
+    for f in idt["fields"]:
+        if f["fieldname"] == "src":
+            f["fieldtype"] = "Data"
+    rc, out = quiet(wi.main, ["setup", "--runtime", str(rt)])
+    up2 = json.loads(out.splitlines()[0])["schema"].get("doctypes_changed") or {}
+    check(up2 == {we.CASE_IMAGE_DOCTYPE: ["src:Small Text"]}, "and the second version's src (Data, 140) is widened in place (%s)" % up2)
     rc, out = quiet(wi.main, ["setup", "--runtime", str(rt)])
     check(not json.loads(out.splitlines()[0])["schema"].get("doctypes_changed"), "and then leaves it alone")
     u = erp.docs["User"][we.SERVICE_USER]
@@ -150,9 +161,9 @@ def prove_module(root: Path, erp: FakeErp) -> tuple:
     cr = rep["case"]
     pil = importlib.util.find_spec("PIL") is not None
     cos = "https://cos.example/case/"
-    check(cr["made"] == 2 and cr["pictures"] == 3 and cr["pictures_waiting"] == 1 and cr["erp_count"] == 2 and cr["dicts"] == {"kinds": 2, "tags": 3, "colors": 2},
-          "the showcase: 2 cases, 3 pictures in, 1 not downloaded yet waits, the filters' dictionaries read (%s)" % {k: cr.get(k) for k in ("made", "pictures", "pictures_waiting", "small", "dicts")})
-    check(cr["small"] == (4 if pil else 0), "a 640 px small copy of each (and of a cover of its own) when Pillow is there (%s, Pillow %s)" % (cr["small"], pil))
+    check(cr["made"] == 2 and cr["failed"] == 0 and cr["pictures"] == 4 and cr["pictures_waiting"] == 1 and cr["erp_count"] == 2 and cr["dicts"] == {"kinds": 2, "tags": 3, "colors": 2},
+          "the showcase: 2 cases, 4 pictures in, 1 not downloaded yet waits, the filters' dictionaries read (%s)" % {k: cr.get(k) for k in ("made", "failed", "pictures", "pictures_waiting", "small", "dicts")})
+    check(cr["small"] == (5 if pil else 0), "a 640 px small copy of each (and of a cover of its own) when Pillow is there (%s, Pillow %s)" % (cr["small"], pil))
     cases = {x["src"]: erp.docs[we.CASE_DOCTYPE][x["name"]] for x in erp.all(we.CASE_DOCTYPE) if x.get("src")}
     c1, c2 = cases["yowed:c1-0001"], cases["yowed:c2-0002"]
     check(c1["kind"] == "婚礼" and c1["tags"] == "户外婚礼,森系" and c1["colors"] == "绿色,白色" and c1["price"] == 68000 and c1["price_note"] == "含花艺"
@@ -160,7 +171,8 @@ def prove_module(root: Path, erp: FakeErp) -> tuple:
           and c1["hotel"] == "花园酒店", "a case's fields: type, several tags and colours, price and its note, the videos' links, story, date, hotel")
     lib = company / "_cases"
     files_before = set(erp.files)
-    check([i["src"] for i in c1["images"]] == [cos + "c1/p1.jpg", cos + "c1/p3.jpg"] and all(i["image"].startswith("lib:花园仪式_c10001/") for i in c1["images"])
+    longu = next(i["url"] for i in json.loads((src / cfg["import"]["case"]["file"]).read_text(encoding="utf-8"))["cases"][0]["images"] if len(i["url"]) > 140)
+    check([i["src"] for i in c1["images"]] == [cos + "c1/p1.jpg", cos + "c1/p3.jpg", longu] and all(i["image"].startswith("lib:花园仪式_c10001/") for i in c1["images"])
           and (lib / "花园仪式_c10001" / "p1.jpg").read_bytes() == (src / cfg["import"]["case"]["photos"] / "c1-0001" / "p1.jpg").read_bytes()
           and not any(i["image"] in erp.files for i in c1["images"]),
           "its pictures are files in the case library (<title>_<id head>/), in the old order, none in ERPNext's files")
@@ -202,8 +214,8 @@ def prove_module(root: Path, erp: FakeErp) -> tuple:
     rep2 = report_of(out)
     check(all(rep2[k]["made"] == 0 for k in ("lead", "opp", "item", "order", "case")) and rep2["schedule"]["new"] == 0, "a second import adds nothing")
     check(erp.docs["Opportunity"][o1["name"]]["tdh_venue"] == "改过的地点" and c1["title"] == "改过的名字", "and never overwrites what someone changed since")
-    check(rep2["case"]["pictures"] == 1 and rep2["case"]["pictures_kept"] == 3 and rep2["case"]["pictures_waiting"] == 0
-          and [i["src"] for i in c1["images"]] == [cos + "c1/p1.jpg", cos + "c1/p2.jpg", cos + "c1/p3.jpg"]
+    check(rep2["case"]["pictures"] == 1 and rep2["case"]["pictures_kept"] == 4 and rep2["case"]["pictures_waiting"] == 0 and rep2["case"]["failed"] == 0
+          and [i["src"] for i in c1["images"]] == [cos + "c1/p1.jpg", cos + "c1/p2.jpg", cos + "c1/p3.jpg", longu]
           and c1["images"][1]["image"] == "lib:花园仪式_c10001/p2.jpg" and set(erp.files) == files_before,
           "a picture downloaded since is added in its place (the old order), in the same folder; nothing copied again (%s)" % rep2["case"])
     check(len(schedule_api.load(rt)["bookings"]) == 4, "the bookings: 2 from the table, 2 past orders (no copies)")
@@ -341,7 +353,7 @@ def prove_routes(rt: Path, company: Path, people: dict) -> None:
           and "story" not in cn["rows"][0], "我的收藏 by names over all of them; oldest first; the grid's rows are light (no story)")
     imported = next(c for c in cn["rows"] if c["title"] == "改过的名字")  # the imported 花园仪式, renamed by someone in the module proof
     st, cg = call(rt, company, people, "cat", "case_get", {"name": imported["name"]})
-    check(cg["record"]["video"].startswith("https://v.example/1") and cg["record"]["music"] == "示例曲目" and len(cg["images"]) == 3,
+    check(cg["record"]["video"].startswith("https://v.example/1") and cg["record"]["music"] == "示例曲目" and len(cg["images"]) == 4,
           "a case's detail has its video links, music and pictures")
     sst, ct, data = wa.image("case", imported["name"] + "~1", "f", rt, {}, we.service_erp(rt), company)
     sst2, ct2, data2 = wa.image("case", imported["name"], "t", rt, {}, we.service_erp(rt), company)

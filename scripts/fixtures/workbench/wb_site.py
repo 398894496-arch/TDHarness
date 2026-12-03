@@ -94,6 +94,7 @@ def make_export(src: Path, cfg: dict) -> None:
     # the showcase, in the old system's export shape: two cases (C1: three pictures, the middle one not downloaded yet, its cover one
     # of them, two videos; C2: one picture and a cover of its own) and the dictionaries of its filters
     cos = "https://cos.example/case/"
+    longp = "c1/" + "9999/PcCase/00000000-1111-2222-3333-444444444444/Images/" * 2 + "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee_new.jpg"  # > 140 characters
     cases = {"meta": {"note": "made up"}, "dicts": {
         "orderTypes": [{"id": 1, "name": "婚礼"}, {"id": 2, "name": "商业庆典"}],
         "labels": [{"id": 1, "name": "户外婚礼"}, {"id": 2, "name": "小众"}, {"id": 3, "name": "法式"}],
@@ -103,7 +104,7 @@ def make_export(src: Path, cfg: dict) -> None:
              "colors": [{"id": 1, "hex": "#759958", "name": "绿色"}, {"id": 2, "hex": "#FFFFFF", "name": "白色"}], "hotel": "花园酒店", "price": 68000,
              "priceRemark": "含花艺", "remark": None, "venueRemark": None, "storyText": "两个人在花园里认识。", "storyImages": [], "music": [{"name": "示例曲目"}],
              "createTime": "2025/03/08", "cover": cos + "c1/p1-ys.jpg", "coverOriginal": cos + "c1/p1.jpg",
-             "images": [{"url": cos + "c1/p1.jpg", "thumb": cos + "c1/p1-ys.jpg"}, {"url": cos + "c1/p2.jpg"}, {"url": cos + "c1/p3.jpg"}],
+             "images": [{"url": cos + "c1/p1.jpg", "thumb": cos + "c1/p1-ys.jpg"}, {"url": cos + "c1/p2.jpg"}, {"url": cos + "c1/p3.jpg"}, {"url": cos + longp}],
              "videos": [{"url": "https://v.example/1.mp4", "originalUrl": "https://v.example/1o.mp4"}, {"url": "https://v.example/2.mp4"}]},
             {"id": "c2-0002", "title": "城市晚宴", "type": None, "labels": [{"id": 8, "name": "晚宴"}], "colors": [{"id": 7, "hex": "#E05050", "name": "红色"}],
              "hotel": None, "price": None, "priceRemark": "5-8万", "createTime": "2024/11/02", "cover": cos + "c2/cv-ys.jpg", "coverOriginal": cos + "c2/cv.jpg",
@@ -112,7 +113,8 @@ def make_export(src: Path, cfg: dict) -> None:
     c = imp["case"]
     (src / c["file"]).parent.mkdir(parents=True, exist_ok=True)
     (src / c["file"]).write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
-    for rel, rgb in (("c1-0001/p1.jpg", (200, 40, 40)), ("c1-0001/p3.jpg", (40, 160, 60)), ("c2-0002/a.jpg", (40, 60, 200)), ("c2-0002/cv.jpg", (230, 200, 40))):
+    for rel, rgb in (("c1-0001/p1.jpg", (200, 40, 40)), ("c1-0001/p3.jpg", (40, 160, 60)), ("c2-0002/a.jpg", (40, 60, 200)), ("c2-0002/cv.jpg", (230, 200, 40)),
+                     ("c1-0001/" + longp.rsplit("/", 1)[-1], (120, 120, 200))):
         (src / c["photos"] / rel).parent.mkdir(parents=True, exist_ok=True)
         (src / c["photos"] / rel).write_bytes(png(48, 32, rgb))
     sched = (src / imp["schedule_csv"]).resolve()

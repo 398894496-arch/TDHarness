@@ -623,16 +623,17 @@ class Run:
             return u, r, self.place(local, lib, folder)
         with cf.ThreadPoolExecutor(4) as ex:
             done = list(ex.map(work, todo))
+        got = {"pictures": 0, "pictures_kept": 0, "small": 0, "covers": 0}   # counted once ERPNext has taken them
         new_rows = []
         for u, r, placed in done:
             if placed is None:
                 new_rows.append(r)
-                rep["pictures_kept"] += 1
+                got["pictures_kept"] += 1
                 continue
             img, small, made = placed
             row = dict(r or {}, image=img, thumb=small, src=u)
-            rep["pictures" if not r else "pictures_kept"] += 1
-            rep["small"] += 1 if made else 0
+            got["pictures" if not r else "pictures_kept"] += 1
+            got["small"] += 1 if made else 0
             new_rows.append(row)
         mine = set(refs["pictures"])
         final = new_rows + [r for r in rows if r.get("src") not in mine]   # pictures someone added by hand stay, after
@@ -651,15 +652,17 @@ class Run:
             want_img, want_small = hit.get("image") or "", hit.get("thumb") or ""
         elif cu and self.file_of(photos, cid, cu).is_file():
             want_img, want_small, made = self.place(self.file_of(photos, cid, cu), lib, folder)
-            rep["small"] += 1 if made else 0
+            got["small"] += 1 if made else 0
         elif final:
             want_img, want_small = final[0].get("image") or "", final[0].get("thumb") or ""
         cur = str(doc.get("cover") or "")
         if want_img and (not cur or cur.startswith("lib:")) and (cur, doc.get("cover_thumb") or "") != (want_img, want_small):
             ch["cover"], ch["cover_thumb"] = want_img, want_small
-            rep["covers"] += 1
+            got["covers"] += 1
         if ch:
             self.erp.update(we.CASE_DOCTYPE, name, ch)
+        for k, x in got.items():
+            rep[k] += x
 
     # ---------- the bookings ----------
 

@@ -82,11 +82,13 @@ CASE_FIELDS = [
     ("title", "Data", "", "名称", 1), ("kind", "Data", "", "类型", 0), ("hotel", "Data", "", "酒店", 0), ("price", "Currency", "", "价格", 0),
     ("price_note", "Small Text", "", "价格说明", 0), ("description", "Small Text", "", "说明", 0), ("venue_note", "Small Text", "", "场地说明", 0),
     ("tags", "Small Text", "", "标签", 0), ("colors", "Small Text", "", "颜色", 0), ("story", "Text", "", "故事", 0), ("cover", "Attach Image", "", "封面", 0),
-    ("cover_thumb", "Data", "", "封面小图", 0), ("published", "Date", "", "日期", 0), ("src", "Data", "", "导入来源", 0), ("by", "Data", "", "最后改动人", 0),
+    ("cover_thumb", "Small Text", "", "封面小图", 0), ("published", "Date", "", "日期", 0), ("src", "Data", "", "导入来源", 0), ("by", "Data", "", "最后改动人", 0),
     ("video", "Small Text", "", "视频链接", 0), ("music", "Small Text", "", "音乐", 0),
     ("images", "Table", CASE_IMAGE_DOCTYPE, "图片", 0),
 ]
-CASE_IMAGE_FIELDS = [("image", "Attach Image", "", "图片"), ("thumb", "Data", "", "小图"), ("caption", "Data", "", "说明"), ("src", "Data", "", "导入来源")]
+# A picture's source link (the old system's, up to 180 characters) and the small copy's path do not fit Data (140): Small
+# Text, like the image itself (Attach Image is a text column). A DocType made before is widened by ensure_schema.
+CASE_IMAGE_FIELDS = [("image", "Attach Image", "", "图片"), ("thumb", "Small Text", "", "小图"), ("caption", "Data", "", "说明"), ("src", "Small Text", "", "导入来源")]
 WIDER = {("Data", "Small Text"), ("Data", "Text"), ("Small Text", "Text")}  # changes ERPNext allows and that lose nothing
 NAME_RE = re.compile(r"^[^/\\\x00-\x1f]{1,140}$")
 
