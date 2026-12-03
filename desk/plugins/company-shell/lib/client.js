@@ -10688,7 +10688,7 @@ window.__ModuleLoader__.load({
 			".wb-ctool .cnt button.on { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }",
 			".wb-facets { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 4px 16px 10px; border-bottom: .5px solid var(--b1); position: relative; z-index: 4; }",
 			".wb-facet { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; position: relative; min-width: 0; } .wb-facet .k { width: 56px; flex: none; color: var(--ink2); font-size: 12px; }",
-			".wb-facet > .wb-chip, .wb-facet > .wb-dd { flex: none; } .wb-facet .wb-dd .wb-menu { max-height: 320px; overflow: auto; }",
+			".wb-facet > .wb-chip, .wb-facet > .wb-dd { flex: none; } .wb-facet > .wb-dd { margin-left: auto; } .wb-facet .wb-dd .wb-menu { max-height: 320px; overflow: auto; }",
 			".wb-facet .meas { position: absolute; left: 0; top: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; display: flex; gap: 6px; white-space: nowrap; } .wb-facet .meas > * { flex: none; }",
 			".wb-facetopt { display: inline-flex; align-items: center; gap: 6px; } .wb-facetopt.on { font-weight: 600; } .wb-facetopt.on::after { content: '✓'; margin-left: 4px; }",
 			".wb-facet .mo { color: var(--ink2); font-size: 12px; } .wb-facet .mo.on { color: var(--ink); } .wb-sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: .5px solid rgba(0,0,0,.12); }",
@@ -12533,8 +12533,10 @@ window.__ModuleLoader__.load({
 		}
 		// company-workbench-cases-v2 (the user, 2026-12-03: 「案例这个也怪怪的能不能只留一排不要跨行啊 那个检索筛选」): 案例类型、
 		// 标签、颜色 each one row, never wrapping; what does not fit goes under 更多 ▾ at the row's end (it names the pick when the
-		// pick is in there). The row measures a hidden copy of all its chips and keeps as many as fit; the labels share one width,
-		// so the three rows start at the same place.
+		// pick is in there). The row measures a hidden copy of all its chips and keeps as many as fit, again whenever its width
+		// changes (ResizeObserver) or the fonts arrive; after each render it checks the last one really ends inside the row and
+		// gives one more to 更多 if not. The labels share one width, so the three rows start at the same place; 更多 sits at
+		// the row's right end, so the three line up too (the user, 2026-12-04, on a narrower window: 「全屏才对」).
 		function WbFacet(props) {
 			const h = React.createElement;
 			const list = props.list || [];
@@ -12563,10 +12565,19 @@ window.__ModuleLoader__.load({
 					setFit(n);
 				};
 				calc();
+				let live = true;
 				const ro = typeof ResizeObserver === "function" ? new ResizeObserver(calc) : null;
 				if (ro) { ro.observe(el); ro.observe(m); }
-				return function () { if (ro) ro.disconnect(); };
+				if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (live) calc(); });
+				return function () { live = false; if (ro) ro.disconnect(); };
 			}, [list.length, props.cur]);
+			React.useLayoutEffect(function () {
+				const el = row.current;
+				if (!el || !el.clientWidth || fit <= 0) return;
+				const shown = Array.prototype.filter.call(el.children, function (c) { return !c.classList.contains("meas"); });
+				const last = shown[shown.length - 1];
+				if (last && last.getBoundingClientRect().right > el.getBoundingClientRect().right + 0.5) setFit(fit - 1);
+			});
 			const rest = list.slice(fit);
 			const restOn = rest.find(function (x) { return nameOf(x) === props.cur; });
 			return h("div", { className: "wb-facet", ref: row },
