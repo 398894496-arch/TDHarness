@@ -10,11 +10,14 @@
 //   run(argv)       one OpenCLI command here
 //   remoteAllowed() which commands the server's agent may run here (browser and site commands only)
 //   chromePath() / openUrl(url) / installChrome()   company-chrome-only-v1: pages a person is shown open in their Chrome
+//   reconnect() / warm() / wasConnected(account)      company-opencli-once-v1: a computer that was connected stays known
 "use strict";
+const crypto = require("crypto");
 const fs = require("fs");
+const http = require("http");
 const os = require("os");
 const path = require("path");
-const { execFile, spawn } = require("child_process");
+const { execFile, execFileSync, spawn } = require("child_process");
 
 const ROOT = __dirname;
 const MAIN = ["opencli", "node_modules", "@jackwener", "opencli", "dist", "src", "main.js"];
@@ -92,14 +95,196 @@ function readDoctor(r) {
   return { state: r.code === 0 ? "connected" : "error", log: text.slice(-600) };
 }
 
-async function status() {
+// ---- company-opencli-once-v1 ------------------------------------------------------------------------------------
+// The user (BIGDAY, 2026-12-03: 「opencli一个账号一台电脑能不能不要反复提示」): a Mac connected the day before showed the
+// whole install card again after the day's releases. What happened there: Chrome was not open, and before that the
+// bridge (OpenCLI's daemon on 127.0.0.1:19825) had been started anew; doctor only says 「extension not connected」, and
+// that was read as 「not installed」. The extension does reconnect by itself once Chrome runs and the bridge is up (it
+// retries at most every 15 s, and its alarm every 30 s), so:
+//   - a bridge started a moment ago is given that time before anything is said (waitExtension);
+//   - Chrome not running is its own state, chrome-closed (nothing to install: open Chrome);
+//   - this account on this computer, once connected, is written down here (~/TDH浏览器扩展/.connected.json, keyed by a
+//     hash of this computer's id and the account), and the card then says one quiet line instead of the steps.
+const DAEMON = "http://127.0.0.1:19825";
+const YOUNG_BRIDGE_S = 45;
+function daemonUrl() { return String(process.env.TDH_OPENCLI_DAEMON || DAEMON).replace(/\/+$/, ""); } // proofs: a stand-in
+// The bridge's own status (no command sent to the browser): { extensionConnected, uptime, ... } or null when not running.
+function daemonStatus(timeoutMs) {
+  return new Promise((resolve) => {
+    let u;
+    try { u = new URL(daemonUrl() + "/status"); } catch { resolve(null); return; }
+    const r = http.request({ hostname: u.hostname, port: u.port, path: u.pathname, method: "GET", timeout: timeoutMs || 3000, headers: { "X-OpenCLI": "1" } }, (res) => {
+      const c = [];
+      res.on("data", (x) => c.push(x));
+      res.on("end", () => { let j = null; try { j = JSON.parse(Buffer.concat(c).toString("utf8")); } catch {} resolve(res.statusCode === 200 && j && j.ok !== false ? j : null); });
+      res.on("error", () => resolve(null));
+    });
+    r.on("error", () => resolve(null));
+    r.on("timeout", () => { r.destroy(); resolve(null); });
+    r.end();
+  });
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Wait for the extension to come back to the bridge: while the bridge is young (just started: the extension's retry
+// has not come round yet), or for a while whatever its age (right after Chrome was opened). true once connected.
+async function waitExtension(ms, anyAge) {
+  const end = Date.now() + Math.max(0, Number(ms) || 0);
+  const step = Math.max(200, Number(process.env.TDH_OPENCLI_WAIT_STEP_MS) || 1500);
+  for (;;) {
+    const s = await daemonStatus(2500);
+    if (s && s.extensionConnected === true) return true;
+    if (!s) { if (!anyAge) return false; }
+    else if (!anyAge && Number(s.uptime) > YOUNG_BRIDGE_S) return false;
+    if (Date.now() + step > end) return false;
+    await sleep(step);
+  }
+}
+// Is Chrome running on this computer? true / false, or null when it cannot be told.
+function chromeRunning() {
+  const forced = String(process.env.TDH_CHROME_RUNNING || "").trim(); // proofs only
+  if (forced === "1" || forced === "0") return forced === "1";
+  try {
+    if (process.platform === "darwin") {
+      try { execFileSync("/usr/bin/pgrep", ["-x", "Google Chrome"], { stdio: "ignore", timeout: 3000 }); return true; }
+      catch (e) { return e && e.status === 1 ? false : null; }
+    }
+    if (process.platform === "win32") {
+      const out = execFileSync("tasklist.exe", ["/FI", "IMAGENAME eq chrome.exe", "/NH", "/FO", "CSV"], { encoding: "utf8", timeout: 5000, windowsHide: true });
+      return /"chrome\.exe"/i.test(out);
+    }
+  } catch {}
+  return null;
+}
+// Chrome in the background (no window brought forward): its extension starts with it and finds the bridge. Only on the
+// person's own click (「重试」) or a call of the person's assistant, never by itself.
+function startChrome() {
+  const chrome = chromePath();
+  if (!chrome) return { ok: false, why: "no-chrome" };
+  if (process.env.TDH_CHROME_RUNNING === "0" || process.env.TDH_CHROME_RUNNING === "1") return { ok: true, chrome: true, proof: true };
+  const opt = { detached: true, stdio: "ignore", windowsHide: false };
+  if (process.platform === "darwin") spawn("/usr/bin/open", ["-g", "-a", chrome], opt).on("error", () => {}).unref();
+  else if (process.platform === "win32") spawn(chrome, ["--no-startup-window"], opt).on("error", () => {}).unref();
+  else return { ok: false, why: "platform" };
+  return { ok: true, chrome: true };
+}
+
+// This computer: a hash of its hardware id (IOPlatformUUID / MachineGuid), not the id itself; the host name if neither
+// can be read. Same on every site and every TDH update, different on another computer.
+let deviceCache = "";
+function deviceKey() {
+  if (deviceCache) return deviceCache;
+  let id = String(process.env.TDH_DEVICE_ID || "").trim(); // proofs only
+  try {
+    if (!id && process.platform === "darwin") {
+      const out = execFileSync("/usr/sbin/ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"], { encoding: "utf8", timeout: 5000 });
+      const m = /"IOPlatformUUID"\s*=\s*"([^"]+)"/.exec(out);
+      if (m) id = m[1];
+    } else if (!id && process.platform === "win32") {
+      const out = execFileSync("reg.exe", ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid"], { encoding: "utf8", timeout: 5000, windowsHide: true });
+      const m = /MachineGuid\s+REG_SZ\s+(\S+)/i.exec(out);
+      if (m) id = m[1];
+    }
+  } catch {}
+  if (!id) id = "host:" + os.hostname();
+  deviceCache = crypto.createHash("sha256").update("tdh-device|" + id).digest("hex").slice(0, 16);
+  return deviceCache;
+}
+function realHome() {
+  let home = "";
+  try { home = os.userInfo().homedir; } catch { home = os.homedir(); }
+  return String(process.env.TDH_OPENCLI_HOME || home);
+}
+function connectedFile() { return path.join(realHome(), HOME_DIR, ".connected.json"); }
+function seenKey(account) {
+  return crypto.createHash("sha256").update(deviceKey() + "|" + String(account || "").trim().toLowerCase()).digest("hex").slice(0, 24);
+}
+function readConnected() {
+  try { const j = JSON.parse(fs.readFileSync(connectedFile(), "utf8")); return j && typeof j === "object" && j.seen && typeof j.seen === "object" ? j : { v: 1, seen: {} }; }
+  catch { return { v: 1, seen: {} }; }
+}
+// { first, last } when this account was connected on this computer before; null when never.
+function wasConnected(account) {
+  const r = readConnected().seen[seenKey(account)];
+  return r && typeof r === "object" ? r : null;
+}
+// Before this record existed (TDH up to 2026.12.03.2): OpenCLI's own note that its extension said hello on this computer
+// (update-check.json, written by the bridge on each hello, under the home it was started in — the site's or the
+// person's). It stands for the first account asked here once, while this computer has no record at all.
+function openCliSawExtension() {
+  const homes = process.env.TDH_OPENCLI_HOME ? [realHome()] : Array.from(new Set([os.homedir(), realHome()]));
+  let at = 0;
+  for (const h of homes) {
+    try { at = Math.max(at, Number(JSON.parse(fs.readFileSync(path.join(h, ".opencli", "update-check.json"), "utf8")).extensionLastSeenAt) || 0); } catch {}
+  }
+  return at;
+}
+function seedFromOpenCli(account) {
+  if (Object.keys(readConnected().seen).length) return null;
+  const at = openCliSawExtension();
+  return at ? markConnected(account, at) : null;
+}
+function markConnected(account, at) {
+  const j = readConnected();
+  const k = seenKey(account);
+  const now = Number(at) || Date.now();
+  const prev = j.seen[k] && typeof j.seen[k] === "object" ? j.seen[k] : null;
+  // Written at most once a minute: status is asked often.
+  if (prev && now - Number(prev.last || 0) < 60000) return prev;
+  j.seen[k] = { first: prev && prev.first ? prev.first : now, last: now };
+  try {
+    const f = connectedFile();
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const t = f + "." + process.pid + ".tmp";
+    fs.writeFileSync(t, JSON.stringify(j));
+    fs.renameSync(t, f);
+  } catch {}
+  return j.seen[k];
+}
+
+// opts: { account } whose record to read and write (site host + login, given by the relay or the desk);
+// wait (default true): give a bridge that just started time for the extension to come back.
+async function status(opts) {
+  const o = opts || {};
+  const account = String(o.account || "").slice(0, 300);
   const home = (() => { try { return extensionHome(); } catch (e) { return { dir: "", version: "", copied: false, error: String(e.message || e) }; } })();
+  const before = wasConnected(account) || seedFromOpenCli(account);
   const base = { platform: process.platform, cli: cliVersion(), extensionDir: home.dir, extensionVersion: home.version,
-    chrome: !!chromePath(), chromeInstall: chromeJob.state, chromeInstallWhy: chromeJob.why };
+    chrome: !!chromePath(), chromeInstall: chromeJob.state, chromeInstallWhy: chromeJob.why, known: !!before };
   if (!main()) return Object.assign(base, { ok: false, state: "no-opencli" });
-  const r = await run(["doctor"], { timeoutMs: 30000 });
-  const d = readDoctor(r);
-  return Object.assign(base, d, { ok: d.state === "connected" });
+  let d = readDoctor(await run(["doctor"], { timeoutMs: 30000 }));
+  let waited = false;
+  if (d.state === "extension-missing") {
+    const running = chromeRunning();
+    if (running === false && base.chrome) d = { state: "chrome-closed" };
+    else if (o.wait !== false) {
+      waited = true;
+      if (await waitExtension(Number(o.waitMs) || 25000, !!o.anyAge)) d = readDoctor(await run(["doctor"], { timeoutMs: 30000 }));
+    }
+  }
+  // Connected (or connected with an older extension): this account on this computer has the extension.
+  let seen = before;
+  if (d.state === "connected" || d.state === "extension-outdated") seen = markConnected(account);
+  return Object.assign(base, d, { ok: d.state === "connected", known: !!seen, waited,
+    firstConnectedAt: seen ? seen.first : 0, lastConnectedAt: seen ? seen.last : 0 });
+}
+// 「重试」: Chrome opened in the background when it is not running, then the extension is given time to come back.
+async function reconnect(opts) {
+  const o = opts || {};
+  let started = null;
+  if (chromeRunning() === false && chromePath()) {
+    started = startChrome();
+    // Opened just now: give it a few seconds before the first look.
+    if (started.ok && !started.proof) await sleep(3000);
+  }
+  const st = await status(Object.assign({}, o, { wait: true, anyAge: true, waitMs: Number(o.waitMs) || 20000 }));
+  if (started && started.ok && st.state === "chrome-closed") st.state = "extension-missing"; // opened, still not there
+  return Object.assign(st, { chromeStarted: !!(started && started.ok) });
+}
+// At start (the relay, a desk on this computer): bring the bridge up so the extension finds it before anyone asks.
+function warm() {
+  if (!main() || process.env.TDH_OPENCLI_WARM === "0") return false;
+  run(["doctor"], { timeoutMs: 30000 }).catch(() => {});
+  return true;
 }
 
 function reveal() {
@@ -257,4 +442,5 @@ function ensureChromeAtStart() {
 }
 
 module.exports = { status, extensionHome, reveal, run, remoteAllowed, readDoctor, main, bundledExtension, HOME_DIR,
-  chromePath, openUrl, webUrl, installChrome, ensureChromeAtStart };
+  chromePath, openUrl, webUrl, installChrome, ensureChromeAtStart,
+  reconnect, warm, wasConnected, markConnected, chromeRunning, deviceKey, daemonStatus, waitExtension, connectedFile };
