@@ -10236,19 +10236,25 @@ window.__ModuleLoader__.load({
 		let wbErpFn = null;
 		const WB_CSS = [
 			".wb-root { --ink: var(--look-ink); --ink2: var(--look-ink2); --ink3: var(--look-ink3); --soft: var(--look-soft); --thumb: var(--look-thumb);",
-			"  --accent: var(--look-accent); --red: #ff453a; --orange: #ff9f0a; --green: #34a853; --violet: #8e7cc3; --base: " + T.base + "; --b1: " + T.border1 + "; --b2: " + T.border2 + ";",
+			"  --accent: var(--look-accent); --red: var(--look-red, #ff453a); --orange: #ff9f0a; --green: #34a853; --violet: #8e7cc3; --base: var(--look-card); --b1: " + T.border1 + "; --b2: " + T.border2 + ";",
 			"  --brand: var(--look-ink); --brand-ink: #fff; width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;",
-			"  background: var(--base); color: var(--ink); font: 13px/1.5 " + FONT + "; container-type: inline-size; container-name: wbpane; position: relative; }",
+			"  background: transparent; color: var(--ink); font: 13px/1.5 " + FONT + "; container-type: inline-size; container-name: wbpane; position: relative; padding: 2px 2px 10px; gap: 10px; }",
+			/* the user (2026-12-03: 「背景色要求跟皮肤颜色统一！」): no white sheet; the wash shows through, the parts sit on the look's glass and cards */
+			".wb-glass { background: var(--look-glass); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }",
+			".wb-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; border-radius: 22px; background: var(--look-card); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow); }",
+			".wb-panel.is-home { background: transparent; border: 0; box-shadow: none; overflow: visible; }",
+			".wb-panel.is-home > .wb-scroll { border-radius: 22px; }",
 			"body[data-ds-dark-theme] .wb-root { --red: #ff6961; --orange: #ffb340; --green: #5fd38a; --brand-ink: #1c1c1e; }",
 			".wb-root *, .wb-root *::before, .wb-root *::after { box-sizing: border-box; }",
 			".wb-root :where(button) { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }",
 			".wb-root :where(input, select, textarea) { font: inherit; color: var(--ink); }",
 			".wb-num { font-variant-numeric: tabular-nums; }",
 			".wb-i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }",
-			".wb-pnav { flex: none; display: flex; align-items: center; padding: 8px; border-bottom: .5px solid var(--b1); overflow-x: auto; scrollbar-width: none; }",
+			".wb-pnav { flex: none; display: flex; align-items: center; padding: 6px; border-radius: 16px; overflow-x: auto; scrollbar-width: none; background: var(--look-glass); border: 1px solid var(--look-glass-line);",
+			"  box-shadow: var(--look-shadow); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }",
 			".wb-pnav::-webkit-scrollbar { display: none; }",
 			".wb-pnav > button { display: inline-flex; align-items: center; gap: 3px; padding: 5px 7px; border-radius: 8px; color: var(--ink2); white-space: nowrap; font-size: 12.5px; }",
-			".wb-pnav > button:hover { background: var(--soft); } .wb-pnav > button.on { background: var(--soft); color: var(--ink); font-weight: 600; }",
+			".wb-pnav > button:hover { background: var(--soft); } .wb-pnav > button.on { background: var(--look-card); color: var(--ink); font-weight: 600; box-shadow: var(--look-shadow); }",
 			".wb-pnav .lk { color: var(--ink3); width: 13px; height: 13px; }",
 			".wb-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--red); color: #fff; font-size: 10.5px; display: inline-grid; place-items: center; }",
 			".wb-pnav .end { margin-left: auto; display: flex; align-items: center; padding-left: 4px; position: relative; }",
@@ -10278,14 +10284,14 @@ window.__ModuleLoader__.load({
 			".wb-empty small { color: var(--ink3); max-width: 380px; line-height: 1.6; }",
 			".wb-err { margin: 10px 16px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); font-size: 12.5px; }",
 			/* 工作台首页 */
-			".wb-home { padding: 14px 16px 18px; display: grid; grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); gap: 12px; }",
+			".wb-home { padding: 0; display: grid; grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); gap: 10px; }",
 			"@container wbpane (max-width: 860px) { .wb-home { grid-template-columns: 1fr; } }",
-			".wb-box { border: .5px solid var(--b1); border-radius: 10px; background: var(--base); }",
+			".wb-box { border: 1px solid var(--look-glass-line); border-radius: 22px; background: var(--look-glass); box-shadow: var(--look-shadow); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }",
 			".wb-today { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; } .wb-today .top { display: flex; align-items: center; gap: 12px; }",
 			".wb-date { font-size: 30px; font-weight: 300; letter-spacing: -.01em; line-height: 1; }",
 			".wb-lunar { color: var(--ink2); font-size: 12px; line-height: 1.5; border-left: .5px solid var(--b2); padding-left: 10px; } .wb-today .top .wb-seg { margin-left: auto; }",
 			".wb-st4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }",
-			".wb-st { background: var(--soft); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; text-align: left; }",
+			".wb-st { background: var(--look-card); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; text-align: left; }",
 			".wb-st:hover { background: var(--thumb); } .wb-st .k { font-size: 12px; color: var(--ink2); display: flex; align-items: center; gap: 6px; }",
 			".wb-st .v { font-size: 22px; font-weight: 500; } .wb-st.late .v { color: var(--red); }",
 			".wb-today .foot { display: flex; align-items: center; gap: 8px; } .wb-pdots { margin-left: auto; display: flex; gap: 4px; }",
@@ -10354,7 +10360,7 @@ window.__ModuleLoader__.load({
 			".wb-cells { display: flex; gap: 2px; margin-top: 3px; } .wb-cells i { width: 8px; height: 4px; border-radius: 2px; background: var(--thumb); }",
 			".wb-cells i.d { background: var(--green); } .wb-cells i.n { background: var(--accent); } .wb-cells i.l { background: var(--red); }",
 			/* 详情 / 表单 */
-			".wb-sheet { position: absolute; inset: 0; z-index: 20; background: var(--base); display: flex; flex-direction: column; }",
+			".wb-sheet { position: absolute; inset: 0; z-index: 20; background: var(--base); display: flex; flex-direction: column; border-radius: 22px; overflow: hidden; border: 1px solid var(--look-glass-line); }",
 			".wb-sheet-h { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: .5px solid var(--b1); }",
 			".wb-sheet-h .t { font-size: 14px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
 			".wb-sheet-b { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 14px; }",
@@ -12051,8 +12057,8 @@ window.__ModuleLoader__.load({
 			}, []);
 			const admin = !!(cfg && cfg.me && cfg.me.admin);
 			if (!cfg) {
-				return h("div", { className: "wb-root" }, state.err ? h(WbEmpty, { icon: state.code === "workbench-off" ? "box" : "lock", title: state.code === "workbench-off" ? "这个站点还没有开工作台" : "工作台没打开", note: state.err },
-					h("button", { type: "button", className: "wb-btn", onClick: function () { wbLoadCfg(true); } }, "重试")) : h("div", { className: "wb-empty" }, "正在打开工作台…"));
+				return h("div", { className: "wb-root" }, h("div", { className: "wb-panel" }, state.err ? h(WbEmpty, { icon: state.code === "workbench-off" ? "box" : "lock", title: state.code === "workbench-off" ? "这个站点还没有开工作台" : "工作台没打开", note: state.err },
+					h("button", { type: "button", className: "wb-btn", onClick: function () { wbLoadCfg(true); } }, "重试")) : h("div", { className: "wb-empty" }, "正在打开工作台…")));
 			}
 			const menus = cfg.menus || [];
 			const cur = menus.some(function (m) { return m.id === view; }) ? view : (menus[0] || {}).id;
@@ -12077,11 +12083,11 @@ window.__ModuleLoader__.load({
 							m.label, m.locked ? wbI("lock", 13, "lk") : null);
 					}),
 					h("span", { className: "end" },
-						h("button", { type: "button", className: "wb-ibtn", "aria-label": "设置", title: "设置", onClick: function () { setMenu(!menu); } }, wbI("gear")),
-						menu ? h("div", { className: "wb-menu", onMouseLeave: function () { setMenu(false); } },
-							admin ? h("button", { type: "button", onClick: function () { setMenu(false); if (wbErpFn) wbErpFn(); else wbToast("这里打不开 ERPNext。"); } }, "打开 ERPNext（管理员）") : null,
-							h("button", { type: "button", onClick: function () { setMenu(false); wbLoadCfg(true); go(cur); } }, "刷新")) : null)),
-				h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" } }, body));
+						h("button", { type: "button", className: "wb-ibtn", "aria-label": "设置", title: "设置", onClick: function () { setMenu(!menu); } }, wbI("gear")))),
+				menu ? h("div", { className: "wb-menu", style: { top: 46, right: 12 }, onMouseLeave: function () { setMenu(false); } },
+					admin ? h("button", { type: "button", onClick: function () { setMenu(false); if (wbErpFn) wbErpFn(); else wbToast("这里打不开 ERPNext。"); } }, "打开 ERPNext（管理员）") : null,
+					h("button", { type: "button", onClick: function () { setMenu(false); wbLoadCfg(true); go(cur); } }, "刷新")) : null,
+				h("div", { className: "wb-panel" + (cur === "home" ? " is-home" : "") }, body));
 		}
 
 		// ---- 案例 (its own tab) ----
@@ -12107,7 +12113,7 @@ window.__ModuleLoader__.load({
 			const [round, setRound] = React.useState(0);
 			React.useEffect(function () { const t = setTimeout(function () { setQ(qIn); }, 300); return function () { clearTimeout(t); }; }, [qIn]);
 			React.useEffect(function () { if (!cfg || !cfg.erp) return undefined; let live = true; wbCall("case_list", { kind: kind, tag: tag, color: color, q: q, size: 100 }).then(function (x) { if (live) setJ(x); }); return function () { live = false; }; }, [cfg, kind, tag, color, q, round]);
-			if (!cfg) return h("div", { className: "wb-root" }, state.err ? h(WbEmpty, { title: "案例没打开", note: state.err }, h("button", { type: "button", className: "wb-btn", onClick: function () { wbLoadCfg(true); } }, "重试")) : h("div", { className: "wb-empty" }, "正在打开…"));
+			if (!cfg) return h("div", { className: "wb-root" }, h("div", { className: "wb-panel" }, state.err ? h(WbEmpty, { title: "案例没打开", note: state.err }, h("button", { type: "button", className: "wb-btn", onClick: function () { wbLoadCfg(true); } }, "重试")) : h("div", { className: "wb-empty" }, "正在打开…")));
 			const tabs = cfg.cases_tabs || [{ id: "cases", label: "案例" }];
 			const facet = function (label, list, cur, set, more, setMore, swatch) {
 				const shown = more ? list : list.slice(0, 7);
@@ -12153,20 +12159,20 @@ window.__ModuleLoader__.load({
 				h("div", { className: "wb-scroll" }, grid))
 				: h("div", { className: "wb-cmain" }, h(WbEmpty, { icon: "tiles", title: "还没有" + ((tabs.find(function (t) { return t.id === tab; }) || {}).label || ""), note: "旧系统前台的这一栏还没有导出。" }));
 			return h("div", { className: "wb-root", "data-company-cases": tab },
-				h("div", { className: "wb-stabs", role: "tablist" },
+				h("div", { className: "wb-stabs wb-glass", role: "tablist", style: { borderRadius: 16, borderBottom: "1px solid var(--look-glass-line)" } },
 					tabs.map(function (t) { return h("button", { key: t.id, type: "button", className: tab === t.id ? "on" : "", onClick: function () { setTab(t.id); } }, t.label); }),
 					h("span", { className: "end" },
 						h("button", { type: "button", className: "wb-ibtn", "aria-label": "收藏", title: "只看收藏", onClick: function () { setTab("cases"); setFavOnly(!favOnly); } }, wbI("star")),
 						h("button", { type: "button", className: "wb-ibtn", "aria-label": "分享", title: "复制案例名称", onClick: function () { try { navigator.clipboard.writeText(rows.map(function (c) { return c.title; }).join("\n")); wbToast("已复制 " + rows.length + " 个案例名称"); } catch (err) {} } }, wbI("link")),
 						h("button", { type: "button", className: "wb-ibtn", "aria-label": "日历", title: "日历看板在 ERP 里" }, wbI("cal")))),
-				h("div", { className: "wb-cwrap" }, content,
+				h("div", { className: "wb-panel" }, h("div", { className: "wb-cwrap" }, content,
 					h("aside", { className: "wb-crail", "aria-label": "工具" },
 						h("button", { type: "button", className: favOnly ? "on" : "", onClick: function () { setTab("cases"); setFavOnly(!favOnly); } }, wbI("heart"), "常用"),
 						h("button", { type: "button", title: "还没有资料夹" }, wbI("folder"), "资料夹"),
 						h("button", { type: "button", title: admin ? "加一个案例" : "只有管理员能上传", disabled: !admin, style: admin ? null : { opacity: .45 }, onClick: function () { if (admin) setForm({}); } }, wbI("upload"), "上传"),
 						h("button", { type: "button", title: "还没有可批量处理的案例", disabled: !rows.length, style: rows.length ? null : { opacity: .45 } }, wbI("stack"), "批量"),
 						h("button", { type: "button", className: oldest ? "on" : "", title: oldest ? "最早的在前" : "最新的在前", onClick: function () { setOldest(!oldest); } }, wbI("sort"), "排序"),
-						h("button", { type: "button", title: "没有新消息" }, wbI("msg"), "消息"))),
+						h("button", { type: "button", title: "没有新消息" }, wbI("msg"), "消息")))),
 				open ? h(WbCase, { cfg: cfg, name: open, close: function () { setOpen(null); }, edit: admin ? function (rec) { setOpen(null); setForm(rec); } : null }) : null,
 				form ? h(WbCaseForm, { cfg: cfg, rec: form.name ? form : null, close: function (name) { setForm(null); if (name) { setRound(round + 1); setOpen(name); } } }) : null);
 		}
