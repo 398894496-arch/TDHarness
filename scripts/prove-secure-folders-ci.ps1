@@ -90,6 +90,33 @@ try {
   Apply 'bob moved' | Out-Null
   Prove $true 'everyone on an own account'
 
+  # 4b. company-schedule-v1: each booking's folder opens to the people on it and admins (runtime\schedule-folders.json,
+  # written by the people service). amy is on one, ann on the other; then they swap, and each loses the old one at once.
+  $cn = [string]::new([char[]](0x7532, 0x0026, 0x4E59))
+  $b1 = '2026-12-20 ' + $cn
+  $b2 = '2026-12-21 B'
+  foreach ($d in @($b1, $b2, 'stray')) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Company ('_schedule\' + $d + '\draft')) | Out-Null
+    Set-Content -LiteralPath (Join-Path $Company ('_schedule\' + $d + '\draft\plan.txt')) -Value 'plan'
+  }
+  function Sched([string]$first, [string]$second) {
+    $j = '{"root":"_schedule","folders":{"' + $b1 + '":["' + $first + '"],"' + $b2 + '":["' + $second + '"]}}'
+    [IO.File]::WriteAllText((Join-Path $Root 'runtime\schedule-folders.json'), $j, [Text.UTF8Encoding]::new($false))
+  }
+  Sched 'amy' 'ann'
+  Apply 'bookings' | Out-Null
+  Prove $true 'booking folders: amy on one, ann on the other, a folder nobody is on'
+  $acl1 = (Get-Acl -LiteralPath (Join-Path $Company ('_schedule\' + $b1))).Access | ForEach-Object { [string]$_.IdentityReference }
+  if (-not ($acl1 -match 'smb-amy') -or ($acl1 -match 'smb-ann')) { throw ('booking folder 1 rights: ' + ($acl1 -join ', ')) }
+  Sched 'ann' 'amy'
+  Apply 'bookings swapped' | Out-Null
+  Prove $true 'booking folders after the swap'
+  $acl1 = (Get-Acl -LiteralPath (Join-Path $Company ('_schedule\' + $b1))).Access | ForEach-Object { [string]$_.IdentityReference }
+  if (($acl1 -match 'smb-amy') -or -not ($acl1 -match 'smb-ann')) { throw ('booking folder 1 after the swap: ' + ($acl1 -join ', ')) }
+  $n = Apply 'bookings again'
+  if ($n -ne 0) { throw ('bookings: a second apply changed ' + $n + ' things') }
+  Write-Output 'SCHEDULE_FOLDERS_CI_OK=1'
+
   # 5. As SYSTEM, the way people-api and the nightly task run it: same answer, nothing to change.
   # (Run as SYSTEM, an older version saw no local administrators and took them off runtime.)
   $task = 'tdh-ci-secure-folders'

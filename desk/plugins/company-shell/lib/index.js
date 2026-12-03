@@ -3078,6 +3078,23 @@ export async function mailCall(route, body, call = companyExtCall) {
 	return { status: out.status || 200, value: out.value };
 }
 
+// company-schedule-v1: one call of the 今天 page's 档期 to the site's bookings (company_ext pack "schedule", this person's
+// token): { status, value }. The site answers only what this person may see (server/schedule_api.py).
+export async function scheduleCall(route, body, call = companyExtCall) {
+	const r = String(route || "");
+	if (!/^\/[a-z_]{2,30}$/.test(r) || r === "/daily") return { status: 400, value: { ok: false, error: "route" } };
+	let out = null;
+	try {
+		out = await call({ pack: "schedule", route: r, body: body && typeof body === "object" ? body : {} });
+	} catch {
+		out = null;
+	}
+	if (!out) return { status: 502, value: { ok: false, error: "这台电脑连不上公司服务器。" } };
+	// Not JSON: the site has no schedule pack (its Caddy route); the page then keeps the 今天 it had.
+	if (out.value === undefined) return { status: 404, value: { ok: false, error: String(out.error || "这个站点没有档期。") } };
+	return { status: out.status || 200, value: out.value };
+}
+
 function registerExtTool(ctx) {
 	const tools = typeof ctx.get === "function" ? ctx.get("tools") : ctx.tools;
 	if (tools == null || typeof tools.register !== "function") return;
@@ -3797,6 +3814,27 @@ export function apply(ctx) {
 					let j = {};
 					try { j = JSON.parse((await collect(req)).toString("utf8") || "{}"); } catch { j = {}; }
 					const r = await mailCall(j.route, j.body);
+					status = r.status;
+					out = r.value;
+				}
+				res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+				res.end(JSON.stringify(out));
+			},
+		}),
+	);
+	// company-schedule-v1: 今天's 档期, the same way (its own header: a page elsewhere cannot send it without asking).
+	ctx.effect(() =>
+		web.register({
+			kind: "exact",
+			path: "/company/schedule/call",
+			handler: async (req, res) => {
+				const ok = req.headers["x-tdh-schedule"] === "1" && String(req.method || "").toUpperCase() === "POST";
+				let status = 403;
+				let out = { ok: false, error: "header" };
+				if (ok) {
+					let j = {};
+					try { j = JSON.parse((await collect(req)).toString("utf8") || "{}"); } catch { j = {}; }
+					const r = await scheduleCall(j.route, j.body);
 					status = r.status;
 					out = r.value;
 				}

@@ -17,6 +17,9 @@
 #                                       [{dir, depts}], e.g. customers, floor prices and costs for
 #                                       sales and finance): only their people (own accounts) and
 #                                       admins open and change it (company-kb-groups-v1)
+#   _schedule (runtime\schedule-folders.json, company-schedule-v1)  everyone lists it, admins change;
+#                                       each booking's folder in it: the people on that booking (own
+#                                       accounts, never dshshare) and admins
 #   _shared (company memory)            everyone reads, admins and directors change
 #   _office                             admins
 #   each person's folder (personal) and content\emp-<login>: the person changes, the
@@ -154,6 +157,36 @@ if (-not $ServerOnly) {
       foreach ($s in $admins) { Grant $pd.FullName $s 'M' }
       if (-not $rules.Contains([IO.Path]::GetFullPath($pd.FullName).TrimEnd('\'))) { $rules[[IO.Path]::GetFullPath($pd.FullName).TrimEnd('\')] = @{} }
       Write-Output ('KB_PEOPLE=' + $pd.Name + ':' + ($readers -join ','))
+    }
+  }
+  # company-schedule-v1: each booking's own folder, <company>\<root>\<name> (server\schedule_api.py). The list of who
+  # is on each is runtime\schedule-folders.json, which only the people service writes (nobody on the share can add
+  # themselves). The root: everyone lists it (access-based enumeration shows each person their own), admins change it.
+  # Each booking's folder: the people on it with their own accounts only (never dshshare), and admins. A folder the
+  # list does not name is the admins' only.
+  $schedFile = Join-Path $Runtime 'schedule-folders.json'
+  if (Test-Path -LiteralPath $schedFile) {
+    $sf = $null
+    try { $sf = Get-Content -LiteralPath $schedFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $sf = $null }
+    $sroot = '_schedule'
+    if ($sf -and $sf.root) { $sroot = [string]$sf.root }
+    if ($sf -and $sroot -match '^_[A-Za-z0-9._-]+$') {
+      $sdir = Join-Path $Company $sroot
+      foreach ($s in $staff) { Grant $sdir $s 'R' }
+      foreach ($s in $admins) { Grant $sdir $s 'M' }
+      $listed = @{}
+      if ($sf.folders) { foreach ($pr in @($sf.folders.PSObject.Properties)) { $listed[[string]$pr.Name] = @(@($pr.Value) | ForEach-Object { [string]$_ } | Where-Object { $_ }) } }
+      $sdirs = @()
+      if (Test-Path -LiteralPath $sdir) { $sdirs = @(Get-ChildItem -LiteralPath $sdir -Directory -Force -ErrorAction SilentlyContinue) }
+      foreach ($cd in $sdirs) {
+        $key = [IO.Path]::GetFullPath($cd.FullName).TrimEnd('\')
+        if (-not $rules.Contains($key)) { $rules[$key] = @{} }
+        $on = @()
+        if ($listed.ContainsKey($cd.Name)) { $on = $listed[$cd.Name] }
+        foreach ($l in $on) { if ($own.ContainsKey($l)) { Grant $cd.FullName $own[$l] 'M' } }
+        foreach ($s in $admins) { Grant $cd.FullName $s 'M' }
+      }
+      Write-Output ('SCHEDULE_FOLDERS=' + $sdirs.Count)
     }
   }
   $companyFull = [IO.Path]::GetFullPath($Company).TrimEnd('\')
