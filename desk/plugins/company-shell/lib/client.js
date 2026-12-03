@@ -670,6 +670,8 @@ window.__ModuleLoader__.load({
 			".cs-toast { position: fixed; left: 50%; bottom: 36px; z-index: 1900; transform: translateX(-50%); max-width: min(480px, calc(100vw - 32px)); padding: 10px 18px; border-radius: 22px;",
 			"  background: rgba(30,36,52,.88); color: #fff; font-family: " + FONT + "; font-size: 13.5px; box-shadow: 0 12px 36px rgba(0,0,0,.22); animation: cs-toast-in .5s " + LOOK_SPRING + " both; }",
 			".cs-toast.is-out { animation: cs-toast-out .3s ease-in both; }",
+			".cs-toast-act { margin-left: 8px; border: 0; border-radius: 12px; padding: 3px 10px; background: rgba(255,255,255,.18); color: #fff; font: inherit; font-size: 12.5px; cursor: pointer; }",
+			".cs-toast-act:hover { background: rgba(255,255,255,.28); } .cs-toast-act:disabled { opacity: .6; cursor: default; }",
 			"@keyframes cs-toast-in { from { opacity: 0; transform: translate(-50%, 14px) scale(.94); } to { opacity: 1; transform: translate(-50%, 0); } }",
 			"@keyframes cs-toast-out { to { opacity: 0; transform: translate(-50%, 8px) scale(.97); } }",
 			".cs-view { position: fixed; z-index: 1750; display: flex; flex-direction: column; border-radius: 22px; overflow: hidden; font-family: " + FONT + ";",
@@ -4322,6 +4324,54 @@ window.__ModuleLoader__.load({
 			return fetch("/company/opencli/local", { method: "POST", headers: { "Content-Type": "application/json", "X-TDH-Local": "1" }, body: JSON.stringify({ op: op, account: deskLogin() }) })
 				.then(function (r) { return r.ok ? r.json() : { ok: false, state: "error" }; }, function () { return { ok: false, state: "error" }; });
 		}
+		// company-opencli-silent-v1 (the user, 2026-12-03: 「又在提醒 浏览器没连上！」): a computer connected before says
+		// nothing while Chrome is closed or the extension is not connected — that is how it is most of the day; it keeps
+		// asking by itself in the background (BROWSER_RETRY_MS). It speaks when the browser is wanted: 「搜一批」 checks
+		// first, and if it is not connected, one toast with 「重试」 (reconnect: opens Chrome in the background, connects).
+		function browserNeeded() {
+			if (PHONE) return Promise.resolve(null);
+			return browserAsk("status").then(function (j) {
+				browserSeen = { at: Date.now(), st: j };
+				if (!j || j.state === "connected" || j.state === "relay-old" || j.state === "no-opencli") return j;
+				browserMissToast(j);
+				return j;
+			});
+		}
+		function browserMissToast(j) {
+			try {
+				const old = document.querySelector(".cs-toast.is-browser");
+				if (old) old.remove();
+				const el = document.createElement("div");
+				el.className = "cs-toast is-browser";
+				el.setAttribute("role", "status");
+				const say = j && j.state === "extension-outdated" ? "浏览器扩展有新版：到 chrome://extensions 点 OpenCLI 的刷新按钮"
+					: j && j.state === "chrome-closed" ? "要用浏览器，但 Chrome 没开着"
+						: "要用浏览器，但还没连上";
+				el.appendChild(document.createTextNode(say + " "));
+				let gone = 0;
+				const out = function () { if (gone) return; gone = 1; el.classList.add("is-out"); setTimeout(function () { el.remove(); }, 320); };
+				if (!(j && j.state === "extension-outdated")) {
+					const b = document.createElement("button");
+					b.type = "button";
+					b.className = "cs-toast-act";
+					b.textContent = "重试";
+					b.onclick = function () {
+						b.disabled = true;
+						b.textContent = "正在重连…";
+						browserAsk("reconnect").then(function (x) {
+							browserSeen = { at: Date.now(), st: x };
+							out();
+							if (x && x.state === "connected") { browserRetry = { n: 0, failed: false }; csToast("浏览器连上了"); return; }
+							if (x && x.state === "chrome-closed") { csToast("Chrome 没打开，打开 Chrome 后会自动连上"); return; }
+							csToast(x && x.chromeStarted ? "已打开 Chrome，扩展还没连上：到 chrome://extensions 看看 OpenCLI 开关是不是开着" : "还没连上：到 chrome://extensions 看看 OpenCLI 开关是不是开着，点一下它的刷新按钮");
+						});
+					};
+					el.appendChild(b);
+				}
+				document.body.appendChild(el);
+				setTimeout(out, 9000);
+			} catch (err) {}
+		}
 		function copyText(text) {
 			try { if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return copyTextOld(text); }); } catch (err) {}
 			return Promise.resolve(copyTextOld(text));
@@ -4393,26 +4443,15 @@ window.__ModuleLoader__.load({
 			if (!st) return React.createElement("p", { className: "cs-browser-ok" }, busyHook[0] ? "正在检查浏览器连接…" : "");
 			if (st.state === "connected") return React.createElement("p", { className: "cs-browser-ok" }, "浏览器已连接：助手能用你的 Chrome 上网站查资料");
 			if (quiet) {
-				const outdated = st.state === "extension-outdated";
-				const why = outdated ? "TDH 更新带来了新版浏览器扩展：在 chrome://extensions 点 OpenCLI 的刷新按钮"
-					: st.state === "chrome-closed" ? "Chrome 没开着：点「重试」会在后台打开 Chrome，开着就会自动连上，不用重装"
-						: st.state === "error" ? "这次没查到这台电脑的浏览器状态，过一会儿会自己再试"
-							: "Chrome 开着，但 OpenCLI 扩展没连上（可能被关掉了）：点「重试」再连一次";
+				// company-opencli-silent-v1: connected before → nothing for Chrome closed, the extension not connected, or a
+				// check that failed (retried in the background above; 「搜一批」 and the like say it when the browser is
+				// wanted). Only a newer extension is a line: that one needs the person's hand.
+				if (st.state !== "extension-outdated") return null;
 				const link = function (label, onClick) {
 					return React.createElement("button", { type: "button", className: "cs-browser-link", disabled: busyHook[0], onClick: onClick }, label);
 				};
-				const retry = function () {
-					check("reconnect").then(function (j) {
-						if (j && j.state === "connected") { csToast("浏览器连上了"); return; }
-						if (j && j.state === "chrome-closed") { csToast("Chrome 没打开，打开 Chrome 后会自动连上"); return; }
-						browserRetry.failed = true;
-						csToast(j && j.chromeStarted ? "已打开 Chrome，扩展还没连上：到 chrome://extensions 看看 OpenCLI 开关是不是开着" : "还没连上：到 chrome://extensions 看看 OpenCLI 开关是不是开着，点一下它的刷新按钮");
-					});
-				};
-				return React.createElement("p", { className: "cs-browser-line", title: why },
-					outdated ? "浏览器扩展有新版" : "浏览器暂时没连上", " · ",
-					outdated ? link("怎么刷新", function () { stepsHook[1](true); }) : link(busyHook[0] ? "正在重连…" : "重试", retry),
-					!outdated && browserRetry.failed ? React.createElement(React.Fragment, null, " · ", link("安装步骤", function () { stepsHook[1](true); })) : null);
+				return React.createElement("p", { className: "cs-browser-line", title: "TDH 更新带来了新版浏览器扩展：在 chrome://extensions 点 OpenCLI 的刷新按钮" },
+					"浏览器扩展有新版", " · ", link("怎么刷新", function () { stepsHook[1](true); }));
 			}
 			// Declared before the 「先装 Chrome」 branch uses it (it was below it: a computer without Chrome threw here).
 			const btn = function (label, onClick, main) {
@@ -12743,6 +12782,7 @@ window.__ModuleLoader__.load({
 		}
 		exports.WorkbenchPage = WorkbenchPage;
 		exports.CasesPage = CasesPage;
+		exports.browserNeeded = browserNeeded; // company-opencli-silent-v1: 「the browser is wanted now」 (搜一批; the proof)
 		// company-mail-v1: 邮箱 (the user, 2026-11-21: "在TDH做一个邮箱管理系统 放在左上角跟ERP 工件 插件 定时任务 放在一起
 		// 叫邮箱 ... 登陆多个企业邮箱 ... 可以可视化 也可以直接让AI帮忙管理邮件和回复邮件"). The person's mailboxes (every
 		// one for an admin) at the company server's mail layer (server/mail_api.py, over the provider's IMAP and SMTP),
@@ -13062,6 +13102,7 @@ window.__ModuleLoader__.load({
 				const where = [scene || "户外", zone].filter(Boolean).join(" ");
 				const line = "帮我给素材库搜一批「" + (where || "婚礼") + (mats.length ? " " + mats.join(" ") : "") + "」的真实婚礼现场图片：用我的 Chrome 在小红书和 Pinterest 搜，挑好的下载进素材库（按 material-library 技能做）。";
 				if (libAskFn) libAskFn(line);
+				browserNeeded();               // company-opencli-silent-v1: the browser is wanted now: say so if it is not connected
 			}
 			const zones = scene ? (tax.zones[scene] || []) : [];
 			const waiting = queue && queue.waiting ? queue.waiting.length : 0;

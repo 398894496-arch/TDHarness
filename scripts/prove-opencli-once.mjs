@@ -17,10 +17,11 @@
 //   3. desk/plugins/company-shell/lib/client.js rendered (React 18 in jsdom; OPENCLI_NODE_MODULES or SCHED_NODE_MODULES:
 //      react, react-dom, jsdom — CI installs react 18.3.1, jsdom 25.0.1):
 //      - never connected: the full install guide;
-//      - known (by the computer, or by the page's own storage when the computer could not be asked): one line
-//        「浏览器暂时没连上 · 重试」, no card, no steps; the page asks again by itself and turns to 「浏览器已连接」;
-//      - 「重试」 sends reconnect;
-//      - with 档期 on: that one line sits right under the date, above 档期's own rows — nothing pushed down.
+//      - known (by the computer, or by the page's own storage when the computer could not be asked): nothing at all
+//        (company-opencli-silent-v1, the user 2026-12-03: 「又在提醒 浏览器没连上！」), no card, no steps; the page asks
+//        again by itself and turns to 「浏览器已连接」; a newer extension is still one line (it needs the person's hand);
+//      - when the browser is wanted (browserNeeded: 搜一批): not connected -> one toast with 「重试」, which sends reconnect;
+//      - with 档期 on: 档期's own rows right under the date.
 //   4. index.js: the agent's doctor says chrome-closed / a known computer instead of install steps.
 // Prints OPENCLI_ONCE_PROVE_OK=1.
 import assert from "node:assert/strict";
@@ -289,6 +290,7 @@ if (!mods || !fs.existsSync(path.join(mods, "jsdom"))) {
 		const any = new Proxy(function () { return null; }, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : any), apply: () => null });
 		const exp = mod.factory((n) => (n === "react" ? w.React : n === "react-dom" ? w.ReactDOM : any));
 		w.ReactDOM.createRoot(w.document.getElementById("col")).render(w.React.createElement(exp.TodayPane));
+		w.__need = () => exp.browserNeeded();
 		const p = {
 			w, asked,
 			text: () => w.document.getElementById("col").textContent,
@@ -311,38 +313,51 @@ if (!mods || !fs.existsSync(path.join(mods, "jsdom"))) {
 	await p.until(() => full(p) && p.text().includes("Chrome 现在没开着"), "never connected, Chrome closed: the guide, saying Chrome is closed");
 	ok("render: never connected -> the full install guide (and that Chrome is closed, when it is)");
 
-	// known, Chrome closed: one line; asks again by itself; comes back connected
+	// known, Chrome closed: nothing on the page (company-opencli-silent-v1); asks again by itself; comes back connected
 	p = page([{ ok: false, state: "chrome-closed", known: true }, { ok: true, state: "connected", known: true }]);
-	await p.until(() => !!p.q(".cs-browser-line"), "known: one quiet line");
-	const line = p.q(".cs-browser-line");
-	assert.equal(line.tagName, "P");
-	assert.equal(line.textContent, "浏览器暂时没连上 · 重试");
-	assert.ok(!p.q("section.cs-browser") && !p.text().includes("从应用商店添加") && !p.q(".cs-browser ol"), "no card, no steps");
+	await p.until(() => p.asked.length >= 1 && p.text().includes("今天"), "known: the page asked");
+	await sleep(300);
+	assert.ok(!p.q(".cs-browser-line") && !p.text().includes("没连上") && !p.q("section.cs-browser") && !p.text().includes("从应用商店添加"),
+		"known, Chrome closed: no line, no card, no steps: " + p.text().slice(0, 200));
 	await p.until(() => p.text().includes("浏览器已连接"), "the page asked again by itself and is connected", 14000);
 	assert.deepEqual(p.asked.slice(0, 2), ["status", "status"], "asked again by itself (status, not opening Chrome): " + p.asked);
-	ok("render: known -> 「浏览器暂时没连上 · 重试」 only; retried by itself -> 浏览器已连接");
+	ok("render: known, Chrome closed -> nothing shown; retried by itself in the background -> 浏览器已连接");
 
-	// 「重试」 -> reconnect
-	p = page([{ ok: false, state: "extension-missing", known: true }], { onReconnect: { ok: true, state: "connected", known: true, chromeStarted: false } });
-	await p.until(() => !!p.q(".cs-browser-line button"), "the 重试 button");
-	p.q(".cs-browser-line button").click();
-	await p.until(() => p.text().includes("浏览器已连接"), "重试 connected it");
-	assert.ok(p.asked.includes("reconnect"), "重试 asks the computer to reconnect: " + p.asked);
-	ok("render: 重试 -> reconnect (Chrome opened if closed, the extension waited for)");
-
-	// known by this page only (the computer could not be asked)
+	// known, the extension off / the computer could not be asked: nothing either
+	p = page([{ ok: false, state: "extension-missing", known: true }]);
+	await p.until(() => p.asked.length >= 1, "asked");
+	await sleep(300);
+	assert.ok(!p.q(".cs-browser-line") && !p.q("section.cs-browser"), "known, extension not connected: nothing");
 	p = page([{ ok: false, state: "error" }], { knownHere: true });
-	await p.until(() => !!p.q(".cs-browser-line"), "known by the page's own storage: still one line");
-	assert.ok(!p.q("section.cs-browser"));
-	ok("render: the computer not reachable, known by the page -> still one line");
+	await p.until(() => p.asked.length >= 1, "asked");
+	await sleep(300);
+	assert.ok(!p.q(".cs-browser-line") && !p.q("section.cs-browser"), "known by the page's own storage, the computer not reachable: nothing");
+	ok("render: known, extension not connected or the computer not reachable -> nothing");
 
-	// with 档期: the line right under the date, 档期's rows right under it
+	// a newer extension: still one line (the person has to refresh it)
+	p = page([{ ok: false, state: "extension-outdated", known: true }]);
+	await p.until(() => !!p.q(".cs-browser-line"), "outdated: one line");
+	assert.equal(p.q(".cs-browser-line").textContent, "浏览器扩展有新版 · 怎么刷新");
+	ok("render: a newer extension -> 「浏览器扩展有新版 · 怎么刷新」 (needs the person's hand)");
+
+	// the browser wanted (搜一批): not connected -> a toast with 「重试」 -> reconnect
+	p = page([{ ok: false, state: "chrome-closed", known: true }], { onReconnect: { ok: true, state: "connected", known: true, chromeStarted: true } });
+	await p.until(() => p.asked.length >= 1, "asked");
+	await p.w.eval("window.__need()");
+	await p.until(() => !!p.w.document.querySelector(".cs-toast.is-browser .cs-toast-act"), "a toast with 重试");
+	assert.match(p.w.document.querySelector(".cs-toast.is-browser").textContent, /Chrome 没开着/);
+	p.w.document.querySelector(".cs-toast.is-browser .cs-toast-act").click();
+	await p.until(() => p.asked.includes("reconnect") && Array.from(p.w.document.querySelectorAll(".cs-toast")).some((e) => e.textContent.includes("浏览器连上了")), "重试 reconnected");
+	ok("browser wanted (搜一批) and not connected -> one toast with 「重试」 -> reconnect -> 「浏览器连上了」");
+
+	// with 档期: 档期's rows right under the date, nothing between
 	p = page([{ ok: false, state: "chrome-closed", known: true }], { sched: true });
-	await p.until(() => !!p.q(".cs-sc-top") && !!p.q(".cs-browser-line"), "档期 on, the quiet line");
+	await p.until(() => !!p.q(".cs-sc-top") && p.asked.length >= 1, "档期 on");
+	await sleep(300);
 	const kids = Array.from(p.q(".cs-today").children).map((e) => e.className.split(" ")[0]);
-	assert.deepEqual(kids.slice(0, 3), ["cs-today-date", "cs-browser-line", "cs-sc-top"], "date, the one line, then 档期: " + kids.join(","));
-	assert.ok(!p.q("section.cs-browser"), "no card pushing 档期 down");
-	ok("render: with 档期 -> the one line on top, 档期 right under it");
+	assert.deepEqual(kids.slice(0, 2), ["cs-today-date", "cs-sc-top"], "date, then 档期: " + kids.join(","));
+	assert.ok(!p.q("section.cs-browser") && !p.q(".cs-browser-line"), "nothing pushing 档期 down");
+	ok("render: with 档期 -> 档期 right under the date");
 }
 
 // ---- 4. index.js: the agent's doctor ----

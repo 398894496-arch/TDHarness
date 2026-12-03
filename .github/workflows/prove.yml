@@ -173,7 +173,7 @@ jobs:
         run: node scripts/prove-wedding-design-intent.js
       - name: An OpenCLI call does not hold the kernel; the hub opens a fresh connection to it (company-opencli-async-v1)
         run: node scripts/prove-opencli-async.js
-      - name: A computer connected once is not asked to install again; a lost connection is one line, retried (company-opencli-once-v1; react 18.3.1, jsdom 25.0.1)
+      - name: A computer connected once is not asked to install again; a lost connection says nothing until the browser is wanted, then a toast with 重试 (company-opencli-once-v1, company-opencli-silent-v1; react 18.3.1, jsdom 25.0.1)
         if: runner.os == 'Linux'
         run: |
           npm install --no-save --no-fund --no-audit --prefix "$RUNNER_TEMP/oncli" react@18.3.1 react-dom@18.3.1 jsdom@25.0.1
