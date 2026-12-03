@@ -130,9 +130,33 @@ ERPNext 规定商机必须挂一个往来方，所以每条机会都配一条自
 
 ### 案例 → TDH Case
 
-字段：`title` 名称、`kind` 类型、`hotel` 酒店、`price` 价格、`price_note` 价格说明、`description` 案例说明、`venue_note` 场地说明、`tags` 标签（逗号分隔）、`colors` 颜色（逗号分隔）、`story` 故事、`cover` 封面、`cover_thumb` 封面小图、`published` 日期、`images` 图片子表（`image`、`thumb`、`caption`）。
+字段：`title` 名称、`kind` 类型、`hotel` 酒店、`price` 价格、`price_note` 价格说明、`description` 案例说明、`venue_note` 场地说明、`tags` 标签（多个，逗号分隔）、`colors` 颜色（多个，逗号分隔）、`story` 故事、`video` 视频链接（多个换行分隔）、`music` 音乐、`cover` 封面、`cover_thumb` 封面小图、`published` 日期、`images` 图片子表（`image`、`thumb`、`caption`、`src`）。
 
-案例数据要等主会话从旧系统前台导出。导出前，页面显示的是真实的空状态。
+- `tags`、`colors`、`price_note`、`video`、`music` 是多行文字（Small Text），不受 140 字的限制（company-workbench-cases-v2）。
+- 第一版建的 TDH Case 没有 `video`、`music`，标签、颜色是 Data。`setup`（安装脚本会跑）发现旧单据时就地补齐：缺的字段加在图片子表前面，Data 改成 Small Text；别的字段、顺序和已有记录不动，第二次跑什么都不改。图片子表补 `src`。
+
+### 案例的导入（`--only case`）
+
+站点配置 `import.case`：
+
+| 键 | 意思 |
+|---|---|
+| `file` | 表：`.csv`（一行一个案例），或 `.json`（对象数组） |
+| `id` | 旧系统的案例 id 那一列（每条记成 `src = yowed:<id>`） |
+| `columns` | 列名 → 字段：`title`、`kind`、`tags`、`colors`、`hotel`、`price`、`price_note`、`description`、`venue_note`、`story`、`video`、`music`、`published` |
+| `images` | 图片那一列：`|`、`;` 或换行隔开；可以是 `photos` 下的相对路径，也可以是 http(s) 链接（导入时下载）；JSON 里可以是数组。这一列空着时，读 `photos/<案例id>/` 文件夹里的图（按文件名排序） |
+| `cover` | 封面那一列（可选）；没有就用第一张 |
+| `photos` | 图片目录 |
+| `thumbs` | 小图目录（可选）：`<图片相对路径>.jpg`。没有就用 Pillow 现做 640px 的；服务器没装 Pillow，就在 Mac 上先做好（`sips -Z 640`），否则网格里直接显示原图 |
+
+- 标签、颜色：`,，、;；|` 和换行都算分隔，去重后用逗号存。
+- 价格：纯数字进 `price`；写成文字的（「5-8万」「面议」）放进 `price_note` 前面。
+- 日期：认 `2025-03-08`、`2025/3/8`、`2025年3月8日`。
+- 视频：只留 http(s) 链接，多个换行存。
+- 重复跑：按 `src` 找到已经导过的案例，只补空字段；图片按 `src`（相对路径或链接）判断，已经传过的不再传，新的接在后面，每 10 张存一次（中途断了，重跑从断的地方接着传）。每 20 个案例在 stderr 打一行进度。
+- 撤回：`undo --only case --yes` 只删导入的（`src` 以 `yowed:` 开头），手动加的不动。
+
+案例列表一页 50 个，往下滚接着加载；「我的收藏」和「排序」由服务器按全部案例算。
 
 ## 四、导入
 
@@ -140,7 +164,7 @@ ERPNext 规定商机必须挂一个往来方，所以每条机会都配一条自
 python server/workbench_import.py setup --runtime D:\dsh\runtime
 python server/workbench_import.py run   --runtime D:\dsh\runtime --source <YoWed导出> --company D:\dsh\company --as <管理员账号>
 python server/workbench_import.py check --runtime ... --source ...      只数，不写
-python server/workbench_import.py undo  --runtime ... --only lead,opp,item,order [--yes]
+python server/workbench_import.py undo  --runtime ... --only lead,opp,item,order,case [--yes]
 ```
 
 - 可以重复跑：

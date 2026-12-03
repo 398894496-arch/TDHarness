@@ -39,10 +39,6 @@
   {
    "id": "calendar",
    "label": "日历看板"
-  },
-  {
-   "id": "messages",
-   "label": "消息中心"
   }
  ],
  "sales_tabs": [
@@ -176,6 +172,8 @@
   "case.tags": "案例标签",
   "case.colors": "案例颜色",
   "case.story": "故事",
+  "case.video": "视频链接",
+  "case.music": "音乐",
   "case.images": "图片",
   "opp.hall": "宴会厅",
   "opp.groom": "新郎称呼",
@@ -1190,6 +1188,29 @@
    "phone_labels": {
     "groom_phone": "新郎",
     "bride_phone": "新娘"
+   }
+  },
+  "case": {
+   "file": "05 案例/案例.csv",
+   "id": "案例ID",
+   "images": "图片",
+   "cover": "封面",
+   "photos": "05 案例/图片",
+   "thumbs": "05 案例/缩略图",
+   "columns": {
+    "标题": "title",
+    "案例类型": "kind",
+    "标签": "tags",
+    "颜色": "colors",
+    "酒店": "hotel",
+    "价格": "price",
+    "价格说明": "price_note",
+    "案例说明": "description",
+    "场地说明": "venue_note",
+    "故事": "story",
+    "视频链接": "video",
+    "音乐": "music",
+    "发布日期": "published"
    }
   },
   "schedule_csv": "../档期导入/档期-导入.csv"

@@ -75,14 +75,19 @@ FIELDS = {
         ("thumb", "Data", "", "小图"), ("src", "Data", "", "导入来源"), ("by", "Data", "", "最后改动人"),
     ],
 }
+# company-workbench-cases-v2: several tags / colours and a long price note do not fit Data (140), so Small Text; a video's
+# links and the music are new. ensure_schema brings a DocType made by the first version up to this: the fields it
+# lacks are added, Data becomes Small Text; nothing is taken away.
 CASE_FIELDS = [
     ("title", "Data", "", "名称", 1), ("kind", "Data", "", "类型", 0), ("hotel", "Data", "", "酒店", 0), ("price", "Currency", "", "价格", 0),
-    ("price_note", "Data", "", "价格说明", 0), ("description", "Small Text", "", "说明", 0), ("venue_note", "Small Text", "", "场地说明", 0),
-    ("tags", "Data", "", "标签", 0), ("colors", "Data", "", "颜色", 0), ("story", "Text", "", "故事", 0), ("cover", "Attach Image", "", "封面", 0),
+    ("price_note", "Small Text", "", "价格说明", 0), ("description", "Small Text", "", "说明", 0), ("venue_note", "Small Text", "", "场地说明", 0),
+    ("tags", "Small Text", "", "标签", 0), ("colors", "Small Text", "", "颜色", 0), ("story", "Text", "", "故事", 0), ("cover", "Attach Image", "", "封面", 0),
     ("cover_thumb", "Data", "", "封面小图", 0), ("published", "Date", "", "日期", 0), ("src", "Data", "", "导入来源", 0), ("by", "Data", "", "最后改动人", 0),
+    ("video", "Small Text", "", "视频链接", 0), ("music", "Small Text", "", "音乐", 0),
     ("images", "Table", CASE_IMAGE_DOCTYPE, "图片", 0),
 ]
-CASE_IMAGE_FIELDS = [("image", "Attach Image", "", "图片"), ("thumb", "Data", "", "小图"), ("caption", "Data", "", "说明")]
+CASE_IMAGE_FIELDS = [("image", "Attach Image", "", "图片"), ("thumb", "Data", "", "小图"), ("caption", "Data", "", "说明"), ("src", "Data", "", "导入来源")]
+WIDER = {("Data", "Small Text"), ("Data", "Text"), ("Small Text", "Text")}  # changes ERPNext allows and that lose nothing
 NAME_RE = re.compile(r"^[^/\\\x00-\x1f]{1,140}$")
 
 
@@ -314,23 +319,51 @@ def ensure_schema(setup: Erp, labels: dict | None = None) -> dict:
     perms = [{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
              {"role": "Sales Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
              {"role": "Sales User", "read": 1}]
-    if setup.get("DocType", CASE_IMAGE_DOCTYPE) is None:
-        setup.insert("DocType", {"name": CASE_IMAGE_DOCTYPE, "module": MODULE, "custom": 1, "istable": 1, "editable_grid": 1,
-                                 "fields": [{"fieldname": k, "fieldtype": t, "label": n, "in_list_view": 1 if k != "thumb" else 0}
-                                            for k, t, _o, n in CASE_IMAGE_FIELDS]})
+    img_fields = [{"fieldname": k, "fieldtype": t, "label": n, "in_list_view": 1 if k in ("image", "caption") else 0} for k, t, _o, n in CASE_IMAGE_FIELDS]
+    old = setup.get("DocType", CASE_IMAGE_DOCTYPE)
+    if old is None:
+        setup.insert("DocType", {"name": CASE_IMAGE_DOCTYPE, "module": MODULE, "custom": 1, "istable": 1, "editable_grid": 1, "fields": img_fields})
         out["doctypes_made"] += 1
-    if setup.get("DocType", CASE_DOCTYPE) is None:
-        fields = []
-        for k, t, o, n, reqd in CASE_FIELDS:
-            f = {"fieldname": k, "fieldtype": t, "label": _label(labels, "case", k, n), "reqd": reqd,
-                 "in_list_view": 1 if k in ("title", "kind", "hotel") else 0}
-            if o:
-                f["options"] = o
-            fields.append(f)
+    else:
+        _bring_up(setup, CASE_IMAGE_DOCTYPE, old, img_fields, out)
+    fields = []
+    for k, t, o, n, reqd in CASE_FIELDS:
+        f = {"fieldname": k, "fieldtype": t, "label": _label(labels, "case", k, n), "reqd": reqd,
+             "in_list_view": 1 if k in ("title", "kind", "hotel") else 0}
+        if o:
+            f["options"] = o
+        fields.append(f)
+    old = setup.get("DocType", CASE_DOCTYPE)
+    if old is None:
         setup.insert("DocType", {"name": CASE_DOCTYPE, "module": MODULE, "custom": 1, "autoname": "hash", "title_field": "title",
                                  "show_title_field_in_link": 1, "image_field": "cover", "fields": fields, "permissions": perms})
         out["doctypes_made"] += 1
+    else:
+        _bring_up(setup, CASE_DOCTYPE, old, fields, out)
     return out
+
+
+def _bring_up(setup: Erp, doctype: str, doc: dict, want: list, out: dict) -> None:
+    """A DocType made by an earlier version: add the fields it lacks (before its table of pictures, if any) and widen the
+    ones now Small Text; its other fields, their order and the records stay as they are. One save, only when needed."""
+    rows = [dict(r) for r in (doc.get("fields") or [])]
+    by = {r.get("fieldname"): r for r in rows}
+    changed = []
+    for f in want:
+        cur = by.get(f["fieldname"])
+        if cur is None:
+            at = next((i for i, r in enumerate(rows) if r.get("fieldtype") == "Table"), len(rows))
+            rows.insert(at, dict(f))
+            changed.append("+" + f["fieldname"])
+        elif cur.get("fieldtype") != f["fieldtype"] and (cur.get("fieldtype"), f["fieldtype"]) in WIDER:
+            cur["fieldtype"] = f["fieldtype"]
+            changed.append(f["fieldname"] + ":" + f["fieldtype"])
+    if not changed:
+        return
+    for i, r in enumerate(rows):
+        r["idx"] = i + 1
+    setup.update("DocType", doctype, {"fields": rows})
+    out.setdefault("doctypes_changed", {})[doctype] = changed
 
 
 def ensure_names(setup: Erp, doctype: str, names, extra=None) -> int:

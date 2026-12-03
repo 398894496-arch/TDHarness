@@ -3,13 +3,14 @@ used before (its exported tables, as runtime/workbench.json "import" maps their 
 
   python workbench_import.py setup  --runtime D:\\dsh\\runtime
       the pack's ERPNext user and key, its custom fields and DocTypes, the store's root item group (workbench_erp.py)
-  python workbench_import.py run    --runtime D:\\dsh\\runtime --source <folder> [--only lead,opp,item,order,schedule]
+  python workbench_import.py run    --runtime D:\\dsh\\runtime --source <folder> [--only lead,opp,item,order,schedule,case]
                                     [--company D:\\dsh\\company] [--as <admin login>] [--dry] [--limit N]
       enquiries -> Lead, opportunities -> Opportunity (each with a Lead of its own as party), the store's things ->
       Item (+ the picture and its small copy), past orders -> the company's bookings (schedule_api's store: done, or
-      archived when they were lost; no folders), a bookings table (CSV) -> schedule_api's own import
+      archived when they were lost; no folders), a bookings table (CSV) -> schedule_api's own import, the showcase
+      (a table, one case a row, its pictures as files or links) -> TDH Case with its table of pictures
   python workbench_import.py check  --runtime ... --source ...      what is there against the tables (counts)
-  python workbench_import.py undo   --runtime ... --only lead,opp,item,order [--yes]   remove what an import made
+  python workbench_import.py undo   --runtime ... --only lead,opp,item,order,case [--yes]   remove what an import made
 
 Run again, it adds what is missing and fills fields still empty; it never changes a value someone set since (every
 record it makes carries tdh_src / src "<source>:<its id there>", which is how it knows). Names of people are matched to
@@ -21,10 +22,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import re
 import sys
 import time
+import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 
@@ -392,6 +395,198 @@ class Run:
             break
         return out
 
+    # ---------- the showcase (company-workbench-cases-v2) ----------
+    # import.case: {"file": table (.csv, or .json: a list of objects), "id": its id column, "columns": {column: key},
+    # "images": the column listing a case's pictures (files under "photos", or http(s) links; | ; or new lines between
+    # them), "cover": a column naming the cover (else the first picture), "photos": the pictures' folder (a folder per
+    # case named by its id also works when the images column is empty), "thumbs": small copies (<name>.jpg) if the export
+    # has them, at the picture's path with .jpg; otherwise made here when Pillow is installed, or none (the grid then shows
+    # the picture itself)}.
+    # Run again: the cases it made are found by src; empty fields are filled, nothing set since is changed; a picture
+    # already there (same src: its file name or link) is not sent again, new ones are added after the others.
+
+    MULTI = re.compile(r"[,，、;；|\n]+")
+
+    def case_doc(self, v: dict, cid: str) -> dict:
+        def many(s):
+            return ",".join(dict.fromkeys(x.strip() for x in self.MULTI.split(str(s or "")) if x.strip()))
+        doc = {"title": (v.get("title") or cid)[:140], "kind": (v.get("kind") or "")[:140], "hotel": (v.get("hotel") or "")[:140],
+               "tags": many(v.get("tags")), "colors": many(v.get("colors")), "price_note": v.get("price_note") or "",
+               "description": v.get("description") or "", "venue_note": v.get("venue_note") or "", "story": v.get("story") or "",
+               "music": v.get("music") or "",
+               "video": "\n".join(dict.fromkeys(u for u in re.split(r"[\s,，;；|]+", str(v.get("video") or "")) if re.match(r"^https?://", u, re.I)))}
+        price = str(v.get("price") or "").replace(",", "").replace("￥", "").replace("¥", "").strip()
+        if re.fullmatch(r"\d+(\.\d+)?", price):
+            doc["price"] = float(price)
+        elif price:                                   # "5-8万", "面议": kept as words
+            doc["price_note"] = price + ("；" + doc["price_note"] if doc["price_note"] else "")
+        m = re.search(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})", str(v.get("published") or ""))
+        if m:
+            doc["published"] = "%s-%02d-%02d" % (m.group(1), int(m.group(2)), int(m.group(3)))
+        return {k: x for k, x in doc.items() if x not in (None, "")}
+
+    def picture(self, ref: str, photos: Path) -> tuple:
+        """(bytes, file name) of a picture named in the table, or (None, why)."""
+        if re.match(r"^https?://", ref, re.I):
+            try:
+                req = urllib.request.Request(ref, headers={"User-Agent": "tdh-import"})
+                with urllib.request.urlopen(req, timeout=40) as res:
+                    data = res.read(40 * 1024 * 1024 + 1)
+            except Exception as exc:  # noqa: BLE001 - any failure is a missing picture, counted and named
+                return None, "link: %s" % str(exc)[:80]
+            name = re.sub(r"[?#].*$", "", ref).rstrip("/").rsplit("/", 1)[-1] or "picture.jpg"
+        else:
+            base = self.source.resolve()
+            p = (photos / ref).resolve()
+            if not p.is_file():
+                p = (self.source / ref).resolve()
+            if base not in p.parents or not p.is_file():
+                return None, "no file %s" % ref[-60:]
+            data, name = p.read_bytes(), p.name
+        if len(data) > 40 * 1024 * 1024:
+            return None, "too big %s" % name[-60:]
+        if not (data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n" or data[8:12] == b"WEBP" or data[:4] in (b"GIF8",)):
+            return None, "not a picture %s" % name[-60:]
+        return data, name
+
+    @staticmethod
+    def small_copy(data: bytes) -> bytes | None:
+        try:
+            from PIL import Image, ImageOps  # optional: not on every server
+        except ImportError:
+            return None
+        try:
+            im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+            im.thumbnail((640, 640))
+            out = io.BytesIO()
+            im.convert("RGB").save(out, "JPEG", quality=82)
+            return out.getvalue()
+        except Exception:  # noqa: BLE001 - a picture Pillow cannot read just has no small copy
+            return None
+
+    def case_refs(self, raw: dict, m: dict, cid: str, photos: Path) -> list:
+        col = m.get("images")
+        text = str(raw.get(col) or "").strip() if col else ""
+        if text.startswith("["):
+            try:
+                refs = [str(x).strip() for x in json.loads(text)]
+            except ValueError:
+                refs = []
+        else:
+            refs = [x.strip() for x in re.split(r"[|;；\n]+", text)]
+        refs = [x for x in refs if x]
+        if not refs and photos and (photos / cid).is_dir():
+            refs = [str(Path(cid) / p.name) for p in sorted((photos / cid).iterdir()) if p.is_file() and not p.name.startswith(".")]
+        cover = str(raw.get(m.get("cover") or "") or "").strip()
+        if cover and cover not in refs:
+            refs.insert(0, cover)
+        return list(dict.fromkeys(refs))
+
+    def cases(self):
+        m = self.imp.get("case") or {}
+        if not m.get("file"):
+            self.report["case"] = {"skipped": "no import.case in the site's config"}
+            return
+        f = self.source / m["file"]
+        if not f.is_file():
+            self.report["case"] = {"skipped": "no %s" % m["file"]}
+            return
+        if f.suffix.lower() == ".json":
+            data = json.loads(f.read_text(encoding="utf-8-sig"))
+            rows = [{k: (json.dumps(x, ensure_ascii=False) if isinstance(x, list) else x) for k, x in r.items()} for r in (data if isinstance(data, list) else data.get("rows") or [])]
+        else:
+            rows = read_csv(f)
+        if self.limit:
+            rows = rows[:self.limit]
+        rep = {"source": len(rows), "made": 0, "filled": 0, "kept": 0, "failed": 0, "no_id": 0,
+               "pictures": 0, "pictures_kept": 0, "pictures_missing": 0, "small": 0}
+        self.need_erp()
+        keys = ["title", "kind", "hotel", "price", "price_note", "description", "venue_note", "tags", "colors", "story", "video", "music", "published"]
+        have = {r["src"]: r for r in self.erp.all(we.CASE_DOCTYPE, ["name", "src", "cover", "cover_thumb"] + keys, [["src", "like", self.tag + ":%"]])}
+        photos = self.source / m["photos"] if m.get("photos") else self.source
+        thumbs = self.source / m["thumbs"] if m.get("thumbs") else None
+        n = 0
+        for raw in rows:
+            cid = str(raw.get(m.get("id") or "") or "").strip()
+            if not cid:
+                rep["no_id"] += 1
+                continue
+            src = "%s:%s" % (self.tag, cid)
+            doc = self.case_doc(mapped(raw, m.get("columns") or {}), cid)
+            refs = self.case_refs(raw, m, cid, photos)
+            try:
+                old = have.get(src)
+                if old is None:
+                    rep["made"] += 1
+                    if self.dry:
+                        rep["pictures"] += len(refs)
+                        continue
+                    old = self.erp.insert(we.CASE_DOCTYPE, dict(doc, src=src))
+                    have[src] = old
+                else:
+                    fill = {k: x for k, x in doc.items() if old.get(k) in (None, "", 0)}
+                    if fill and not self.dry:
+                        self.erp.update(we.CASE_DOCTYPE, old["name"], fill)
+                    rep["filled" if fill else "kept"] += 1
+                    if self.dry:
+                        continue
+                self.case_pictures(old["name"], refs, photos, thumbs, rep)
+            except we.ErpError as exc:
+                rep["failed"] += 1
+                rep.setdefault("why", []).append("%s %s" % (cid[-12:], exc.why[:120]))
+            n += 1
+            if n % 20 == 0:
+                print("CASE_PROGRESS %d/%d pictures=%d" % (n, len(rows), rep["pictures"]), file=sys.stderr, flush=True)
+        rep["erp_count"] = None if self.dry else self.erp.count(we.CASE_DOCTYPE, [["src", "like", self.tag + ":%"]])
+        self.report["case"] = rep
+
+    def case_pictures(self, name: str, refs: list, photos: Path, thumbs: Path | None, rep: dict) -> None:
+        doc = self.erp.get(we.CASE_DOCTYPE, name) or {}
+        rows = list(doc.get("images") or [])
+        done = {r.get("src") for r in rows if r.get("src")}
+        cover = {"cover": doc.get("cover"), "cover_thumb": doc.get("cover_thumb")}
+        new = []
+
+        def flush():
+            if not new:
+                return
+            ch = {"images": rows + new}
+            first = (rows + new)[0]
+            if not cover["cover"]:
+                ch["cover"] = cover["cover"] = first.get("image")
+                ch["cover_thumb"] = cover["cover_thumb"] = first.get("thumb") or ""
+            got = self.erp.update(we.CASE_DOCTYPE, name, ch)
+            rows[:] = list(got.get("images") or (rows + new))
+            new.clear()
+
+        for ref in refs:
+            if ref in done:
+                rep["pictures_kept"] += 1
+                continue
+            data, fname = self.picture(ref, photos)
+            if data is None:
+                rep["pictures_missing"] += 1
+                rep.setdefault("missing", [])
+                if len(rep["missing"]) < 20:
+                    rep["missing"].append(fname)
+                continue
+            url = self.erp.upload(we.CASE_DOCTYPE, name, fname, data)
+            small = None
+            rel = Path(fname) if re.match(r"^https?://", ref, re.I) else Path(ref)
+            tf = thumbs / rel.with_suffix(".jpg") if thumbs else None
+            if tf and tf.is_file():
+                small = tf.read_bytes()
+            else:
+                small = self.small_copy(data)
+            turl = self.erp.upload(we.CASE_DOCTYPE, name, "t-" + Path(fname).stem + ".jpg", small) if small else ""
+            rep["small"] += 1 if turl else 0
+            new.append({"image": url, "thumb": turl, "src": ref})
+            done.add(ref)
+            rep["pictures"] += 1
+            if len(new) >= 10:
+                flush()
+        flush()
+
     # ---------- the bookings ----------
 
     def scfg(self) -> dict:
@@ -548,11 +743,12 @@ class Run:
                 if yes and gone:
                     data["bookings"] = [b for b in data["bookings"] if b not in gone]
                     schedule_api.save(self.runtime, data)
-        for kind, dt_ in (("opp", "Opportunity"), ("lead", "Lead"), ("item", "Item")):
+        for kind, dt_ in (("opp", "Opportunity"), ("lead", "Lead"), ("item", "Item"), ("case", we.CASE_DOCTYPE)):
             if kind not in kinds:
                 continue
             self.need_erp()
-            names = [r["name"] for r in self.erp.all(dt_, ["name"], [["tdh_src", "like", self.tag + ":%"]])]
+            key = "src" if kind == "case" else "tdh_src"
+            names = [r["name"] for r in self.erp.all(dt_, ["name"], [[key, "like", self.tag + ":%"]])]
             out[kind] = len(names)
             if yes:
                 for n in names:
@@ -567,7 +763,7 @@ def main(argv=None) -> int:
     ap.add_argument("--source", default="")
     ap.add_argument("--company", default="")
     ap.add_argument("--as", dest="as_login", default="")
-    ap.add_argument("--only", default="lead,opp,item,schedule,order")
+    ap.add_argument("--only", default="lead,opp,item,schedule,order,case")
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--yes", action="store_true")
@@ -597,6 +793,8 @@ def main(argv=None) -> int:
         r.schedule_csv(a.company, a.as_login)
     if "order" in only:
         r.orders(a.as_login)
+    if "case" in only:
+        r.cases()
     for k, v in r.report.items():
         print(k.upper(), json.dumps(v, ensure_ascii=False))
     if r.names.unknown:

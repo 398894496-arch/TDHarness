@@ -181,10 +181,25 @@ try {
 	boss.click("日历看板");
 	await boss.until(() => boss.all(".wb-calg2 .w").length === 7, "the calendar");
 	assert.equal(boss.all(".wb-calg2 .w")[0].textContent, "星期天", "the week starts on Sunday");
+	assert.ok(!boss.all(".wb-pnav button").some((b) => b.textContent.includes("消息中心")), "no 消息中心 in the menu (messages are TDH's 聊天)");
 	boss.click("仓库管理");
-	await boss.until(() => boss.text().includes("物品查档") && boss.all(".wb-igrid img").length >= 2, "the store");
-	assert.ok(boss.all(".wb-igrid img").every((i) => /^\/company\/workbench\/img\?k=item&n=.+&s=t$/.test(i.getAttribute("src"))), "small pictures through the desk's host");
-	console.log("ok   订单管理 (the bookings, the step links), 日历看板 (Sunday first), 仓库管理 (pictures)");
+	// company-workbench-store-v2: 列表模式, one thing a row; ⋯ holds 新增采购 / 申请出库; a picture opens in the 素材库's viewer.
+	await boss.until(() => boss.all(".wb-irow img").length >= 2 && boss.all(".wb-seg button.on").some((b) => b.textContent === "列表模式"), "the store opens in 列表模式, a row a thing");
+	assert.ok(boss.all(".wb-irow img").every((i) => /^\/company\/workbench\/img\?k=item&n=.+&s=t$/.test(i.getAttribute("src"))), "small pictures through the desk's host");
+	assert.ok(!boss.text().includes("闲置率 100%") && !boss.all(".wb-cards4").length, "no four cards of zeros");
+	assert.ok(boss.attr("[data-company-workbench]", "data-tdh-no-media-bar") === "1", "no 超分 / 局部修改 bar on the workbench's pictures");
+	boss.click("⋯", ".wb-storebar button");
+	await boss.until(() => boss.all(".wb-menu button[disabled]").some((b) => b.textContent === "新增采购") && boss.all(".wb-menu button").some((b) => b.textContent === "申请出库"), "⋯ has 新增采购 and 申请出库");
+	assert.ok(boss.all(".wb-storebar > .end > button").map((b) => b.textContent).join("|").includes("新增物品"), "新增物品 stays a button");
+	boss.all(".wb-irow button.ph:not([disabled])")[0].click();
+	await boss.until(() => boss.all("[data-wb-viewer] img").some((i) => /&s=f$/.test(i.getAttribute("src"))), "a picture opens large in the viewer");
+	assert.ok(boss.attr("[data-wb-viewer]", "data-tdh-no-media-bar") === "1", "the viewer keeps the bar off too");
+	boss.all("[data-wb-viewer] .tl-tool").find((b) => b.textContent === "关闭").click();
+	await boss.until(() => !boss.all("[data-wb-viewer]").length, "the viewer closes");
+	boss.click("工作模式", ".wb-seg button");
+	await boss.until(() => boss.text().includes("采购入库审核 0") && boss.all(".wb-irow img").length >= 2, "工作模式: one line, then the list");
+	boss.click("列表模式", ".wb-seg button");
+	console.log("ok   订单管理 (the bookings, the step links), 日历看板 (Sunday first), 仓库管理 (列表模式, a row a thing, ⋯, the viewer)");
 
 	// 3b. 今天: 要跟进的客户 (the user, 2026-12-03: follow-ups in 今天, one click to the record).
 	const td = page("amy", "today");
@@ -200,6 +215,9 @@ try {
 	// 4. 案例.
 	const cases = page("cat", "cases");
 	await cases.until(() => cases.text().includes("海边仪式") && cases.text().includes("案例类型"), "the showcase");
+	assert.equal(cases.all(".wb-facet").length, 3, "案例类型, 案例标签, 案例颜色: three rows");
+	assert.ok(cases.all(".wb-facet").every((f) => f.querySelector(".meas") && f.querySelector(".k")), "each row measures its chips (what does not fit goes under 更多)");
+	assert.ok(cases.text().includes("花园仪式") && cases.text().includes("城市晚宴"), "the imported cases are there");
 	cases.click("法式", ".wb-facet button");
 	await cases.until(() => cases.text().includes("没有符合条件的案例"), "filtered by a tag none has");
 	cases.click("小众", ".wb-facet button");

@@ -95,7 +95,8 @@ ORDER_EXT = ("tags", "slot", "hall", "kind", "budget", "source", "source_note", 
              "guests_note")
 ORDER_EDIT = {"tags", "slot", "hall", "kind", "budget", "source", "source_note", "planner_note", "tables", "next_follow", "scene",
               "groom_job", "bride_job", "other_contact", "guests_note"}
-CASE_KEYS = ("title", "kind", "hotel", "price", "price_note", "description", "venue_note", "tags", "colors", "story", "published")
+CASE_KEYS = ("title", "kind", "hotel", "price", "price_note", "description", "venue_note", "tags", "colors", "story", "published", "video", "music")
+CASE_LIST_KEYS = ("title", "kind", "hotel", "price", "tags", "colors", "published")  # the grid's; the rest is read one case at a time
 
 
 class Refused(Exception):
@@ -1281,7 +1282,7 @@ def case_rows(ctx) -> list:
         if hit and time.time() - hit[0] < CACHE_S:
             return hit[1]
     try:
-        got = erp.all(we.CASE_DOCTYPE, ["name", "modified", "creation", "cover", "cover_thumb"] + list(CASE_KEYS))
+        got = erp.all(we.CASE_DOCTYPE, ["name", "modified", "creation", "cover", "cover_thumb"] + list(CASE_LIST_KEYS))
     except we.ErpError as exc:
         if exc.status in (403, 404):
             got = []
@@ -1301,7 +1302,10 @@ def r_case_list(ctx, p):
     q = str(p.get("q") or "").strip().lower()
     if q:
         out = [c for c in out if q in (str(c.get("title") or "") + " " + str(c.get("hotel") or "")).lower()]
-    out = sorted(out, key=lambda c: str(c.get("published") or c.get("creation") or ""), reverse=True)
+    if isinstance(p.get("names"), list):                     # 我的收藏 (the names are kept on the person's desk)
+        want = {str(x) for x in p["names"][:2000]}
+        out = [c for c in out if c.get("name") in want]
+    out = sorted(out, key=lambda c: str(c.get("published") or c.get("creation") or ""), reverse=p.get("order") != "old")
     size = int(p.get("size") or 30)
     size = size if size in (15, 20, 30, 50, 100) else 30
     page = max(1, int(p.get("page") or 1))

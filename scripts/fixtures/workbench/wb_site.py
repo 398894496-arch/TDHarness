@@ -80,6 +80,19 @@ def make_export(src: Path, cfg: dict) -> None:
         {"订单ID": "W3", "宴会场地": "没有日期的", "客户姓名": "庚", "订单状态": "意向收集中", "服务状态": "服务中"},
         {"订单ID": "W4", "宴会日期": d(-50), "宴会场地": "表里已有", "新娘": "表娘", "新郎": "表郎", "订单状态": "订单完成", "服务状态": "服务中"},
     ])
+    c = imp["case"]                                     # the showcase: pictures listed (one missing), or a folder per case
+    write_csv(src / c["file"], list(c["columns"]) + [c["id"], c["images"], c["cover"]], [
+        {"案例ID": "C1", "标题": "花园仪式", "案例类型": "婚礼", "标签": "户外婚礼、森系|草坪", "颜色": "绿色,白色", "酒店": "花园酒店", "价格": "68000",
+         "价格说明": "含花艺", "故事": "两个人在花园里认识。", "视频链接": "https://v.example/1 https://v.example/2", "音乐": "示例曲目",
+         "图片": "C1/1.jpg|C1/2.jpg|C1/不在.jpg", "封面": ""},
+        {"案例ID": "C2", "标题": "城市晚宴", "案例类型": "婚礼", "标签": "晚宴", "颜色": "红色", "价格": "5-8万", "发布日期": "2025年3月8日", "图片": ""},
+    ])
+    for rel in ("C1/1.jpg", "C1/2.jpg", "C2/a.jpg"):
+        (src / c["photos"] / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / c["photos"] / rel).write_bytes(JPEG + ("full-" + rel).encode())
+    (src / c["photos"] / "C2" / "b.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"full-C2/b.png")
+    (src / c["thumbs"] / "C1").mkdir(parents=True, exist_ok=True)
+    (src / c["thumbs"] / "C1" / "1.jpg").write_bytes(JPEG + b"thumb-C1/1")
     sched = (src / imp["schedule_csv"]).resolve()
     sched.parent.mkdir(parents=True, exist_ok=True)
     sched.write_text("日期,新娘,新郎,场地,阶段,策划\n%s,表娘,表郎,表里已有,,\n%s,新娘甲,新郎甲,酒店,设计意向,阿美\n" % (d(-50), d(90)), encoding="utf-8")
