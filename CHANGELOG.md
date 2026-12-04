@@ -4,6 +4,11 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.5
+
+**短信方案名被拒时照常发出验证码**
+- 阿里云文档没写新「方案」要不要先在控制台建。按公司方案发的验证码如果被拒（号码本身的问题除外），立刻用默认方案再发一次，登录不受影响；服务器日志记一行 `login-sms scheme … refused`（`company-sms-scheme-v1`）。
+
 ## 2026.12.04.4
 
 **素材库不再白屏、能打分和加图；短信费按公司分开**
