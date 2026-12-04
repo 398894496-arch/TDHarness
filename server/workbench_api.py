@@ -45,7 +45,7 @@ POST /company/ext/workbench/<route> with the person's desk token:
   item_photo {name, file, thumb?, filename?}        物品的照片（管理员；base64，JPG / PNG / WebP / GIF，12 MB 以内）
   hotel_list {q?, area?, coop?, tables?}  hotel_get {name}  hotel_save {name?, fields, halls} (admin)
   hotel_photo {name, hall?, file, thumb?, width?, height?, caption?}  hotel_photo_del {name, idx}  hotel_cover {name, idx}
-  hotel_delete {name} (admin)
+  hotel_delete {name} (admin)  hotel_template {} (admin: 酒店资料录入表.xlsx as base64)  hotel_import {file, dry?} (admin)
 GET /company/ext/workbench/img/<item|case|hotel>/<name>?s=t|f   a thing's, a showcase's or a hotel's picture (people-api.py serves it)
 """
 from __future__ import annotations
@@ -60,6 +60,7 @@ from pathlib import Path
 
 import schedule_api
 import workbench_erp as we
+import xlsx_lite
 
 CONFIG_NAME = "workbench.json"
 INDUSTRY = Path(__file__).resolve().parent / "industry"
@@ -1033,8 +1034,7 @@ def _text_names(v) -> list:
 
 
 def off_roster(rows_: list) -> list:
-    """Each such name and its customers still going, the most first (an admin's 按人统计 and 跟进人 filter show them too:
-    a customer followed only by a name off the roster is someone's, not nobody's)."""
+    """Each such name and its customers, the most still going first (按人统计's line of former colleagues lists them)."""
     by: dict = {}
     for c in rows_:
         for n in c["followers_text"]:
@@ -1060,7 +1060,9 @@ def r_crm_list(ctx, p):
     if who and _admin(row):                 # an admin looks at one person's customers, or at those no one follows
         if who == "none":
             base = [c for c in base if not c["followers"] and not c["followers_text"]]
-        elif who.startswith("~"):           # a name the older system had, not on the roster
+        elif who == "~":                    # followed by nobody on the roster now, only by names off it (former colleagues)
+            base = [c for c in base if not c["followers"] and c["followers_text"]]
+        elif who.startswith("~"):           # one such name
             base = [c for c in base if who[1:] in c["followers_text"]]
         else:
             base = [c for c in base if who in c["followers"]]
@@ -1104,8 +1106,9 @@ def r_crm_list(ctx, p):
                 continue
             n = sum(1 for c in all_rows if login in c["followers"] and c["stage"] in CRM_OPEN)
             people.append({"login": login, "name": str(v.get("name") or login), "open": n})
-        for name, cs in off_roster(all_rows):
-            people.append({"login": "~" + name, "name": name, "open": sum(1 for c in cs if c["stage"] in CRM_OPEN), "off_roster": True})
+        gone = sum(1 for c in all_rows if not c["followers"] and c["followers_text"] and c["stage"] in CRM_OPEN)
+        if gone:
+            people.append({"login": "~", "name": "不在花名册（前同事）", "open": gone, "off_roster": True})
     return {"ok": True, "total": len(out), "page": page, "size": size, "rows": out[(page - 1) * size: page * size],
             "counts": counts, "stages": [{"id": k, "name": names[k]} for k, _n in CRM_STAGES] + [{"id": "lost", "name": names["lost"]}],
             "people": people, "admin": _admin(row)}
@@ -1177,9 +1180,16 @@ def r_team(ctx, p):
         out.append(line(login, str((people.get(login) or {}).get("name") or login), [c for c in crm if login in c["followers"]],
                         [order(b, "/".join(role_names.get(r, r or "") for lg, r in b["team"] if lg == login))
                          for b in bookings if any(lg == login for lg, _r in b["team"])], False))
-    if admin:                               # the older system's names not on the roster: their customers are someone's
-        for name, cs in off_roster(crm):
-            out.append(line("~" + name, name, cs, [order(b, "") for b in bookings if name in b["owners_text"]], True))
+    # BIGDAY 12-04 (「这些名字有很多是我前同事 … 按公司现在在职人员」): a line a person on the roster; the older system's
+    # names off it are one line, the customers no one on the roster follows now (to give to someone), with the names
+    if admin:
+        gone = [c for c in crm if not c["followers"] and c["followers_text"]]
+        if any(c["stage"] in CRM_OPEN for c in gone):
+            ln = line("~", "不在花名册（前同事）", gone, [], True)
+            ln["names"] = [{"name": n, "open": sum(1 for c in cs if c["stage"] in CRM_OPEN and not c["followers"])}
+                           for n, cs in off_roster(gone)]
+            ln["names"] = [x for x in ln["names"] if x["open"]]
+            out.append(ln)
     out.sort(key=lambda x: (x["off_roster"], -(x["customers_n"] + x["orders_n"]), x["name"]))
     nobody = [{k: c[k] for k in ("kind", "name", "customer", "stage_name", "added_at", "source")} for c in crm if c["stage"] == "new"] if admin else []
     for x in out:
@@ -1921,6 +1931,215 @@ def r_hotel_delete(ctx, p):
     return {"ok": True, "deleted": doc["name"]}
 
 
+# ---------- hotels in one Excel sheet (company-workbench-hotels-v2) ----------
+# 「酒店资源这个我可以直接上传 … 需要一个合适的上传格式」: an admin downloads 酒店资料录入表.xlsx (the hotels there already,
+# a sheet 酒店 a row a hotel, a sheet 宴会厅 a row a hall, a sheet 填写说明), fills it in Excel / WPS / Numbers, uploads it:
+# first a preview (new, changed, the same; what could not be read), then the import. Hotels by their name, halls by the
+# hall's name in that hotel; a cell left empty changes nothing, nothing is deleted. Photos stay on the page.
+
+HOTEL_HEAD = [("title", "酒店名称 *", 22), ("area", "区域", 10), ("address", "地址", 28), ("coop", "合作情况", 10), ("kinds", "场地类型", 20),
+              ("contact", "对接人", 10), ("contact_phone", "对接电话", 15), ("price_note", "场地费用", 22), ("note", "说明", 30)]
+HALL_HEAD = [("title", "酒店名称 *", 22), ("hall", "厅名 *", 14), ("length", "长（米）", 9), ("width", "宽（米）", 9), ("height", "层高（米）", 10),
+             ("area", "面积（㎡）", 10), ("tables_min", "最少桌", 8), ("tables_max", "最多桌", 8), ("shape", "柱子 / 形状", 16), ("note", "说明", 30)]
+HEAD_WORDS = {
+    "酒店名称": ("hotel", "title"), "酒店名": ("hotel", "title"), "酒店": ("hotel", "title"), "名称": ("hotel", "title"),
+    "区域": ("hotel", "area"), "地区": ("hotel", "area"), "地址": ("hotel", "address"), "合作情况": ("hotel", "coop"), "合作": ("hotel", "coop"),
+    "场地类型": ("hotel", "kinds"), "类型": ("hotel", "kinds"), "对接人": ("hotel", "contact"), "联系人": ("hotel", "contact"),
+    "对接电话": ("hotel", "contact_phone"), "联系电话": ("hotel", "contact_phone"), "电话": ("hotel", "contact_phone"),
+    "场地费用": ("hotel", "price_note"), "费用": ("hotel", "price_note"), "价格": ("hotel", "price_note"),
+    "厅名": ("hall", "hall"), "宴会厅": ("hall", "hall"), "厅": ("hall", "hall"), "宴会厅名称": ("hall", "hall"),
+    "长": ("hall", "length"), "宽": ("hall", "width"), "层高": ("hall", "height"), "高": ("hall", "height"), "面积": ("hall", "area"),
+    "最少桌": ("hall", "tables_min"), "最少桌数": ("hall", "tables_min"), "最多桌": ("hall", "tables_max"), "最多桌数": ("hall", "tables_max"),
+    "桌数": ("hall", "tables_max"), "能坐几桌": ("hall", "tables_max"), "柱子/形状": ("hall", "shape"), "柱子": ("hall", "shape"), "形状": ("hall", "shape"),
+}
+NOTE_WORDS = ("说明", "备注")
+IMPORT_MAX = 300
+
+
+def _head_word(cell: str) -> str:
+    return re.sub(r"[\s*＊]|[(（][^)）]*[)）]", "", str(cell or "")).replace("／", "/")
+
+
+def _hotel_sheets(sheets: list) -> tuple:
+    """{name: {"fields": {...}, "halls": {hall: {...}}, "rows": [where]}} and the problems, from every sheet that has a
+    酒店名称 column (a sheet of hotels, of halls, or both in one)."""
+    hotels: dict = {}
+    problems: list = []
+    for sname, rows in sheets:
+        if str(sname).strip() == "填写说明":
+            continue
+        at, cols = -1, {}
+        for i, row in enumerate(rows[:6]):
+            words = [_head_word(c) for c in row]
+            if any(HEAD_WORDS.get(w) == ("hotel", "title") for w in words):
+                at = i
+                has_hall = any(HEAD_WORDS.get(w) == ("hall", "hall") for w in words)
+                for ci, w in enumerate(words):
+                    if w in NOTE_WORDS:
+                        cols[ci] = ("hall" if has_hall else "hotel", "note")
+                    elif w in HEAD_WORDS:
+                        cols[ci] = HEAD_WORDS[w]
+                break
+        if at < 0:
+            continue
+        last = ""
+        for ri in range(at + 1, len(rows)):
+            row = rows[ri]
+            vals: dict = {}
+            for ci, key in cols.items():
+                v = str(row[ci]).strip() if ci < len(row) and row[ci] is not None else ""
+                if v:
+                    vals[key] = v
+            if not vals:
+                continue
+            where = "「%s」第 %d 行" % (sname, ri + 1)
+            title = vals.get(("hotel", "title"), "")
+            hall = vals.get(("hall", "hall"), "")
+            if not title and hall and last:
+                title = last                        # the hotel's name written once over its halls (a merged cell)
+            if not title:
+                problems.append(where + "：没写酒店名称，这一行没导")
+                continue
+            last = title
+            h = hotels.setdefault(title[:140], {"fields": {}, "halls": {}, "rows": []})
+            h["rows"].append(where)
+            for (scope, key), v in vals.items():
+                if scope == "hotel" and key != "title":
+                    h["fields"][key] = v[:2000]
+            hall_vals = {k: v for (scope, k), v in vals.items() if scope == "hall" and k != "hall"}
+            if hall_vals and not hall:
+                problems.append(where + "：写了厅的尺寸或桌数，但没写厅名，这几格没导")
+                continue
+            if not hall:
+                continue
+            one = h["halls"].setdefault(hall[:120], {"hall": hall[:120]})
+            for k, v in hall_vals.items():
+                if k in HALL_NUM or k in HALL_INT:
+                    try:
+                        one[k] = _num(v, k in HALL_INT)
+                    except Refused:
+                        label = next(x[1] for x in HALL_HEAD if x[0] == k)
+                        problems.append("%s：「%s」写的是「%s」，要写数字，这一格没导" % (where, label, v[:20]))
+                else:
+                    one[k] = v[:1000]
+    return hotels, problems
+
+
+def _num_eq(a, b) -> bool:
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return str(a or "") == str(b or "")
+
+
+def _hotel_plan(ctx, hotels: dict) -> list:
+    have = {str(r.get("title") or "").strip(): r for r in hotel_rows(ctx)}
+    plan = []
+    for title, h in hotels.items():
+        old = have.get(title.strip())
+        doc = _hotel_doc(ctx, old["name"]) if old else {}
+        fields = {k: v for k, v in h["fields"].items() if str(doc.get(k) or "").strip() != v}
+        halls = [{k: x.get(k) for k in HALL_KEYS} | {"name": x.get("name")} for x in doc.get("halls") or []]
+        by = {str(x.get("hall") or "").strip(): x for x in halls}
+        new_h = changed_h = 0
+        for name, one in h["halls"].items():
+            cur = by.get(name.strip())
+            if cur is None:
+                if one.get("tables_max") is None and one.get("tables_min") is not None:
+                    one["tables_max"] = one["tables_min"]
+                halls.append(dict(one))
+                new_h += 1
+                continue
+            diff = {k: v for k, v in one.items() if k != "hall" and not _num_eq(cur.get(k), v)}
+            if diff:
+                cur.update(diff)
+                changed_h += 1
+        action = "new" if not old else "update" if fields or new_h or changed_h else "same"
+        plan.append({"title": title, "name": (old or {}).get("name") or "", "action": action, "fields": fields, "halls": halls,
+                     "halls_new": new_h, "halls_changed": changed_h, "rows": h["rows"]})
+    return plan
+
+
+def r_hotel_template(ctx, p):
+    _hotel_admin(ctx)
+    cfg = ctx["cfg"]
+    coops = list(cfg.get("hotel_coops") or ["合作中", "可合作", "未合作"])
+    hotels = sorted(hotel_rows(ctx), key=lambda h: (str(h.get("area") or "~"), str(h.get("title") or "")))
+    h_rows = [[x[1] for x in HOTEL_HEAD]]
+    l_rows = [[x[1] for x in HALL_HEAD]]
+    for h in hotels:
+        doc = _hotel_doc(ctx, h["name"])
+        h_rows.append([doc.get(k) or "" for k, _l, _w in HOTEL_HEAD])
+        for x in doc.get("halls") or []:
+            l_rows.append([doc.get("title") or ""] + [x.get(k) if x.get(k) not in (None, 0, 0.0) or k == "hall" else "" for k, _l, _w in HALL_HEAD[1:]])
+    guide = [["怎么填"], ["一家酒店在「酒店」页填一行：酒店名称一定要写，其他不知道的空着。"],
+             ["每个厅在「宴会厅」页填一行：先写它是哪家酒店（和「酒店」页的名称一字不差），再写厅名、尺寸、能坐几桌。"],
+             ["同一家酒店的几个厅，酒店名称可以只在第一行写（下面几行空着，或合并单元格），会自动接上。"],
+             ["长、宽、层高、面积、桌数只写数字（36、8.5）；只知道一个桌数就写在「最多桌」。"],
+             ["这张表里已经有现在系统里的酒店和厅，可以直接改：再上传时按酒店名称和厅名对上，填了的格子会更新，空着的格子不改，不会删掉任何酒店或厅。"],
+             ["照片不放在表里：导入后在酒店里按「酒店外观」和每个厅点「传照片」，一次可以选多张。"],
+             ["存成 .xlsx（Excel、WPS、Numbers 都行），在「案例 → 酒店 → Excel 导入」上传，先看预览，确认后再导入。"],
+             [""], ["例子（只是样子，这一页的内容不会导入）"],
+             ["酒店名称", "厅名", "长（米）", "宽（米）", "层高（米）", "面积（㎡）", "最少桌", "最多桌", "柱子 / 形状"],
+             ["示例酒店", "一号厅", 36, 24, 9, 864, 30, 45, "无柱"], ["", "二号厅", 20, 14, 5.5, "", 10, 16, "两根柱"]]
+    data = xlsx_lite.write([
+        {"name": "酒店", "rows": h_rows, "widths": [x[2] for x in HOTEL_HEAD], "lists": {3: coops}},
+        {"name": "宴会厅", "rows": l_rows, "widths": [x[2] for x in HALL_HEAD]},
+        {"name": "填写说明", "rows": guide, "header": True, "widths": [22, 14, 9, 9, 10, 10, 8, 8, 16], "grey": [11, 12]},
+    ])
+    return {"ok": True, "filename": "酒店资料录入表.xlsx", "file": base64.b64encode(data).decode(), "hotels": len(hotels)}
+
+
+def r_hotel_import(ctx, p):
+    _hotel_admin(ctx)
+    raw = str(p.get("file") or "")
+    if raw.startswith("data:"):
+        raw = raw.split(",", 1)[-1]
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (ValueError, TypeError):
+        raise Refused("表没读出来，请重新选一次。") from None
+    if len(data) > PHOTO_MAX:
+        raise Refused("表太大了（超过 12 MB）。")
+    try:
+        sheets = xlsx_lite.read(data)
+    except xlsx_lite.XlsxError as exc:
+        raise Refused(str(exc)) from None
+    hotels, problems = _hotel_sheets(sheets)
+    if not hotels:
+        raise Refused("表里没找到酒店：要有一列「酒店名称」（用「下载录入表」下载的表最稳）。")
+    if len(hotels) > IMPORT_MAX:
+        raise Refused("一次最多导 %d 家酒店，这张表有 %d 家。" % (IMPORT_MAX, len(hotels)))
+    plan = _hotel_plan(ctx, hotels)
+    view = [{"title": x["title"], "action": x["action"], "fields": sorted(x["fields"]), "halls": len(x["halls"]),
+             "halls_new": x["halls_new"], "halls_changed": x["halls_changed"], "where": x["rows"][0]} for x in plan]
+    counts = {k: sum(1 for x in plan if x["action"] == k) for k in ("new", "update", "same")}
+    counts["halls_new"] = sum(x["halls_new"] for x in plan)
+    counts["halls_changed"] = sum(x["halls_changed"] for x in plan)
+    if p.get("dry", True):
+        return {"ok": True, "dry": True, "hotels": view, "counts": counts, "problems": problems}
+    erp = _erp(ctx)
+    done, failed = 0, []
+    for x in plan:
+        if x["action"] == "same":
+            continue
+        halls = x["halls"][:40]
+        ch = dict(x["fields"], halls=halls, halls_text=_halls_text(halls),
+                  tables_max=max([int(hl.get("tables_max") or 0) for hl in halls] or [0]), by=ctx["row"]["login"])
+        try:
+            if x["name"]:
+                erp.update(we.HOTEL_DOCTYPE, x["name"], ch)
+            else:
+                erp.insert(we.HOTEL_DOCTYPE, dict(ch, title=x["title"]))
+            done += 1
+        except we.ErpError as exc:
+            failed.append("%s：%s" % (x["title"], exc.why or exc.status))
+    with _MU:
+        _CACHE.pop((id(erp), "hotel"), None)
+    _audit(ctx, "import", "hotel", "-", ["%d" % done] + [k for k, v in counts.items() if v])
+    return {"ok": True, "dry": False, "done": done, "failed": failed, "counts": counts, "problems": problems}
+
+
 def r_task_list(ctx, p):
     try:
         got = _erp(ctx).all("Task", ["name", "subject", "status", "exp_start_date", "exp_end_date", "priority", "modified"], order_by="modified desc")
@@ -2148,6 +2367,7 @@ ROUTES = {
     "crm_list": r_crm_list, "team": r_team,
     "hotel_list": r_hotel_list, "hotel_get": r_hotel_get, "hotel_save": r_hotel_save, "hotel_photo": r_hotel_photo,
     "hotel_photo_del": r_hotel_photo_del, "hotel_cover": r_hotel_cover, "hotel_delete": r_hotel_delete,
+    "hotel_template": r_hotel_template, "hotel_import": r_hotel_import,
     "task_list": r_task_list, "customer_list": r_customer_list, "stats": r_stats,
     "today": r_today, "cleanup": r_cleanup, "cleanup_undo": r_cleanup_undo,
 }

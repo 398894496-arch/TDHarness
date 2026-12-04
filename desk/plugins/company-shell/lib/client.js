@@ -11352,6 +11352,8 @@ window.__ModuleLoader__.load({
 			".wb-halls td { padding: 4px 4px !important; } .wb-halls input { height: 28px; border: .5px solid var(--b2); border-radius: 7px; padding: 0 6px; background: var(--base); color: var(--ink); font: inherit; font-size: 12.5px; }",
 			".wb-tidy { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; } .wb-tidy > div { display: flex; flex-direction: column; gap: 4px; }",
 			".wb-tidy img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; } .wb-tidy .a { display: flex; gap: 10px; align-items: center; font-size: 12px; }",
+			".wb-imp-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; } .wb-imp-sum { font-size: 13px; padding: 10px 12px; border-radius: 10px; background: var(--soft); }",
+			".wb-imp-bad { font-size: 12.5px; color: var(--red); padding: 8px 12px; border-radius: 10px; border: .5px solid color-mix(in srgb, var(--red) 35%, transparent); display: grid; gap: 3px; }",
 			".wb-hotel .t .wb-pill { margin-left: auto; } .wb-hotel .s { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45; }",
 		].join("\n");
 		function wbStyle2() {
@@ -12063,7 +12065,6 @@ window.__ModuleLoader__.load({
 			const [find, setFind] = React.useState("");
 			const [busy, setBusy] = React.useState("");
 			const [lose, setLose] = React.useState(null);
-			const [loseResult, setLoseResult] = React.useState("");
 			const load = function () { return wbCall(kind + "_get", { name: props.name }).then(setJ); };
 			React.useEffect(function () { load(); }, [props.name]);
 			const act = function (what, route, body, after) {
@@ -12101,18 +12102,14 @@ window.__ModuleLoader__.load({
 				} }, busy === "convert" ? "正在生成…" : "生成订单") : null,
 				kind === "opp" && r.booking ? h("button", { type: "button", className: "wb-btn", onClick: function () { if (props.go) props.go("orders", { open: r.booking }); } }, "查看订单") : null,
 				kind === "lead" && !r.opportunity && !isLost ? h("button", { type: "button", className: "wb-btn main", disabled: !!busy, onClick: function () { act("convert", "lead_convert", { name: r.name }, function () { wbToast("已生成机会"); }); } }, "生成机会") : null);
-			// company-workbench-crm-v1 (BIGDAY, 2026-12-04: 「流失的结果 比如它嫌太贵 流失的原因 … 方便我们后续再看怎么去改进」): where the customer
-			// went, and why (pick one or write it), for looking back later.
-			const loseBox = lose != null ? h("div", { className: "wb-adv", style: { flexWrap: "wrap" } }, "流失结果",
-				h("select", { className: "wb-sel", value: loseResult, "aria-label": "流失结果", onChange: function (e) { setLoseResult(e.target.value); } },
-					[h("option", { key: "", value: "" }, "选一个")].concat((cfg.lost_results || ["签了别家", "取消了", "改期", "联系不上", "其他"]).map(function (x) { return h("option", { key: x, value: x }, x); }))),
-				"原因",
-				h("input", { className: "wb-sel", style: { minWidth: 180, backgroundImage: "none" }, value: lose, list: "wb-lost-reasons", placeholder: "比如：嫌太贵", "aria-label": "流失原因", onChange: function (e) { setLose(e.target.value); } }),
-				h("datalist", { id: "wb-lost-reasons" }, (cfg.lost_reasons || []).map(function (x) { return h("option", { key: x, value: x }); })),
-				h("button", { type: "button", className: "wb-btn main", disabled: !lose.trim(), onClick: function () { act("lose", kind + "_lose", { name: r.name, reason: lose.trim(), result: loseResult }).then(function () { setLose(null); setLoseResult(""); }); } }, admin ? "确认流失" : "提交审核"),
+			// company-workbench-crm-v1 (BIGDAY, 2026-12-04: 「流失的结果 比如它嫌太贵 流失的原因 … 方便我们后续再看怎么去改进」), then
+			// (BIGDAY, 2026-12-04: 「流失的选项其实就不用写了，直接写流失原因，然后大家打字上去就好」): one box, typed, no choices.
+			const loseBox = lose != null ? h("div", { className: "wb-adv", style: { flexWrap: "wrap" } }, "流失原因",
+				h("input", { className: "wb-sel", style: { minWidth: 260, flex: "1 1 260px", backgroundImage: "none" }, value: lose, placeholder: "比如：嫌太贵，签了别家", "aria-label": "流失原因", onChange: function (e) { setLose(e.target.value); } }),
+				h("button", { type: "button", className: "wb-btn main", disabled: !lose.trim(), onClick: function () { act("lose", kind + "_lose", { name: r.name, reason: lose.trim() }).then(function () { setLose(null); }); } }, admin ? "确认流失" : "提交审核"),
 				h("button", { type: "button", className: "wb-btn", onClick: function () { setLose(null); } }, "取消")) : null;
 			const lostInfo = isLost && (r.lost_result || r.lost_reason) ? h("div", { className: "wb-infobar", style: { color: "var(--red)" } },
-				h("span", null, "流失结果：", h("b", null, r.lost_result || "—")), h("span", null, "原因：", h("b", null, r.lost_reason || "—"))) : null;
+				h("span", null, "流失原因：", h("b", null, [r.lost_result, r.lost_reason].filter(Boolean).join(" · ") || "—"))) : null;
 			const notes = (j.notes || []).filter(function (n) { return !find || (n.text + (n.who_name || "")).indexOf(find) >= 0; });
 			const addForm = adding ? h("div", { className: "wb-sec", style: { border: ".5px solid var(--b2)", borderRadius: 10, padding: 12 } },
 				h("div", { className: "wb-form", style: { gridTemplateColumns: "1fr" } }, h("label", null, "新增记录", h("textarea", { value: note, placeholder: "请输入沟通内容", onChange: function (e) { setNote(e.target.value); } }))),
@@ -12253,7 +12250,7 @@ window.__ModuleLoader__.load({
 					h("select", { className: "wb-sel", value: source, "aria-label": "来源", onChange: function (e) { setSource(e.target.value); setPage(1); } },
 						[h("option", { key: "", value: "" }, "全部来源")].concat((cfg.sources || []).map(function (s) { return h("option", { key: s, value: s }, s); }))),
 					admin ? h("select", { className: "wb-sel", value: who, "aria-label": "跟进人", onChange: function (e) { setWho(e.target.value); setPage(1); } },
-						[h("option", { key: "", value: "" }, "全部同事"), h("option", { key: "none", value: "none" }, "没人跟的")].concat(((data && data.people) || []).map(function (p) { return h("option", { key: p.login, value: p.login }, p.name + (p.off_roster ? "·不在花名册" : "") + "（" + p.open + "）"); }))) : null,
+						[h("option", { key: "", value: "" }, "全部同事"), h("option", { key: "none", value: "none" }, "没人跟的")].concat(((data && data.people) || []).map(function (p) { return h("option", { key: p.login, value: p.login }, p.name + "（" + p.open + "）"); }))) : null,
 					h("span", { className: "end" }, h("button", { type: "button", className: "wb-btn main", onClick: function () { setForm({ kind: "lead" }); } }, wbI("plus", 13), "新增客户")))),
 				h("div", { className: "wb-pending" }, h("b", null, "⊙ 待处理"),
 					h("button", { type: "button", className: stage === "new" ? "on" : "", onClick: function () { pickView("open"); setStage(stage === "new" ? "" : "new"); } }, "没人跟(", h("span", { className: "wb-num" }, String(counts["new"] || 0)), ")"),
@@ -12293,6 +12290,8 @@ window.__ModuleLoader__.load({
 					h("span", null, "在跟客户 ", h("b", { className: "wb-num" }, String(t.customers || 0))), h("span", null, "在手订单 ", h("b", { className: "wb-num" }, String(t.orders || 0))),
 					h("span", { style: t.overdue ? { color: "var(--red)" } : null }, "超期未跟 ", h("b", { className: "wb-num" }, String(t.overdue || 0))),
 					j.admin ? h("button", { type: "button", className: "wb-link", onClick: function () { go("sales", { tab: "follow", who: "none" }); } }, "没人跟的 ", h("b", { className: "wb-num" }, String(j.unassigned_n || 0)), " ›") : null,
+					ppl.some(function (p) { return p.login === "~"; }) ? h("button", { type: "button", className: "wb-link", onClick: function () { go("sales", { tab: "follow", who: "~" }); } },
+						"前同事的客户 ", h("b", { className: "wb-num" }, String((ppl.find(function (p) { return p.login === "~"; }) || {}).customers_n || 0)), " ›") : null,
 					h("span", { className: "wb-muted" }, j.admin ? "派单时看「手上一共」，分得平均一些；点一行看他手上每一" + wbL(cfg, "crm.one", "个客户") + "和每一场" : "你手上的客户和订单")),
 				h("div", { className: "wb-tbl" }, h("table", { className: "wb-team" },
 					h("thead", null, h("tr", null, cols.map(function (c) { return h("th", { key: c }, c); }))),
@@ -12301,7 +12300,8 @@ window.__ModuleLoader__.load({
 						const bar = h("span", { className: "wb-team-bar", title: p.customers_n + " " + wbL(cfg, "crm.unit", "个客户") + " + " + p.orders_n + " 场" },
 							h("i", { className: "c", style: { width: Math.round(p.customers_n * 100 / max) + "%" } }), h("i", { className: "o", style: { width: Math.round(p.orders_n * 100 / max) + "%" } }));
 						const main = h("tr", { key: p.login, className: on ? "on" : "", onClick: function () { setOpenP(on ? "" : p.login); } },
-							h("td", null, h("b", null, p.name), p.off_roster ? h("div", { className: "sub", title: "旧系统里的跟进人名字，花名册上没有这个人：在「同事」里加上他，或把他的客户分给别人" }, "不在花名册") : null),
+							h("td", null, h("b", null, p.name), p.off_roster ? h("div", { className: "sub", title: "旧系统里记的跟进人，现在不在花名册：这些客户没有在职的同事跟，点开改派给现在的同事" },
+								(p.names || []).map(function (x) { return x.name + " " + x.open; }).join(" · ") || "待改派") : null),
 							h("td", { className: "wb-num" }, String(p.customers_n)),
 							h("td", { className: "wb-num" }, String(p.by_stage.todo || 0)), h("td", { className: "wb-num" }, String(p.by_stage.doing || 0)), h("td", { className: "wb-num" }, String(p.by_stage.visited || 0)),
 							h("td", { className: "wb-num", style: p.overdue_n ? { color: "var(--red)" } : null }, String(p.overdue_n)), h("td", { className: "wb-num" }, String(p.won_month)),
@@ -12383,9 +12383,11 @@ window.__ModuleLoader__.load({
 			const [j, setJ] = React.useState(null);
 			const [open, setOpen] = React.useState(null);
 			const [form, setForm] = React.useState(null);
+			const [bulk, setBulk] = React.useState(false);
 			const [round, setRound] = React.useState(0);
 			React.useEffect(function () { const t = setTimeout(function () { setQ(qIn); }, 300); return function () { clearTimeout(t); }; }, [qIn]);
 			React.useEffect(function () { if (props.add && admin) setForm({}); }, [props.add]);
+			React.useEffect(function () { if (props.bulk && admin) setBulk(true); }, [props.bulk]);
 			React.useEffect(function () {
 				let live = true;
 				wbCall("hotel_list", { q: q, area: area, coop: coop, tables: tables }).then(function (x) { if (live) setJ(x); });
@@ -12410,11 +12412,13 @@ window.__ModuleLoader__.load({
 					h("select", { className: "wb-sel", value: coop, "aria-label": "合作情况", onChange: function (e) { setCoop(e.target.value); } }, [h("option", { key: "", value: "" }, "合作情况")].concat(((j && j.coops) || []).map(function (a) { return h("option", { key: a, value: a }, a); }))),
 					h("span", { className: "wb-search", style: { flex: "0 0 112px" } }, h("input", { value: tables, inputMode: "numeric", placeholder: "能坐几桌以上", "aria-label": "能坐几桌以上", onChange: function (e) { setTables(e.target.value.replace(/[^0-9]/g, "")); } })),
 					h("span", { className: "cnt" }, "共 ", h("b", { className: "wb-num" }, String((j && j.total) || 0)), " 家"),
+					admin ? h("button", { type: "button", className: "wb-btn", title: "很多家酒店一起录：下载录入表，填好再传上来", onClick: function () { setBulk(true); } }, "Excel 导入") : null,
 					admin ? h("button", { type: "button", className: "wb-btn main", onClick: function () { setForm({}); } }, wbI("plus", 13), "新增酒店") : null),
 				h("div", { className: "wb-scroll" }, grid),
 				open ? h(WbHotel, { cfg: cfg, name: open, close: function () { setOpen(null); }, changed: function () { setRound(function (x) { return x + 1; }); },
 					edit: admin ? function (rec) { setOpen(null); setForm(rec); } : null }) : null,
-				form ? h(WbHotelForm, { cfg: cfg, rec: form.name ? form : null, coops: (j && j.coops) || [], close: function (name) { setForm(null); if (name) { setRound(function (x) { return x + 1; }); setOpen(name); } } }) : null);
+				form ? h(WbHotelForm, { cfg: cfg, rec: form.name ? form : null, coops: (j && j.coops) || [], close: function (name) { setForm(null); if (name) { setRound(function (x) { return x + 1; }); setOpen(name); } } }) : null,
+				bulk ? h(WbHotelImport, { close: function () { setBulk(false); }, changed: function () { setRound(function (x) { return x + 1; }); } }) : null);
 		}
 		function WbHotel(props) {
 			const h = React.createElement;
@@ -12493,6 +12497,89 @@ window.__ModuleLoader__.load({
 				(j.cases || []).length ? h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "在这里做过的案例（" + j.cases.length + "）"),
 					h("div", { className: "wb-types" }, j.cases.map(function (c) { return h("span", { key: c.name, className: "wb-tag" }, c.title); }))) : null,
 				big ? h(WbViewer, { items: all.map(function (x) { return { key: x.key, src: x.src, alt: x.alt, name: r.title, w: x.width, h: x.height }; }), cur: big, pick: setBig, close: function () { setBig(null); } }) : null);
+		}
+		// company-workbench-hotels-v2: many hotels at once from one Excel sheet (BIGDAY, 2026-12-04: 「需要一个合适的上传格式」).
+		// 下载录入表 (the hotels there already) → fill in Excel / WPS / Numbers → 选填好的表: a preview first, then 导入.
+		const WB_HOTEL_WORDS = { area: "区域", address: "地址", coop: "合作情况", kinds: "场地类型", contact: "对接人", contact_phone: "对接电话", price_note: "场地费用", note: "说明" };
+		function WbHotelImport(props) {
+			const h = React.createElement;
+			const [busy, setBusy] = React.useState("");
+			const [err, setErr] = React.useState("");
+			const [file, setFile] = React.useState(null);
+			const [pre, setPre] = React.useState(null);
+			const [done, setDone] = React.useState(null);
+			const pick = React.useRef(null);
+			const download = function () {
+				setErr(""); setBusy("正在生成录入表…");
+				wbCall("hotel_template", {}).then(function (j) {
+					setBusy("");
+					if (!j.ok) { setErr(j.error || "没生成出来"); return; }
+					const bin = atob(j.file);
+					const u8 = new Uint8Array(bin.length);
+					for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+					const a = document.createElement("a");
+					a.href = URL.createObjectURL(new Blob([u8], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+					a.download = j.filename || "酒店资料录入表.xlsx";
+					document.body.appendChild(a); a.click(); a.remove();
+					wbToast("录入表下载好了" + (j.hotels ? "，里面已经有现在的 " + j.hotels + " 家酒店" : ""));
+				});
+			};
+			const choose = function (f) {
+				if (!f) return;
+				if (!/\.xlsx$/i.test(f.name || "")) { setErr("请选 .xlsx 文件（旧的 .xls 先在 Excel / WPS 里另存为 .xlsx）。"); return; }
+				setErr(""); setPre(null); setDone(null); setBusy("正在读表…");
+				const rd = new FileReader();
+				rd.onload = function () {
+					const data = String(rd.result || "").split(",")[1] || "";
+					setFile({ name: f.name, data: data });
+					wbCall("hotel_import", { file: data, dry: true }).then(function (j) { setBusy(""); if (!j.ok) { setErr(j.error || "没读出来"); return; } setPre(j); });
+				};
+				rd.onerror = function () { setBusy(""); setErr("文件没读出来，请重新选一次。"); };
+				rd.readAsDataURL(f);
+			};
+			const run = function () {
+				setErr(""); setBusy("正在导入…");
+				wbCall("hotel_import", { file: file.data, dry: false }).then(function (j) {
+					setBusy("");
+					if (!j.ok) { setErr(j.error || "没导进去"); return; }
+					setDone(j);
+					if (props.changed) props.changed();
+				});
+			};
+			const c = (pre && pre.counts) || {};
+			const todo = (c.new || 0) + (c.update || 0);
+			const act = { "new": "新增", "update": "更新", "same": "没变" };
+			return h(WbSheet, { title: "Excel 批量录入酒店", close: props.close,
+				tools: pre && !done && todo ? h("button", { type: "button", className: "wb-btn main", disabled: !!busy, onClick: run }, busy || "确认导入 " + todo + " 家") : null },
+				h("div", { className: "wb-infobar" }, "① 下载录入表（里面已经有现在的酒店，可以直接改）→ ② 在 Excel / WPS / Numbers 里填：「酒店」页一行一家，「宴会厅」页一行一个厅 → ③ 选填好的表，先看预览，没问题再导入。按酒店名称和厅名对上，空着的格子不改，不会删任何东西；照片导入后在酒店里按外观和每个厅传。"),
+				err ? h("div", { className: "wb-err", style: { margin: 0 } }, err) : null,
+				h("div", { className: "wb-imp-acts" },
+					h("button", { type: "button", className: "wb-btn", disabled: !!busy, onClick: download }, wbI("exp", 13), "下载录入表"),
+					h("button", { type: "button", className: "wb-btn main", disabled: !!busy, onClick: function () { if (pick.current) pick.current.click(); } }, wbI("upload", 13), file ? "换一张表" : "选填好的表"),
+					file ? h("span", { className: "wb-muted" }, file.name) : null,
+					busy ? h("span", { className: "wb-muted" }, busy) : null,
+					h("input", { ref: pick, type: "file", accept: ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", style: { display: "none" }, "aria-label": "选择录入表",
+						onChange: function (e) { const f = e.target.files && e.target.files[0]; e.target.value = ""; choose(f); } })),
+				done ? h("div", { className: "wb-imp-sum" }, h("b", null, "导入好了：" + done.done + " 家"),
+					(done.failed || []).length ? h("div", { className: "wb-err", style: { margin: "6px 0 0" } }, "没导进去的：" + done.failed.join("；")) : null,
+					h("div", { className: "wb-muted" }, "接下来在每家酒店里按「酒店外观」和各个厅传照片。"),
+					h("button", { type: "button", className: "wb-btn", style: { marginTop: 8 }, onClick: props.close }, "完成")) : null,
+				pre && !done ? h("div", { className: "wb-imp-sum" },
+					h("b", null, "新增 " + (c.new || 0) + " 家、更新 " + (c.update || 0) + " 家、没变 " + (c.same || 0) + " 家"),
+					h("span", { className: "wb-muted" }, "；新加 " + (c.halls_new || 0) + " 个厅、改了 " + (c.halls_changed || 0) + " 个厅"),
+					!todo ? h("div", { className: "wb-muted" }, "表里的内容和系统里的一样，没有要导入的。") : null) : null,
+				pre && !done && (pre.problems || []).length ? h("div", { className: "wb-imp-bad" }, h("b", null, "有 " + pre.problems.length + " 处没读懂（这些格子不会导入，改好可以再传一次）："),
+					pre.problems.slice(0, 50).map(function (x, i) { return h("div", { key: i }, x); }), pre.problems.length > 50 ? h("div", null, "……还有 " + (pre.problems.length - 50) + " 处") : null) : null,
+				pre && !done ? h("div", { className: "wb-tbl", style: { maxHeight: "none" } }, h("table", null,
+					h("thead", null, h("tr", null, ["酒店", "怎么处理", "厅", "改了什么"].map(function (x) { return h("th", { key: x }, x); }))),
+					h("tbody", null, (pre.hotels || []).map(function (x) {
+						const what = x.fields.map(function (k) { return WB_HOTEL_WORDS[k] || k; }).concat(x.halls_new ? ["新加 " + x.halls_new + " 个厅"] : [], x.halls_changed ? ["改了 " + x.halls_changed + " 个厅"] : []);
+						return h("tr", { key: x.title },
+							h("td", null, h("div", { style: { fontWeight: 500 } }, x.title), h("div", { className: "sub" }, x.where)),
+							h("td", null, h("span", { className: "wb-pill" + (x.action === "same" ? " grey" : "") }, act[x.action] || x.action)),
+							h("td", { className: "wb-num" }, String(x.halls)),
+							h("td", null, what.length ? what.join("、") : h("span", { className: "wb-emptyc" }, "—")));
+					})))) : null);
 		}
 		function WbHotelForm(props) {
 			const h = React.createElement;
@@ -13427,6 +13514,7 @@ window.__ModuleLoader__.load({
 			// down; 我的收藏 and 排序 are the server's, so they cover all of them, not the pages loaded.
 			const [facets, setFacets] = React.useState(null); // company-workbench-cases-v3: the filters' values, the server's (dicts + the cases')
 			const [hotelAdd, setHotelAdd] = React.useState(0); // the rail's 上传 on 酒店: a new hotel
+			const [hotelBulk, setHotelBulk] = React.useState(0); // the rail's 批量 on 酒店: the Excel import
 			const ask = function (page) { return wbCall("case_list", { kind: kind, tag: tag, color: color, q: q, size: 50, page: page, order: oldest ? "old" : "new", names: favOnly ? favs : undefined }); };
 			React.useEffect(function () { if (!cfg || !cfg.erp) return undefined; let live = true; more.current = false; ask(1).then(function (x) { if (live) { setJ(x); if (x && x.facets) setFacets(x.facets); } }); return function () { live = false; }; }, [cfg, kind, tag, color, q, round, oldest, favOnly, favOnly ? favs.join("|") : ""]);
 			const loadMore = function () {
@@ -13467,7 +13555,7 @@ window.__ModuleLoader__.load({
 				h("div", { className: "wb-scroll", onScroll: function (e) { const g = e.currentTarget; if (g.scrollTop + g.clientHeight > g.scrollHeight - 600) loadMore(); } }, grid,
 					j && j.ok && rows.length < j.total ? h("div", { className: "wb-muted", style: { textAlign: "center", fontSize: 12, padding: "4px 0 16px" } }, "已显示 " + rows.length + " / " + j.total + " 个，往下滚接着加载") : null))
 				// company-workbench-hotels-v1: 酒店 is the hotels' own records (looks, halls, tables), not showcases
-				: tab === "hotels" ? h(WbHotels, { cfg: cfg, admin: admin, add: hotelAdd })
+				: tab === "hotels" ? h(WbHotels, { cfg: cfg, admin: admin, add: hotelAdd, bulk: hotelBulk })
 					: h("div", { className: "wb-cmain" }, h(WbEmpty, { icon: "tiles", title: "还没有" + ((tabs.find(function (t) { return t.id === tab; }) || {}).label || ""), note: "旧系统前台的这一栏还没有导出。" }));
 			return h("div", { className: "wb-root", "data-company-cases": tab, "data-tdh-no-media-bar": "1" },
 				h("div", { className: "wb-stabs wb-glass", role: "tablist", style: { borderRadius: 16, borderBottom: "1px solid var(--look-glass-line)" } },
@@ -13484,7 +13572,8 @@ window.__ModuleLoader__.load({
 						h("button", { type: "button", title: "还没有资料夹" }, wbI("folder"), "资料夹"),
 						h("button", { type: "button", title: admin ? (tab === "hotels" ? "加一家酒店" : "加一个案例") : "只有管理员能上传", disabled: !admin, style: admin ? null : { opacity: .45 },
 						onClick: function () { if (!admin) return; if (tab === "hotels") setHotelAdd(Date.now()); else setForm({}); } }, wbI("upload"), "上传"),
-						h("button", { type: "button", title: "还没有可批量处理的案例", disabled: true, style: { opacity: .45 } }, wbI("stack"), "批量"),
+						tab === "hotels" && admin ? h("button", { type: "button", title: "Excel 批量录入酒店", onClick: function () { setHotelBulk(Date.now()); } }, wbI("stack"), "批量")
+							: h("button", { type: "button", title: "还没有可批量处理的案例", disabled: true, style: { opacity: .45 } }, wbI("stack"), "批量"),
 						h("button", { type: "button", className: oldest ? "on" : "", title: oldest ? "最早的在前" : "最新的在前", onClick: function () { setOldest(!oldest); } }, wbI("sort"), "排序"),
 						h("button", { type: "button", title: "没有新消息" }, wbI("msg"), "消息")))),
 				open ? h(WbCase, { cfg: cfg, name: open, close: function () { setOpen(null); }, edit: admin ? function (rec) { setOpen(null); setForm(rec); } : null }) : null,

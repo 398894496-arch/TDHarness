@@ -4,6 +4,14 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.7
+
+**酒店资料可以用 Excel 一次录很多家**
+- 案例 → 酒店 → 「Excel 导入」（或右边竖栏「批量」），管理员能用（`company-workbench-hotels-v2`）。先「下载录入表」：「酒店」页一行一家，「宴会厅」页一行一个厅（长宽、层高、面积、桌数、柱子），另有一页填写说明。表里已经有现在的酒店，可以直接改。
+- 在 Excel、WPS 或 Numbers 里填好，传上来先看预览：每家是新增、更新还是没变，哪些格子没读懂（比如数字写成了字）。确认后才导入。按酒店名称和厅名对上；空格子不改，不删任何酒店、厅或照片；同一家的几个厅只在第一行写酒店名也行。
+- 照片还是导入后在酒店里按外观和每个厅传。表格读写用的是 Python 自带的库（服务器上没有 openpyxl）。
+- 标流失去掉「流失结果」下拉和原因的候选，只留一个「流失原因」自己打字（bobi：「流失的选项其实就不用写了，直接写流失原因」）。站点配置里的 `lost_results` 不再用。
+- 按人统计只列花名册上的在职同事。旧系统里的跟进人名字（bobi：「很多是我前同事」）不再一人一行，合成最后一行「不在花名册（前同事）」，只算现在没有在职同事跟着、要改派的客户；概况里加「前同事的客户」直接跳过去改派。
 ## 2026.12.04.6
 
 **见客转写改用阿里云百炼**（`company-meet-asr-v1`）

@@ -156,10 +156,17 @@ try {
 	await boss.until(() => boss.all(".wb-crm tbody tr").length === 5, "back to 在跟");
 	boss.all(".wb-crm tbody tr").find((tr) => tr.textContent.includes("甲&乙")).click();
 	await boss.until(() => boss.text().includes("主要信息") && boss.text().includes("群名"), "a row opens the record (群名 there)");
+	boss.click("流失/删除", ".wb-sheet button");
+	await boss.until(() => boss.all("input[aria-label=流失原因]").length === 1, "流失: the reason box");
+	assert.ok(!boss.all("select[aria-label=流失结果]").length && !boss.all("datalist").length, "流失: one box typed in, no choices (BIGDAY 12-04)");
+	boss.click("取消", ".wb-adv button");
 	boss.all(".wb-sheet-h button[aria-label=返回]")[0].click();
 	boss.click("按人统计", ".wb-stabs button");
 	await boss.until(() => boss.all(".wb-team tbody tr").length >= 4, "按人统计: a person a row");
 	assert.ok(boss.all(".wb-team thead th").map((t) => t.textContent).join("|").includes("在手订单") && boss.text().includes("没人跟的 2"), "customers and orders a person; 没人跟的");
+	const gone = boss.all(".wb-team tbody tr").filter((tr) => tr.textContent.includes("不在花名册"));
+	assert.ok(gone.length === 1 && gone[0].textContent.includes("旧同事 1") && boss.text().includes("前同事的客户 1"),
+		"the older system's names are one line (前同事), its customers the ones to give to someone");
 	boss.all(".wb-team tbody tr").find((tr) => tr.textContent.startsWith("阿美")).click();
 	await boss.until(() => boss.all(".wb-team-sub").length === 1 && boss.all(".wb-team-sub .it").some((b) => b.textContent.includes("甲&乙")), "amy's whole list");
 	boss.click("在客户跟进里看", ".wb-team-sub button");
@@ -296,7 +303,16 @@ try {
 	await nb.until(() => nb.all(".wb-hotel").length === 2, "the admin's hotels");
 	nb.click("新增酒店");
 	await nb.until(() => nb.all(".wb-halls input").length >= 5 && nb.text().includes("能坐几桌"), "新增酒店: the hotel and a table of its halls");
-	console.log("ok   酒店: halls and tables on the cards, a hotel's photos by hall, its showcases; 新增酒店 for an admin");
+	nb.all(".wb-sheet-h button[aria-label=返回]").slice(-1)[0].click();
+	// company-workbench-hotels-v2: many at once from Excel (the toolbar, and the rail's 批量 on 酒店)
+	nb.click("Excel 导入", ".wb-ctool button");
+	await nb.until(() => nb.text().includes("Excel 批量录入酒店") && nb.all("input[type=file][accept^='.xlsx']").length === 1 && nb.text().includes("下载录入表"), "Excel 导入: 下载录入表, 选填好的表");
+	nb.all(".wb-sheet-h button[aria-label=返回]").slice(-1)[0].click();
+	await nb.until(() => !nb.text().includes("Excel 批量录入酒店"), "it closes");
+	nb.all(".wb-crail button").find((b) => b.textContent.includes("批量")).click();
+	await nb.until(() => nb.text().includes("Excel 批量录入酒店"), "the rail's 批量 opens it too");
+	assert.ok(!cases.all(".wb-ctool button").some((b) => b.textContent.includes("Excel")) && cases.all(".wb-crail button[disabled]").some((b) => b.textContent.includes("批量")), "not for an employee");
+	console.log("ok   酒店: halls and tables on the cards, a hotel's photos by hall, its showcases; 新增酒店 and Excel 导入 for an admin");
 } finally {
 	for (const p of pages) p.close();
 	site.stdin.end();

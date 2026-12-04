@@ -17,7 +17,7 @@ whenToUse: 工作台, 客资, 机会, 销售机会, 客户, 新客户, 来了个
 | route | body | 返回 |
 |---|---|---|
 | `/team` | `{}`，可加 `{"days": 7}` | **按人统计**：`people` 每人一项——`name`、`customers_n` 在跟几台客、`customers`（每一台：`customer`、`stage_name` 到哪一步、`next_contact`、`overdue`、`event_date`、`venue`、`group_name` 群名）、`orders_n` 在手几场订单、`orders`（每一场：`date`、`title`、`stage_name`、`roles`）、`updated_n` 和 `updated`（近 `days` 天他改过的订单：`title`、`changes` 改了几处、`last_at`、`last_what`）、`overdue_n` 超期几台、`won_month` 本月签单；`unassigned` 没人跟的客户；`totals` 总数。管理员看全部同事，别人只看到自己 |
-| `/crm_list` | `{"view": "open"}`，可加 `"stage"`、`"who"`（管理员：同事的 login，`"none"` 是没人跟的）、`"q"`、`"overdue": true`、`"all": true` | **客户跟进总表**：客资和机会合成一张表，一台客一行（`kind` 是 `lead` 或 `opp`、`name`、`customer`、`stage_name` 到哪一步：待分配 / 待跟进 / 跟进中 / 已到店 / 已签单 / 流失、`followers_names`、`group_name`、`last_note` 最近跟进内容、`last_by` 谁写的、`next_contact`、`lost_result` / `lost_reason`）；`counts` 各步几台。`view` 还可以是 `won` / `lost` / `all` |
+| `/crm_list` | `{"view": "open"}`，可加 `"stage"`、`"who"`（管理员：同事的 login，`"none"` 是没人跟的）、`"q"`、`"overdue": true`、`"all": true` | **客户跟进总表**：客资和机会合成一张表，一台客一行（`kind` 是 `lead` 或 `opp`、`name`、`customer`、`stage_name` 到哪一步：待分配 / 待跟进 / 跟进中 / 已到店 / 已签单 / 流失、`followers_names`、`group_name`、`last_note` 最近跟进内容、`last_by` 谁写的、`next_contact`、`lost_reason` 流失原因）；`counts` 各步几台。`view` 还可以是 `won` / `lost` / `all` |
 | `/today` | `{}` | 他今天要跟进的客资和机会（`items`：`kind` 是 `lead` 或 `opp`、`name`、`title`、`due` 下次跟进时间、`late_days` 已过几天、`contacts` 已跟进几次）；管理员另有 `new`（没人跟的）和 `stalled`（建了两周还没签的机会） |
 | `/opp_list` | `{"q": "名字或电话里的字"}`，也可以 `{"preset": "open"}` | 机会列表（`rows`），`total` 条数，`presets` 各个预设筛选的条数 |
 | `/lead_list` | 同上 | 客资列表 |
@@ -39,7 +39,7 @@ whenToUse: 工作台, 客资, 机会, 销售机会, 客户, 新客户, 来了个
 | `/opp_follow` / `/lead_follow` | `{"name": "…", "note": "这次沟通了什么", "types": ["…"], "next_contact": "YYYY-MM-DD HH:MM", "visited": true}` | 记一次沟通。`types` 用 `/config` 的 `note_types`；`visited` 只对机会，表示这次到店了。**不写 `next_contact` 就按节奏自动排**（第一次之后 2 天、第二次之后 3 天、之后每周），用户说了下次哪天就写上 |
 | `/opp_save` | `{"fields": {…}}` 新建；`{"name": "…", "fields": {…}}` 修改 | 字段：`customer`、`phone`、`event_date`（YYYY-MM-DD）、`slot`、`venue`、`hall`、`kind`、`source`、`source_note`、`budget`、`groom`、`groom_phone`、`bride`、`bride_phone`、`planner`、`tables`、`note`、`group_name`（这台客的微信群备注名）、`next_contact`、`visit_at`（计划到店时间）。员工新建的，跟进人就是他自己；管理员才能写 `followers`、`receptionist`、`state` |
 | `/lead_save` | 同上，字段：`customer`、`phone`、`kind`、`source`、`source_note`（来源说明）、`group_name`、`note`、`budget` | 新建或修改客资 |
-| `/opp_lose` / `/lead_lose` | `{"name": "…", "result": "签了别家", "reason": "嫌贵"}` | 标流失：`result` 是流失结果（用 `/config` 的 `lost_results`），`reason` 是原因（`lost_reasons` 或用户的原话，比如「嫌贵」）。员工标的先进「流失待审核」，管理员确认才算 |
+| `/opp_lose` / `/lead_lose` | `{"name": "…", "reason": "嫌贵，签了别家"}` | 标流失：`reason` 写用户的原话（为什么没成、去了哪家），不用套选项。员工标的先进「流失待审核」，管理员确认才算 |
 | `/lead_convert` | `{"name": "…"}` | 客资生成机会 |
 | `/opp_convert` | `{"name": "…"}` | 机会生成订单（订单就是档期里的场次，要先有日期）。**先问用户确认** |
 

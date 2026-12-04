@@ -31,6 +31,7 @@ Ends with WORKBENCH_PROVE_OK=1.
 """
 from __future__ import annotations
 
+import base64
 import csv
 import importlib.util
 import io
@@ -509,8 +510,8 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     wa._CACHE.clear()
     leads, opps = wa.rows({"erp": erp_}, "lead"), wa.rows({"erp": erp_}, "opp")
     st, c = call(rt, company, people, "boss", "config")
-    check(c.get("lost_results", [""])[0] == "签了别家" and c.get("hotel_coops") and c["sales_tabs"][0]["id"] == "follow" and c["sales_tabs"][1]["id"] == "team",
-          "config: 流失结果's choices, the hotels' 合作情况, 客户跟进 and 按人统计 first")
+    check("lost_results" not in c and c.get("hotel_coops") and c["sales_tabs"][0]["id"] == "follow" and c["sales_tabs"][1]["id"] == "team",
+          "config: no 流失结果 choices (BIGDAY 12-04: just the reason, typed), the hotels' 合作情况, 客户跟进 and 按人统计 first")
     # one table
     st, al = call(rt, company, people, "boss", "crm_list", {"view": "all", "all": True})
     made = {r["name"] for r in leads if r.get("opportunity")}
@@ -573,16 +574,19 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     ppl = {p["login"]: p for p in tm.get("people") or []}
     check(st == 200 and tm["admin"] and set(ppl) >= {"boss", "amy", "bob", "cat"} and tm["totals"]["customers"] == crm_all["total"],
           "按人统计: every person on the roster; the totals are 客户跟进's")
-    full = all(p["customers_n"] == len(p["customers"]) == sum(1 for x in crm_all["rows"] if (p["login"][1:] in x["followers_text"] if p["off_roster"] else p["login"] in x["followers"]))
+    full = all(p["customers_n"] == len(p["customers"]) == sum(1 for x in crm_all["rows"] if ((not x["followers"] and x["followers_text"]) if p["off_roster"] else p["login"] in x["followers"]))
                and p["orders_n"] == len(p["orders"]) and sum(p["by_stage"].values()) == p["customers_n"] for p in ppl.values())
     check(full, "each person's whole list: every customer they follow, every order they are on (none left out)")
-    old = ppl.get("~旧同事") or {}
+    old = ppl.get("~") or {}
     check(old.get("off_roster") and old["customers_n"] >= 1 and [p["off_roster"] for p in tm["people"]] == sorted(p["off_roster"] for p in tm["people"])
-          and any(p["login"] == "~旧同事" for p in al["people"]),
-          "a name the old system had and the roster has not (旧同事) is a line of its own, after the roster's people, and in the 跟进人 filter")
-    st, wo = call(rt, company, people, "boss", "crm_list", {"view": "open", "all": True, "who": "~旧同事"})
-    check(wo["total"] == old["customers_n"] and all("旧同事" in x["followers_text"] for x in wo["rows"])
-          and not any(x["followers_text"] for x in wn["rows"]), "客户跟进 by that name; 没人跟的 are not theirs")
+          and sum(1 for p in tm["people"] if p["off_roster"]) == 1 and any(x["name"] == "旧同事" for x in old["names"])
+          and not any(p["login"].startswith("~") and p["login"] != "~" for p in tm["people"]),
+          "BIGDAY 12-04 (前同事): the roster's people a line each; the older system's names one line after them, its customers the ones nobody on the roster follows")
+    st, al2 = call(rt, company, people, "boss", "crm_list", {"view": "all", "all": True})
+    st, wo = call(rt, company, people, "boss", "crm_list", {"view": "open", "all": True, "who": "~"})
+    check(wo["total"] == old["customers_n"] and all(not x["followers"] and x["followers_text"] for x in wo["rows"])
+          and [p["login"] for p in al2["people"] if p.get("off_roster")] == ["~"] and not any(x["followers_text"] for x in wn["rows"]),
+          "客户跟进: one 跟进人 choice for them (to give to someone); 没人跟的 are not theirs")
     ol = call(rt, company, people, "boss", "order_list", {"q": "新客"})[1]["rows"][0]
     bob = ppl["bob"]
     check(any(o["id"] == ol["id"] and o["stage_name"] for o in bob["orders"]) and any(o["id"] == ol["id"] and o["changes"] >= 3 for o in bob["updated"])
@@ -597,12 +601,12 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     # the older system's names: an admin who reassigns on the page sets the whole list (the name off the roster goes);
     # the aliases file and a second import move a name to its login, so a customer counts once
     o2 = next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O2")
-    before = ppl["~旧同事"]["customers_n"]
+    before = ppl["~"]["customers_n"]
     st, ra = call(rt, company, people, "boss", "opp_save", {"name": o2["name"], "fields": {"followers": "boss", "venue": o2.get("venue") or ""}})
     st2, t2 = call(rt, company, people, "boss", "team")
     p2 = {p["login"]: p for p in t2["people"]}
     check(st == 200 and not ra["record"].get("followers_text") and ra["record"]["followers_names"] == "老板"
-          and p2["~旧同事"]["customers_n"] == before - 1 and any(c["name"] == o2["name"] for c in p2["boss"]["customers"]),
+          and (p2.get("~") or {}).get("customers_n", 0) == before - 1 and any(c["name"] == o2["name"] for c in p2["boss"]["customers"]),
           "an admin reassigns on the page: the old name goes with it (counted under the new person only)")
     st, same = call(rt, company, people, "boss", "opp_save", {"name": next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O1")["name"],
                                                              "fields": {"followers": "amy", "budget": "6w"}})
@@ -615,7 +619,7 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     st3, t3 = call(rt, company, people, "boss", "team")
     p3 = {p["login"]: p for p in t3["people"]}
     check(rc == 0 and wa._logins(o1.get("followers")) == ["amy", "bob"] and not o1.get("followers_text")
-          and wa._logins(o2.get("followers")) == ["boss"] and not o2.get("followers_text") and "~旧同事" not in p3
+          and wa._logins(o2.get("followers")) == ["boss"] and not o2.get("followers_text") and "~" not in p3
           and any(c["name"] == o1["name"] for c in p3["bob"]["customers"]),
           "an aliases file and a second import: the name goes to its login beside who was there, once; a reassigned one stays reassigned")
     (rt / "workbench-aliases.json").unlink()
@@ -675,6 +679,81 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     check(st == 403 and st2 == 200 and st3 == 404, "only an admin deletes a hotel")
     audit = (rt / wa.AUDIT_NAME).read_text(encoding="utf-8")
     check('"hotel"' in audit and "13700000001" not in audit and "020-0000" not in audit, "the audit has the hotels' changes, never a phone")
+
+
+def prove_hotel_excel(rt: Path, company: Path, people: dict) -> None:
+    """company-workbench-hotels-v2: 酒店资料录入表.xlsx (the hotels there already), filled in elsewhere, a preview, then the
+    import: hotels by name, halls by name in their hotel, empty cells change nothing, nothing deleted; read with the standard
+    library alone (xlsx_lite), what other programs save included (shared strings, inline and rich text)."""
+    import zipfile
+    import xlsx_lite as xl
+    st, a = call(rt, company, people, "boss", "hotel_save", {"fields": {"title": "甲酒店", "area": "东区", "contact": "王经理"},
+                                                             "halls": [{"hall": "金厅", "length": 30, "width": 20, "tables_max": 30}, {"hall": "银厅", "tables_max": 12}]})
+    an = a["record"]["name"]
+    call(rt, company, people, "boss", "hotel_photo", {"name": an, "file": b64(JPEG), "filename": "a.jpg"})
+    st, t = call(rt, company, people, "boss", "hotel_template")
+    data = base64.b64decode(t.get("file") or "")
+    sheets = dict(xl.read(data)) if st == 200 else {}
+    raw = zipfile.ZipFile(io.BytesIO(data)).read("xl/worksheets/sheet1.xml").decode() if data else ""
+    check(st == 200 and t["filename"].endswith(".xlsx") and list(sheets) == ["酒店", "宴会厅", "填写说明"]
+          and sheets["酒店"][0][0] == "酒店名称 *" and sheets["宴会厅"][0][:3] == ["酒店名称 *", "厅名 *", "长（米）"]
+          and any(r[:2] == ["甲酒店", "东区"] for r in sheets["酒店"]) and any(r[:3] == ["甲酒店", "金厅", "30"] for r in sheets["宴会厅"])
+          and "dataValidation" in raw and "合作中" in raw and 'state="frozen"' in raw,
+          "录入表: three sheets, the hotels and halls there already, a drop-down for 合作情况, the header row frozen")
+    st1, _x = call(rt, company, people, "cat", "hotel_template")
+    st2, _y = call(rt, company, people, "cat", "hotel_import", {"file": t.get("file")})
+    check(st1 == 403 and st2 == 403, "an employee neither downloads nor imports")
+    filled = xl.write([
+        {"name": "酒店", "rows": [["酒店名称 *", "区域", "合作情况", "对接人"], ["甲酒店", "南区", "", ""], ["乙酒店", "西区", "可合作", "李"], ["", "北区"]]},
+        {"name": "宴会厅", "rows": [["酒店名称 *", "厅名 *", "长（米）", "宽（米）", "最少桌", "最多桌", "说明"],
+                                  ["甲酒店", "金厅", "", "", "", 35, ""], ["", "新厅", 18, 12, 8, 12, "无柱"],
+                                  ["乙酒店", "大厅", "四十", 25, "", 50, ""], ["乙酒店", "", 10, "", "", "", ""]]},
+        {"name": "填写说明", "rows": [["酒店名称", "厅名"], ["示例酒店", "一号厅"]]}])
+    before = call(rt, company, people, "boss", "hotel_list")[1]["all"]
+    st, pre = call(rt, company, people, "boss", "hotel_import", {"file": b64(filled), "dry": True})
+    hs = {x["title"]: x for x in pre.get("hotels") or []}
+    check(st == 200 and pre["dry"] and pre["counts"]["new"] == 1 and pre["counts"]["update"] == 1 and set(hs) == {"甲酒店", "乙酒店"}
+          and hs["甲酒店"]["fields"] == ["area"] and hs["甲酒店"]["halls_new"] == 1 and hs["甲酒店"]["halls_changed"] == 1
+          and len(pre["problems"]) == 3 and any("四十" in x for x in pre["problems"]) and any("没写酒店名称" in x for x in pre["problems"])
+          and call(rt, company, people, "boss", "hotel_list")[1]["all"] == before,
+          "the preview: one new, one changed (区域, a new hall, a hall's tables), what was not read listed; nothing written yet")
+    st, run = call(rt, company, people, "boss", "hotel_import", {"file": b64(filled), "dry": False})
+    lst = call(rt, company, people, "boss", "hotel_list")[1]
+    a2 = call(rt, company, people, "boss", "hotel_get", {"name": an})[1]
+    b2n = next(x["name"] for x in lst["rows"] if x["title"] == "乙酒店")
+    b2 = call(rt, company, people, "boss", "hotel_get", {"name": b2n})[1]
+    halls = {x["hall"]: x for x in a2["halls"]}
+    check(st == 200 and run["done"] == 2 and not run["failed"] and lst["all"] == before + 1
+          and a2["record"]["area"] == "南区" and a2["record"]["contact"] == "王经理" and set(halls) == {"金厅", "银厅", "新厅"}
+          and halls["金厅"]["tables_max"] == 35 and halls["金厅"]["length"] == 30 and halls["新厅"]["tables_min"] == 8 and halls["新厅"]["note"] == "无柱"
+          and len(a2["photos"]) == 1 and a2["record"]["tables_max"] == 35 and "新厅 8-12 桌" in a2["record"]["halls_text"],
+          "imported: 区域 changed, an empty cell kept (对接人), a hall's tables changed (its size kept), a hall added, none deleted, the photos kept")
+    check(b2["record"]["coop"] == "可合作" and [x["hall"] for x in b2["halls"]] == ["大厅"] and b2["halls"][0]["length"] is None
+          and b2["halls"][0]["width"] == 25.0 and b2["record"]["tables_max"] == 50, "a new hotel with its hall (the cell that was not a number left empty)")
+    st, again = call(rt, company, people, "boss", "hotel_import", {"file": b64(filled), "dry": True})
+    check(again["counts"]["new"] == 0 and again["counts"]["update"] == 0 and again["counts"]["same"] == 2, "the same sheet again: nothing to change")
+    # what Excel / WPS / Numbers save: shared strings (rich text, phonetic guides), inline strings, cells skipped, no row numbers
+    other = io.BytesIO()
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    with zipfile.ZipFile(other, "w") as z:
+        z.writestr("xl/workbook.xml", '<workbook %s xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+                   '<sheet name="Sheet1" sheetId="1" r:id="rId9"/></sheets></workbook>' % ns)
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId9" Type="x" Target="/xl/worksheets/data.xml"/></Relationships>')
+        z.writestr("xl/sharedStrings.xml", '<sst %s><si><t>酒店名称</t></si><si><r><t>丙</t></r><r><rPr><b/></rPr><t>酒店</t></r><rPh><t>ピン</t></rPh></si>'
+                   '<si><t>厅名</t></si><si><t>最多桌</t></si></sst>' % ns)
+        z.writestr("xl/worksheets/data.xml", '<worksheet %s><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>'
+                   '<row r="3"><c r="A3" t="s"><v>1</v></c><c r="B3" t="inlineStr"><is><t>主厅</t></is></c><c r="D3"><v>40.0</v></c></row></sheetData></worksheet>' % ns)
+    rd = xl.read(other.getvalue())
+    check(rd == [("Sheet1", [["酒店名称", "厅名", "", "最多桌"], [], ["丙酒店", "主厅", "", "40"]])], "another program's .xlsx is read (rich text, inline text, gaps): %s" % (rd,))
+    st, pre2 = call(rt, company, people, "boss", "hotel_import", {"file": b64(other.getvalue())})
+    check(st == 200 and pre2["counts"]["new"] == 1 and pre2["hotels"][0]["title"] == "丙酒店" and pre2["hotels"][0]["halls_new"] == 1,
+          "one sheet with the hotel and its halls together is understood too")
+    st, bad = call(rt, company, people, "boss", "hotel_import", {"file": b64(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 old xls")})
+    st2, none = call(rt, company, people, "boss", "hotel_import", {"file": b64(xl.write([{"name": "x", "rows": [["名字", "电话"], ["a", "1"]]}]))})
+    check(st == 400 and ".xlsx" in bad.get("error", "") and st2 == 400 and "酒店名称" in none.get("error", ""), "an old .xls and a sheet with no 酒店名称 are refused with what to do")
+    for n in (an, b2n):
+        call(rt, company, people, "boss", "hotel_delete", {"name": n})
 
 
 class Site:
@@ -802,6 +881,7 @@ def main() -> None:
         rt, company, people, _src = prove_module(root, erp)
         prove_routes(rt, company, people)
         prove_crm(rt, company, people, _src)
+        prove_hotel_excel(rt, company, people)
         prove_service(root, rt)
         prove_files()
     finally:
