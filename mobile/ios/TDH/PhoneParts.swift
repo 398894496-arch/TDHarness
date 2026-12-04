@@ -35,6 +35,41 @@ extension Color {
     static let ground = day((0.97, 0.97, 0.99, 1), night: (0.08, 0.09, 0.12, 1))
 }
 
+/// company-phone-plain-blur-v1: the system's blur with nothing of its own laid over it. A material is a blur plus a
+/// grey wash plus a saturation boost; here only the blur is kept, so the page shows through in its own colour and
+/// whatever scrolls under it is softened out of the way of the words on top.
+struct PlainBlur: UIViewRepresentable {
+    func makeUIView(context: Context) -> BlurOnly { BlurOnly() }
+    func updateUIView(_ v: BlurOnly, context: Context) { v.strip() }
+
+    final class BlurOnly: UIVisualEffectView {
+        init() {
+            super.init(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        // The system lays its washes back whenever it rebuilds the effect (day/night, a move to a window).
+        override func layoutSubviews() { super.layoutSubviews(); strip() }
+        override func didMoveToWindow() { super.didMoveToWindow(); strip() }
+        override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+            super.traitCollectionDidChange(previous)
+            DispatchQueue.main.async { [weak self] in self?.strip() }
+        }
+        /// The first layer under the view is the backdrop that carries the filters; the views after it are the washes.
+        func strip() {
+            for (i, sub) in subviews.enumerated() {
+                if i == 0 {
+                    guard let all = sub.layer.filters, all.count > 1 else { continue }
+                    let blur = all.filter { (($0 as? NSObject)?.value(forKey: "name") as? String) == "gaussianBlur" }
+                    if !blur.isEmpty { sub.layer.filters = blur }
+                } else if sub.alpha != 0 {
+                    sub.alpha = 0
+                }
+            }
+        }
+    }
+}
+
 extension View {
     /// A control on glass: iOS 26's Liquid Glass where there is one, else a frosted pane with a bright rim.
     /// clear (company-phone-clear-glass-v1; the user, 2026-12-04: 「说话的那个胶囊要是透明毛玻璃 不要灰色底很丑」): the see-through
@@ -61,10 +96,12 @@ extension View {
     /// company-phone-clear-glass-v1 (the user, 2026-12-04: 「说话的那个胶囊要是透明毛玻璃 不要灰色底很丑」): frosted and see-through,
     /// no grey fill — the blur of what is under it, a thin bright edge, a soft shadow.
     func seeThrough<S: InsettableShape>(_ shape: S) -> some View {
-        // The material's own fill is grey at night (the user: 「还是灰色底啊」): only a trace of it for the blur, the rest
-        // is the page itself under a thin bright edge.
-        self.background(.ultraThinMaterial.opacity(0.18), in: shape)
-            .background(Color.white.opacity(0.025), in: shape)
+        // The material's own fill is grey at night (the user: 「还是灰色底啊」), and thinning it out with opacity thins
+        // its blur out with it (the user, 2026-12-05: 「为什么这么透明 根本没有模糊 看不清」 — the answer's words ran
+        // straight through what was being typed). So: the blur alone (PlainBlur, no wash of its own), a trace of the
+        // page's own ground over it so words under it sink back, and the thin bright edge.
+        self.background(Color.ground.opacity(0.32), in: shape)
+            .background(PlainBlur().clipShape(shape))
             .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
     }
 
