@@ -62,7 +62,9 @@ function closedUdpPort() {
 }
 function run(cmd, args, env, input) {
   return new Promise((resolve) => {
-    const c = spawn(cmd, args, { env: Object.assign({}, process.env, env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const e = Object.assign({}, process.env, env);
+    for (const k of Object.keys(e)) if (e[k] === null) delete e[k]; // null: not set at all
+    const c = spawn(cmd, args, { env: e, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     c.stdout.on('data', (d) => { out += d; });
@@ -80,9 +82,10 @@ function run(cmd, args, env, input) {
   await new Promise((r) => web.on('listening', r));
   const WEB = web.address().port;
   const STATE = path.join(T, 'site-addr.json');
-  const base = { TDH_RESOLVE_SITE: SITE, TDH_TS_DNS: DNS, TDH_RESOLVE_LAN_MS: '300', TDH_RESOLVE_STATE: STATE, NODE_OPTIONS: '--require "' + RESOLVE + '"' };
+  // company-entry-only-v1: away from the office the site is the company's cloud entry (127.0.0.1 here), never Tailscale.
+  const base = { TDH_RESOLVE_SITE: SITE, TDH_ENTRY_IP: '127.0.0.1', TDH_TS_DNS: DNS, TDH_TS_IP: '100.64.0.9', TDH_RESOLVE_LAN_MS: '300', TDH_RESOLVE_STATE: STATE, NODE_OPTIONS: '--require "' + RESOLVE + '"' };
   try {
-    // 1. Preloaded: the site name reaches the server over the "tailnet" for http, fetch and the promise APIs.
+    // 1. Preloaded: the site name reaches the server through the "entry" for http, fetch and the promise APIs.
     const child = `
       const dns = require('dns'), http = require('http'), util = require('util');
       const url = 'http://${SITE}:${WEB}/';
@@ -105,39 +108,38 @@ function run(cmd, args, env, input) {
     assert.deepStrictEqual(o.promises, { address: '127.0.0.1', family: 4 }, 'dns.promises.lookup');
     assert.deepStrictEqual(o.promisify, [{ address: '127.0.0.1', family: 4 }], 'util.promisify(dns.lookup) keeps its shape');
     assert.ok(/^(127\.0\.0\.1|::1)$/.test(o.other), 'other names are untouched: ' + o.other);
-    assert.strictEqual(questions, 1, 'one DNS question for all of them (the answer is kept): ' + questions);
+    assert.strictEqual(questions, 0, 'no Tailscale resolver asked at all (a stand-in answers here and is never used): ' + questions);
     const shared = JSON.parse(fs.readFileSync(STATE, 'utf8'));
-    assert.ok(shared.addr === '127.0.0.1' && shared.how === 'tailnet' && shared.site === SITE, 'the answer is shared with the next node: ' + JSON.stringify(shared));
+    assert.ok(shared.addr === '127.0.0.1' && shared.how === 'entry' && shared.site === SITE, 'the answer is shared with the next node: ' + JSON.stringify(shared));
     const t0 = Date.now();
     const again = await run(process.execPath, ['-e', child], base);
-    assert.ok(/desk-ok/.test(again.out) && questions === 1 && Date.now() - t0 < 4000, 'a node started right after takes it from there, no lookup, no wait: ' + (Date.now() - t0) + 'ms ' + again.out);
+    assert.ok(/desk-ok/.test(again.out) && questions === 0 && Date.now() - t0 < 4000, 'a node started right after takes it from there, no lookup, no wait: ' + (Date.now() - t0) + 'ms ' + again.out);
     fs.rmSync(STATE);
 
     // 2. The CLI the shell scripts use.
     const t1 = Date.now();
     const how = await run(process.execPath, [RESOLVE, '--how'], Object.assign({}, base, { NODE_OPTIONS: '' }));
-    assert.strictEqual(how.out.trim(), '127.0.0.1 tailnet', '--how: ' + how.out + how.err);
+    assert.strictEqual(how.out.trim(), '127.0.0.1 entry', '--how: ' + how.out + how.err);
     assert.ok(Date.now() - t1 < 4000, '--how exits at once, not after the system lookup: ' + (Date.now() - t1) + 'ms');
     fs.rmSync(STATE);
     const vdir = path.join(T, 'pack');
     fs.mkdirSync(path.join(vdir, 'vendor'), { recursive: true });
     fs.copyFileSync(RESOLVE, path.join(vdir, 'mac-resolve.js'));
     fs.writeFileSync(path.join(vdir, 'vendor', 'company-tailnet.txt'), 'ip=100.64.0.9\nnode=tdharness\n');
-    const tn = await run(process.execPath, [path.join(vdir, 'mac-resolve.js'), '--tailnet'], Object.assign({}, base, { NODE_OPTIONS: '', TDH_TS_DNS: closed }));
-    assert.strictEqual(tn.out.trim(), '100.64.0.9', 'Tailscale silent: the tailnet address from vendor/: ' + tn.out + tn.err);
-    const tn2 = await run(process.execPath, [path.join(vdir, 'mac-resolve.js'), '--tailnet'], Object.assign({}, base, { NODE_OPTIONS: '' }));
-    assert.strictEqual(tn2.out.trim(), '127.0.0.1', 'Tailscale answers first: ' + tn2.out);
+    const tn = await run(process.execPath, [path.join(vdir, 'mac-resolve.js'), '--tailnet'], Object.assign({}, base, { NODE_OPTIONS: '', TDH_RESOLVE_STATE: path.join(T, 'tn.json') }));
+    assert.ok(!/100\.64\.0\.9/.test(tn.out), 'no tailnet address is ever given, even with a leftover vendor/company-tailnet.txt: ' + tn.out);
 
     // 3. Which answer wins (find, with a stand-in for the system lookup).
     process.env.TDH_RESOLVE_SITE = SITE;
     process.env.TDH_TS_DNS = DNS;
+    process.env.TDH_ENTRY_IP = '127.0.0.1';
     process.env.TDH_RESOLVE_LAN_MS = '300';
     const R = require(RESOLVE);
     const find = (lookup) => new Promise((res) => R.find(lookup, (addr, h) => res(addr + ' ' + h)));
     const lan = (ms, addr) => (h, o, cb) => setTimeout(() => (addr ? cb(null, addr, 4) : cb(Object.assign(new Error('nf'), { code: 'ENOTFOUND' }))), ms);
     assert.strictEqual(await find(lan(50, '192.168.1.80')), '192.168.1.80 lan', 'the office LAN answers in time: LAN');
-    assert.strictEqual(await find(lan(1200, '192.168.1.80')), '127.0.0.1 tailnet', 'the system lookup hangs (multicast DNS away from the office): tailnet');
-    assert.strictEqual(await find(lan(10, '')), '127.0.0.1 tailnet', 'the system lookup fails: tailnet');
+    assert.strictEqual(await find(lan(1200, '192.168.1.80')), '127.0.0.1 entry', 'the system lookup hangs (multicast DNS away from the office): the entry');
+    assert.strictEqual(await find(lan(10, '')), '127.0.0.1 entry', 'the system lookup fails: the entry');
 
     // 4. The login helper says why.
     const key = path.join(T, 'k.pem');
@@ -163,13 +165,13 @@ function run(cmd, args, env, input) {
       HOME: T, LOGIN_USER: user, LOGIN_PASS: 'pw', LOGIN_URL: 'https://' + SITE + ':' + LP + '/company/login', TOKFILE: tok,
     }, extra || {}));
     const ok = await tryLogin('ok');
-    assert.strictEqual(ok.rc, 0, 'login over the "tailnet": ' + ok.out + ok.err);
+    assert.strictEqual(ok.rc, 0, 'login through the "entry": ' + ok.out + ok.err);
     assert.strictEqual(fs.readFileSync(tok, 'utf8').trim(), 'tok-test');
     assert.strictEqual((await tryLogin('bad')).rc, 4, 'wrong password: 4');
     assert.strictEqual((await tryLogin('many')).rc, 5, 'too many tries: 5');
     assert.strictEqual((await tryLogin('odd')).rc, 6, 'the server answered something else: 6');
     fs.rmSync(STATE, { force: true });
-    const nowhere = await tryLogin('ok', { TDH_TS_DNS: closed, TDH_TS_IP: '', TDH_RESOLVE_STATE: path.join(T, 'none.json') });
+    const nowhere = await tryLogin('ok', { TDH_ENTRY_IP: '', TDH_RESOLVE_STATE: path.join(T, 'none.json') });
     assert.strictEqual(nowhere.rc, 3, 'the name not found at all: 3 (not "wrong password"): ' + nowhere.err);
     const refused = await tryLogin('ok', { LOGIN_URL: 'https://' + SITE + ':1/company/login' });
     assert.strictEqual(refused.rc, 3, 'no connection: 3: ' + refused.err);
@@ -189,8 +191,8 @@ function run(cmd, args, env, input) {
     assert.ok(Number(away[2]) < 2500, 'within the LAN wait, not after the system lookup gives up: ' + away[2] + 'ms');
     assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '203.0.113.7' }, 50, '192.168.1.80')).slice(0, 2), ['192.168.1.80', 'lan'],
       'at the office the LAN still wins over the entry');
-    assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '203.0.113.7', TDH_TS_IP: '100.64.0.9' }, 10, '')).slice(0, 2), ['100.64.0.9', 'vendor'],
-      'a company with a tailnet address of its own keeps it');
+    assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '203.0.113.7', TDH_TS_IP: '100.64.0.9', TDH_TS_DNS: DNS }, 10, '')).slice(0, 2), ['203.0.113.7', 'entry'],
+      'company-entry-only-v1: a tailnet address or a Tailscale resolver is never used: the entry');
     assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '' }, 400, '')).slice(0, 2), ['', ''],
       'a company without an entry: nothing found, as before');
     assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '203.0.113.7' }, 30, '198.18.0.5')).slice(0, 2), ['203.0.113.7', 'entry'],
@@ -199,7 +201,7 @@ function run(cmd, args, env, input) {
     fs.writeFileSync(path.join(vdir, 'vendor', 'company-entry.txt'), 'ip=203.0.113.8\n');
     fs.rmSync(path.join(vdir, 'vendor', 'company-tailnet.txt'));
     const viaFile = await run(process.execPath, [path.join(vdir, 'mac-resolve.js'), '--how'],
-      Object.assign({}, base, { NODE_OPTIONS: '', TDH_TS_DNS: closed, TDH_TS_IP: '', TDH_RESOLVE_STATE: path.join(T, 'entry.json'), TDH_RESOLVE_SITE: 'tdh-proof-none-' + crypto.randomBytes(3).toString('hex') + '.local' }));
+      Object.assign({}, base, { NODE_OPTIONS: '', TDH_ENTRY_IP: null, TDH_TS_DNS: closed, TDH_TS_IP: '', TDH_RESOLVE_STATE: path.join(T, 'entry.json'), TDH_RESOLVE_SITE: 'tdh-proof-none-' + crypto.randomBytes(3).toString('hex') + '.local' }));
     assert.strictEqual(viaFile.out.trim(), '203.0.113.8 entry', 'vendor/company-entry.txt read by --how: ' + viaFile.out + viaFile.err);
 
     // 4c. Through the entry the sign-in checks the certificate: the entry's CA (a test CA here) and the site's name.
@@ -260,7 +262,15 @@ function run(cmd, args, env, input) {
     const tr = fs.readFileSync(path.join(MAC, 'tree-restore.sh'), 'utf8');
     assert.ok(/curl --resolve "\{\{TDH_HOST\}\}:8443:\$SITE_ADDR"/.test(tr) && (tr.match(/mac-resolve\.js/g) || []).length >= 4, 'tree-restore.sh: curl gets the address, and the file is updated');
     const mm = fs.readFileSync(path.join(MAC, 'mac-mount-company.sh'), 'utf8');
-    assert.ok(/mac-resolve\.js" --tailnet/.test(mm) && /mac-resolve\.js" --how/.test(mm) && !/\*'\{\{TDH_HOST\}\}'\*/.test(mm), 'mac-mount-company.sh: the tailnet address, asked once');
+    assert.ok(!/--tailnet/.test(mm) && !/on_company_ts/.test(mm) && /mac-resolve\.js" --how/.test(mm) && !/\*'\{\{TDH_HOST\}\}'\*/.test(mm), 'mac-mount-company.sh: no tailnet; the LAN, asked once');
+    // company-entry-only-v1: no word of Tailscale anywhere a person reads it.
+    for (const [f, t] of [['start.command', sc], ['mac-login-page.js', lp]]) {
+      const said = t.split('\n').filter((l) => !/^\s*(#|\/\/)/.test(l) && /Tailscale/i.test(l));
+      assert.deepStrictEqual(said, [], f + ': Tailscale in what a person reads');
+    }
+    for (const f of [path.join(ROOT, 'server', 'download.html'), path.join(ROOT, 'desk', 'pack', 'win', 'NOTICE.txt')]) {
+      assert.ok(!/Tailscale/i.test(fs.readFileSync(f, 'utf8')), path.basename(f) + ': no Tailscale');
+    }
     for (const f of ['start.command', 'tree-restore.sh', 'mac-mount-company.sh']) {
       assert.strictEqual(spawnSync('bash', ['-n', path.join(MAC, f)]).status, 0, f + ' parses');
     }

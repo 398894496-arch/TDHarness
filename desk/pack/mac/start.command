@@ -8,7 +8,7 @@ NODEBIN="$ROOT/node/bin/node"
 [[ -x "$NODEBIN" ]] || { echo "bundled-node-missing" >&2; exit 2; }
 # company-mac-offlan-resolve-v1: macOS finds {{TDH_HOST}} (a .local name) only on the office LAN. Every node of
 # this desk (update check, login, desk, kernel, hooks) loads mac-resolve.js first: away from the office it takes the
-# server's tailnet address from Tailscale instead. Before, nothing left the Mac and the login said "wrong password".
+# company's cloud entry instead (company-entry-only-v1). Before, nothing left the Mac and the login said "wrong password".
 if [ -f "$ROOT/mac-resolve.js" ]; then
   export NODE_OPTIONS="--require \"$ROOT/mac-resolve.js\"${NODE_OPTIONS:+ $NODE_OPTIONS}"
 fi
@@ -83,14 +83,13 @@ unset DEEPSEEK_API_KEY
 TOKFILE="${HOME}/.dsh-company-rc8/gw.token"
 LOGIN_URL="https://{{TDH_HOST}}:8443/company/login"
 # company-no-tailnet-prompt-v1 (the user, 2026-11-25: 「任何客户端都不要弹出这个窗口，默认连接新买的服务器」): no more
-# 「加入公司的加密网络（Tailscale）」 dialog (mac-join-off-lan.sh). Away from the office the desk reaches the server
-# through the company's own tunnel (mac-tunnel.sh below, its service up from boot); a Mac still on Tailscale keeps
-# using it until then, without being asked.
+# 「加入公司的加密网络」 dialog (mac-join-off-lan.sh). Away from the office the desk reaches the server through the
+# company's cloud entry (company-entry-only-v1).
 # company-login-screen-update-v1
 # Update ON the login path, BEFORE roster password. Do not wait for LOGIN_OK.
 NODEBIN="$ROOT/node/bin/node"
 # company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): a pack with the company's cloud entry
-# (vendor/company-entry.txt) asks once where the server is (mac-resolve.js: LAN, tunnel, tailnet, else the entry). Through
+# (vendor/company-entry.txt) asks once where the server is (mac-resolve.js: LAN, else the entry). Through
 # the entry it goes as the operator's app does: the sign-in and the relay check the entry's certificate (its CA in
 # vendor/entry-ca.crt, beside the company root), the desk on the server (the entry passes sign-in, the desk hub, chat and
 # the assistant only; a local desk would ask it for more and be refused), no update check, no tunnel enrolment, no share
@@ -104,8 +103,8 @@ if [ -z "${TDH_SITE_ADDR:-}" ] && [ -f "$ROOT/vendor/company-entry.txt" ] && [ -
     [ -f "$ROOT/vendor/entry-ca.crt" ] && export TDH_ENTRY_CA="$ROOT/vendor/entry-ca.crt"
   fi
 fi
-# The words when the server is not reached: a company with an entry has no Tailscale to point at.
-UNREACHED_WHY="连不上公司服务器。在公司请连公司的 Wi-Fi；不在公司请先打开右上角的 Tailscale，确认已连上，再试一次。"
+# The words when the server is not reached (company-entry-only-v1: the office LAN or the company's cloud entry, nothing else).
+UNREACHED_WHY="连不上公司服务器，请检查网络后再试；一直这样请找管理员。"
 [ -f "$ROOT/vendor/company-entry.txt" ] && UNREACHED_WHY="连不上公司服务器（本地网络和公司入口都没连上），请检查网络后再试；一直这样请找管理员。"
 # company-operator-entry-v1：运营版经网关入口连（TDH_UPDATE_CHECK=0）。入口不放行 /client/，查更新只会白白 404，
 # 还会被入口记成扫描；这时不查，要换新包由运营版重新导入。
@@ -318,7 +317,7 @@ fi
 # mac-company-login.js keeps it in server.desk) gets no memory disk, no seat and no kernel on this Mac. Only
 # desk-hub-relay.js listens on 17803: the window loads http://127.0.0.1:17803/ as always and the relay passes it on to
 # https://{{TDH_HOST}}:8443/desk-hub/ with the sign-in token. The relay is a node of this desk, so mac-resolve.js (in
-# NODE_OPTIONS) picks the address each time it dials (the office LAN, the tunnel, Tailscale): a laptop leaving the
+# NODE_OPTIONS) picks the address each time it dials (the office LAN, the cloud entry): a laptop leaving the
 # office keeps its desk, which a fixed --connect would not. TDH_SERVER_DESK=0 keeps the local desk; =1 asks for the
 # server's desk whatever the sign-in said (a test against a people service not updated yet; the hub still checks).
 SERVER_DESK=0

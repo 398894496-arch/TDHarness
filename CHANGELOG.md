@@ -4,6 +4,16 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.03.8
+
+**客户端找服务器只走公司局域网和公司云入口，不再用 Tailscale**
+- 用户：「我不需要Tailscale了 我租了云入口就是用来替换Tailscale的」「以后再也不要Tailscale了 也别提」（2026-12-04）。
+- Mac（`mac-resolve.js`，`company-entry-only-v1`）：局域网在 1.5 秒内没答就走包里的云入口（`vendor/company-entry.txt`）。不再问 Tailscale 的解析器，不再用 `vendor/company-tailnet.txt`，`--tailnet` 去掉。公司自己的隧道只在包里没有入口时才用：隧道一台 Mac 一份、地址固定 10.66.0.2，装着别家公司隧道的 Mac 会被它带到别家的服务器上（本机实测）。
+- Mac 登录页、`start.command`、共享盘挂载（`mac-mount-company.sh`）：不再提 Tailscale，不再按 tailnet 地址挂盘；连不上时说「连不上公司服务器，请检查网络后再试」。
+- Windows（`AppHost.cs`）：「在公司网」只看局域网，离开就走入口；`--ts-join` 去掉。安装程序（`SetupStub.cs`）不再要求加入 Tailscale；第一次安装要在公司局域网里，装好以后在外面走入口。`pack-setup.ps1` 不再生成带 Tailscale 的「远程版」安装包，旧的删掉。在服务器上用 csc 编译过 TDHarness.exe 和安装程序。
+- 下载页、Windows 包的 NOTICE：不再提 Tailscale。
+- 证明：`prove-mac-offlan-resolve.js` 改为局域网 → 入口；包里残留 `company-tailnet.txt`、Tailscale 解析器在线时也不用；用户看得到的文字里没有 Tailscale。`prove-operator-entry.js` 照旧通过。
+
 ## 2026.12.03.7
 
 **员工版离开公司 Wi-Fi 也能连上：没有局域网、隧道、Tailscale 时自动走公司的云入口**

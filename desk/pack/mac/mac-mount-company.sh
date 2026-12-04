@@ -14,12 +14,6 @@ MNT="${COMPANY_SMB_MNT:-$HOME/company}"
 SMB_USER="${COMPANY_SMB_USER:-dshshare}"
 PASSFILE="${COMPANY_SMB_PASS:-$HOME/.dsh-company-rc8/.smb-dshshare}"
 RC8="${HOME}/.dsh-company-rc8"
-# company-mac-offlan-resolve-v1: a .local site name is found on the office LAN only; away from it the share is
-# mounted at the server's tailnet address (Tailscale's resolver, else vendor/company-tailnet.txt).
-if [[ "$TS" == *.local ]] && [ -z "${COMPANY_SMB_TS:-}" ] && [ -f "$HERE/mac-resolve.js" ]; then
-  TS_IP="$(NODE_OPTIONS= "$NODE" "$HERE/mac-resolve.js" --tailnet 2>/dev/null || true)"
-  if [[ "$TS_IP" =~ ^100\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then TS="$TS_IP"; fi
-fi
 if [ -f "$RC8/smb.user" ]; then SMB_USER="$(tr -d '\r\n' < "$RC8/smb.user")"; fi
 if [ -f "$RC8/smb.pass" ]; then PASSFILE="$RC8/smb.pass"; fi
 
@@ -42,19 +36,8 @@ pick_host() {
     nc -z -G 3 "$h" 8443 >/dev/null 2>&1 && return 0
     return 1
   }
-  on_company_ts() {
-    local bin=""
-    if [[ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]]; then
-      bin=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-    elif command -v tailscale >/dev/null 2>&1; then
-      bin="$(command -v tailscale)"
-    fi
-    [[ -n "$bin" ]] || return 1
-    local text
-    text="$("$bin" status --json 2>/dev/null || true)"
-    [[ "$text" == *"\"$TS\""* ]]
-  }
-  # A .local name answers on the office LAN only: there, the LAN as before; away, the tailnet address. Asked once
+  # A .local name answers on the office LAN only (company-entry-only-v1: away from it the share is not mounted; the
+  # cloud entry does not pass SMB). Asked once
   # (mac-resolve.js), not by probing the name: away from the office each probe of it waits 5 s for multicast DNS.
   if [[ "$LAN" == *.local ]]; then
     local how=""
@@ -63,15 +46,10 @@ pick_host() {
     fi
     # company-wg-desk-v1: through the company's own tunnel (tdh-tunnel) when that is how the server is reached.
     if [ "$how" = "tunnel" ] && host_up "10.66.0.2"; then echo "10.66.0.2"; return 0; fi
-    if [ "$how" != "tailnet" ] && [ "$how" != "vendor" ] && [ "$how" != "tunnel" ] && host_up "$LAN"; then echo "$LAN"; return 0; fi
-    if [[ "$TS" != "$LAN" ]] && host_up "$TS"; then echo "$TS"; return 0; fi
+    if [ "$how" = "lan" ] && host_up "$LAN"; then echo "$LAN"; return 0; fi
     return 1
   fi
-  # Off-LAN: {{TDH_HOST}} may ping via subnet routes (or a home LAN with the
-  # same prefix) while SMB 445 is LocalSubnet-only. Prefer the tailnet IP.
-  if on_company_ts && host_up "$TS"; then echo "$TS"; return 0; fi
   if host_up "$LAN"; then echo "$LAN"; return 0; fi
-  if host_up "$TS"; then echo "$TS"; return 0; fi
   return 1
 }
 
@@ -160,15 +138,14 @@ chmod 600 "$PASSFILE" 2>/dev/null || true
 
 # company-smb-ipv4-v1: mount by the server's IPv4 address. By name, a Mac in the office reaches the server
 # over its IPv6 link-local address (mDNS), which drops whenever the Wi-Fi re-joins; an open conversation log
-# then failed with EIO (2026-11-19, TDH). Over the tailnet the name already resolves to the tailnet IPv4.
+# then failed with EIO (2026-11-19, TDH).
 v4_of() {
   local h="$1" ip=""
   if [[ "$h" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "$h"; return; fi
   ip="$( { dscacheutil -q host -a name "$h" 2>/dev/null || true; } | awk '/^ip_address:/ { print $2; exit }')"
-  # Only an office or tailnet address; a proxy's fake IP (198.18.x) or anything else keeps the name.
+  # Only an office address; a proxy's fake IP (198.18.x) or anything else keeps the name.
   case "$ip" in
     10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
-    100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) ;;
     *) ip="" ;;
   esac
   echo "${ip:-$h}"

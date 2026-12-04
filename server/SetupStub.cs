@@ -37,13 +37,6 @@ internal static class Setup
     private static int Main()
     {
         var argv = Environment.GetCommandLineArgs();
-        if (argv.Length > 2 && argv[1] == "--ts-join")
-        {
-            // 远程版：EnsureRemoteNet 以管理员身份启动自己，只做入网
-            LogPath = Path.Combine(Path.GetTempPath(), "companydesk-setup-ts.log");
-            var dir = argv[2];
-            return TailnetJoin.Join(Path.Combine(dir, "tailscale-setup.msi"), Path.Combine(dir, "employee.auth"), TailnetJoin.ReadFacts(Path.Combine(dir, "company-tailnet.txt")), Log);
-        }
         foreach (var a in argv) if (a == "--quiet") Quiet = true;
         DeskPrereq.DirectToSite();
         Application.EnableVisualStyles();
@@ -274,82 +267,13 @@ internal static class Setup
         }
     }
 
-    // 远程版安装包带着 Tailscale、员工入网密钥和服务器的 tailnet 地址（内嵌资源，见 pack-setup.ps1）。
-    // 连不上服务器时先入网：说一句、弹一次管理员确认、以 --ts-join 提权运行自己，再等服务器能连上。
-    private static readonly string[] TsResources = { "tailscale-setup.msi", "employee.auth", "company-tailnet.txt" };
-
-    private static bool HasTsResources()
-    {
-        var asm = Assembly.GetExecutingAssembly();
-        foreach (var n in TsResources) if (asm.GetManifestResourceInfo("tdh-ts/" + n) == null) return false;
-        return true;
-    }
-
-    private static TailnetJoin.Facts EmbeddedFacts()
-    {
-        try
-        {
-            using (var src = Assembly.GetExecutingAssembly().GetManifestResourceStream("tdh-ts/company-tailnet.txt"))
-            using (var rd = new StreamReader(src, Encoding.UTF8))
-                return TailnetJoin.ParseFacts(rd.ReadToEnd());
-        }
-        catch { return new TailnetJoin.Facts(); }
-    }
-
-    // company-setup-tailnet-always-v1：带着入网文件的安装包在公司里也先入网，装好就能在家用。
-    // 在公司里入网没成（点了「否」、没有管理员权限）照样安装，TDHarness.exe 启动时会再问。
-    // 已在公司 tailnet 里的电脑不弹任何东西。
+    // company-entry-only-v1 (the user, 2026-12-04: 「以后再也不要Tailscale了 也别提」): the installer needs the office LAN
+    // (it fetches the pack from the server); no Tailscale join. Away from the office the installed desk signs in through
+    // the company's cloud entry.
     private static void EnsureRemoteNet()
     {
-        var inOffice = TailnetJoin.SiteReachable(Site.Host, 8443, 2500);
-        if (!HasTsResources())
-        {
-            if (inOffice) return;
-            throw new Exception("连不上公司服务器 " + Site.Host + "：请在公司局域网里安装，或向管理员要「远程版」安装包");
-        }
-        var have = TailnetJoin.FindTailscale();
-        if (have != null && TailnetJoin.OnCompany(have, EmbeddedFacts()))
-        {
-            Log("ts-on-company");
-            return;
-        }
-        var dir = Path.Combine(Path.GetTempPath(), "tdh-ts-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            var asm = Assembly.GetExecutingAssembly();
-            foreach (var n in TsResources)
-            {
-                using (var src = asm.GetManifestResourceStream("tdh-ts/" + n))
-                using (var dst = File.Create(Path.Combine(dir, n)))
-                    src.CopyTo(dst);
-            }
-            SetStatus("正在加入公司加密网络…");
-            var ask = inOffice
-                ? "为了在家里也能用 TDH，这台电脑要加入公司的加密网络（Tailscale），只需要一次。\n\n接下来 Windows 会问「是否允许此应用对你的设备进行更改」，请点「是」。"
-                : "这台电脑要先加入公司的加密网络（Tailscale），才能在这里安装和使用 TDH，只需要一次。\n\n接下来 Windows 会问「是否允许此应用对你的设备进行更改」，请点「是」。";
-            if (!Quiet) MessageBox.Show(ask, "TDHarness", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            var rc = TailnetJoin.RunElevated(Application.ExecutablePath, "--ts-join \"" + dir + "\"", 360000, Log);
-            Log("ts-join-result " + rc);
-            if (inOffice)
-            {
-                if (rc != 0) Log("ts-join-in-office-failed " + rc + " (installing anyway)");
-                return;
-            }
-            if (rc == -1223) throw new Exception("没有加入公司网络（选了「否」），装不了。请重新运行安装包，在 Windows 询问时点「是」");
-            if (rc != 0) throw new Exception("没能加入公司网络（" + rc + "）。这台电脑可能没有管理员权限，请联系管理员；日志：" + Path.Combine(Path.GetTempPath(), "companydesk-setup-ts.log"));
-            SetStatus("正在连接公司服务器…");
-            for (var i = 0; i < 60; i++)
-            {
-                if (TailnetJoin.SiteReachable(Site.Host, 8443, 2500)) return;
-                Thread.Sleep(1000);
-            }
-            throw new Exception("已加入公司网络，但还连不上服务器 " + Site.Host + "。请过一分钟重新运行安装包");
-        }
-        finally
-        {
-            try { Directory.Delete(dir, true); } catch { }
-        }
+        if (TailnetJoin.SiteReachable(Site.Host, 8443, 2500)) return;
+        throw new Exception("连不上公司服务器 " + Site.Host + "：第一次安装请在公司连公司 Wi-Fi；装好以后在外面也能用");
     }
 
     // company-setup-verify-v1：下载完先和服务器的 version.json 对 sha256，对上了才展开。服务器正在发版时，

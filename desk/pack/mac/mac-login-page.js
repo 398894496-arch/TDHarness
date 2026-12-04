@@ -39,13 +39,13 @@ function readLine(name, re) {
 }
 
 // The words start.command's login_why used for each exit code of mac-company-login.js.
-// company-operator-entry-v1：运营版连的是这家客户的网关入口，不是公司 Wi-Fi 或 Tailscale，提示也照实说。
-// company-employee-entry-v1：员工的包带了公司入口（vendor/company-entry.txt）时，没有 Tailscale 可提。
+// company-operator-entry-v1：运营版连的是这家客户的网关入口，提示也照实说。
+// company-employee-entry-v1 / company-entry-only-v1：员工的包只走公司局域网和公司云入口。
 const UNREACHED = process.env.TDH_SITE_ADDR
 	? "连不上这家客户的网关入口（" + String(process.env.TDH_SITE_ADDR).replace(/[^0-9.]/g, "") + "）。请检查本机网络，或确认那家的入口服务器在运行。"
 	: fs.existsSync(path.join(__dirname, "vendor", "company-entry.txt"))
 		? "连不上公司服务器（本地网络和公司入口都没连上），请检查网络后再试；一直这样请找管理员。"
-		: "连不上公司服务器。在公司请连公司的 Wi-Fi；不在公司请先打开右上角的 Tailscale，确认已连上，再试一次。";
+		: "连不上公司服务器，请检查网络后再试；一直这样请找管理员。";
 function why(rc, hint, own) {
 	if (rc === 3) return UNREACHED;
 	if (rc === 4) return hint || own;

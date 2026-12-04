@@ -118,11 +118,6 @@ internal static class AppHost
     private static int Main()
     {
         var argv = Environment.GetCommandLineArgs();
-        if (argv.Length > 1 && argv[1] == "--ts-join")
-        {
-            try { return TsJoinElevated(); }
-            catch (Exception ex) { Log("ts-join " + ex.Message); return 9; }
-        }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         if (!OneWindow(argv)) return 0;
@@ -1646,18 +1641,12 @@ internal static class AppHost
         Rpc("workspace.rename", "{\"workspaceId\":\"" + JsonEscape(id) + "\",\"title\":\"" + JsonEscape(title) + "\"}");
     }
 
-    // 公司加密网络（TailnetJoin.cs）。站点文件在 vendor\：company-tailnet.txt、employee.auth、tailscale-setup.msi。
-    // 不在公司 tailnet 里就先说一句、弹一次 Windows 管理员确认、以 --ts-join 提权入网；在局域网里员工点了「否」，
-    // 7 天内不再问（在家时必须入网，每次都问）。已经在公司 tailnet 的电脑什么都不做。
+    // 站点文件在 vendor\：company-entry.txt、entry-ca.crt 等。
     internal static string VendorPath(string name)
     {
         return Path.Combine(Root, "vendor", name);
     }
 
-    internal static TailnetJoin.Facts CompanyTailnet()
-    {
-        return TailnetJoin.ReadFacts(VendorPath("company-tailnet.txt"));
-    }
 
     private static bool _tsTried;
     private static readonly object _tsLock = new object();
@@ -1675,16 +1664,10 @@ internal static class AppHost
 
     // company-no-tailnet-prompt-v1 (the user, 2026-11-25: 「我要求改好以后任何客户端都不要弹出这个窗口，默认连接新买的服务器」):
     // no Tailscale question and no dialog here any more. The company tunnel is put in place after sign-in
-    // (EnsureTunnel), where the person's token can enroll this PC; a PC already on Tailscale keeps working meanwhile.
+    // (EnsureTunnel), where the person's token can enroll this PC.
     private static void EnsureCompanyNetOnce()
     {
         Log("company-net " + (IsCompanyServer() ? "server" : (TunnelInstalledOk() ? "tunnel" : "no-tunnel")));
-    }
-
-    // --ts-join：由 EnsureCompanyNet 以管理员身份启动，只做入网，不开窗口。
-    internal static int TsJoinElevated()
-    {
-        return TailnetJoin.Join(VendorPath("tailscale-setup.msi"), VendorPath("employee.auth"), CompanyTailnet(), Log);
     }
 
     // company-wg-desk-win-v1: this PC's end of the company tunnel (win-tunnel-install.ps1, win-tunnel-task.ps1).
@@ -1772,7 +1755,7 @@ internal static class AppHost
 
     // After sign-in (the token enrolls this PC). Not installed: the hub from the company server (TLS checked), then
     // win-tunnel-install.ps1 elevated, the one time Windows asks (no network adapter without it); declined: asked
-    // again the next day. Then this PC's address. Never stops the desk from opening: the LAN and Tailscale still work.
+    // again the next day. Then this PC's address. Never stops the desk from opening: the LAN and the cloud entry still work.
     internal static string EnsureTunnel(string gwToken)
     {
         if (IsCompanyServer() || !WinFeatureOn("TDH_TUNNEL")) return "off";
@@ -1871,17 +1854,15 @@ internal static class AppHost
         return "";
     }
 
+    // company-entry-only-v1 (the user, 2026-12-04: 「我租了云入口就是用来替换Tailscale的」「以后再也不要Tailscale了 也别提」):
+    // the company network is the office LAN; away from it, the cloud entry (ViaEntry). No Tailscale.
     internal static bool OnCompanyNet()
     {
-        if (OnOfficeLan()) return true;
-        var ts = TailnetJoin.FindTailscale();
-        return ts != null && TailnetJoin.OnCompany(ts, CompanyTailnet());
+        return OnOfficeLan();
     }
 
-    // company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): a company whose server has no Tailscale (BIGDAY)
-    // puts its cloud entry's address in the pack (vendor\company-entry.txt, ip=<IPv4>) with the entry's CA beside it
-    // (vendor\entry-ca.crt). Away from the office — the server not reached on the LAN or the company tunnel, this PC not
-    // on the company tailnet — the sign-in goes to the entry (the site's name in Host, its certificate checked against
+    // company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): the company its cloud entry's address in the pack (vendor\company-entry.txt, ip=<IPv4>) with the entry's CA beside it
+    // (vendor\entry-ca.crt). Away from the office — the server not reached on the LAN — the sign-in goes to the entry (the site's name in Host, its certificate checked against
     // the entry's CA or the company root and the site's name: the password crosses the internet there), the relay dials
     // it, and the desk is the one on the server. Asked again after a minute. At the office nothing changes; a company
     // without the file is as before.
