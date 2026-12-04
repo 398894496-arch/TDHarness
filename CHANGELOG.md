@@ -4,6 +4,14 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.3
+
+**Mac 员工版离开公司网络后也能马上进去**
+- BIGDAY：bobi 在公司登录过，换成手机热点后 App 图标一直跳、进不去，弹「服务器连接已中断：company」；再开一次报「连不上公司服务器」。云入口日志里随后有一次从热点来的登录成功，之后没有任何请求。
+- 原因一：App 一打开就在主线程读一次共享盘 `~/company`（primeCompanyShare）。离开公司后这块盘已经断了，读它会一直等到那个弹窗被点掉，窗口出不来。改成在后台读（`company-share-stale-v1`，`CompanyDesk.release.swift`，外壳随包更新）。
+- 原因二：服务器地址的答案会在 `site-addr.json` 里留 2 分钟，刚离开公司时登录还发往公司内网地址。`start.command` 每次打开先删掉它重新问；判断出在公司外（走云入口）时，在后台强制卸掉断开的共享盘，不再弹那个框。
+- 手机：自己发的消息气泡改成透明毛玻璃（随 2026.12.04.2 之后的提交）。
+
 ## 2026.12.04.2
 
 **手机 AI 首页的四张卡片按公司来**

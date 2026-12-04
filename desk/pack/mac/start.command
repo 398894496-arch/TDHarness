@@ -96,10 +96,19 @@ NODEBIN="$ROOT/node/bin/node"
 # (none of them pass the entry; its refusals count towards its scanner ban). At the office nothing changes.
 SITE_HOW=""
 if [ -z "${TDH_SITE_ADDR:-}" ] && [ -f "$ROOT/vendor/company-entry.txt" ] && [ -f "$ROOT/mac-resolve.js" ]; then
+  # company-share-stale-v1: each open asks afresh — the answer kept from the office (two minutes) sent a sign-in made
+  # just after leaving it to the office address, and it said the server was not reached.
+  rm -f "$HOME/.dsh-company-rc8/site-addr.json"
   SITE_HOW="$(NODE_OPTIONS= "$NODEBIN" "$ROOT/mac-resolve.js" --how 2>/dev/null | awk '{print $2}' || true)"
   echo "SITE_HOW=${SITE_HOW:-none}"
   if [ "$SITE_HOW" = entry ]; then
     export TDH_UPDATE_CHECK=0 TDH_TUNNEL=0 TDH_SHARE=0 TDH_SERVER_DESK=1
+    # company-share-stale-v1: the share mounted at the office is gone here; reading it would wait on macOS's
+    # 「服务器连接已中断」 dialog. Taken away at once (in the background, so a stuck unmount never holds the start).
+    if mount | grep -F " on $HOME/company " | grep -q smbfs; then
+      ( /usr/sbin/diskutil unmount force "$HOME/company" >/dev/null 2>&1 || /sbin/umount -f "$HOME/company" >/dev/null 2>&1 || true ) &
+      echo "SHARE_UNMOUNT=away"
+    fi
     [ -f "$ROOT/vendor/entry-ca.crt" ] && export TDH_ENTRY_CA="$ROOT/vendor/entry-ca.crt"
   fi
 fi

@@ -432,7 +432,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     showWaitPage()
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
-    primeCompanyShare()
+    // company-share-stale-v1 (BIGDAY, 2026-12-04: bobi left the office on his phone's hotspot; the icon bounced and the
+    // window never came, behind 「服务器连接已中断：company」): away from the office the share mounted there is gone, and
+    // reading it waits until that dialog is answered. Off the main thread, so the window and the sign-in never wait on it.
+    DispatchQueue.global(qos: .utility).async { primeCompanyShare() }
     DispatchQueue.global(qos: .userInitiated).async {
       // Always run start.command. Do not open the desk just because 17803 is
       // already listening — that is the old tree, and an in-flight update
