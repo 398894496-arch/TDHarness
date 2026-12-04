@@ -415,6 +415,9 @@ window.__ModuleLoader__.load({
 			"  --look-ink: #1c1c1e; --look-ink2: #6e6e73; --look-ink3: #a1a1a6; --look-soft: rgba(120,120,128,.10); --look-thumb: rgba(120,120,128,.14);",
 			"  --look-sky: #a9cbef; --look-mist: #cfe0f2; --look-peach: #f7dcc0; --look-accent: #2f6fe4; --look-red: #ff453a; --look-green: #30a46c; --look-orange: #c26a00;",
 			"  --look-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06); --look-float: 0 2px 8px rgba(0,0,0,.08), 0 10px 30px rgba(0,0,0,.08); }",
+			"body[data-ds-dark-theme] .cs-sk-btn.is-main, body[data-ds-dark-theme] .cs-st-close, body[data-ds-dark-theme] .tl-btn.main, html body[data-ds-dark-theme] .tm-btn.is-main,",
+			"body[data-ds-dark-theme] .tl-btn.main:hover, html body[data-ds-dark-theme] .tm-btn.is-main:hover:not(:disabled) { background: #4073f2; color: #fff; border-color: transparent; }",
+			"body[data-ds-dark-theme] .wb-root { --brand: #4073f2; --brand-ink: #fff; }",
 			"body[data-ds-dark-theme] { --look-page: #161618; --look-glass: rgba(40,40,44,.6); --look-glass-line: rgba(255,255,255,.08); --look-card: #232326;",
 			"  --look-ink: #f2f2f4; --look-ink2: #a1a1a8; --look-ink3: #6c6c72; --look-soft: rgba(255,255,255,.07); --look-thumb: rgba(255,255,255,.14);",
 			"  --look-sky: #1f3a5e; --look-mist: #223349; --look-peach: #4a3626; --look-accent: #79a6ff; --look-red: #ff6961; --look-green: #5fd38a; --look-orange: #ffb340;",
@@ -10157,6 +10160,9 @@ window.__ModuleLoader__.load({
 				if (!f || e.source !== f.contentWindow) return;
 				const m = e.data || {};
 				if (m.type === "tdh-chat-view" && m.buf) { viewOpen(m); return; }
+				// company-chat-ring-v1 (the user, 2026-12-04: 「语音待接听要更明显一些」): a call ringing in the chat page turns
+				// the column to 聊天, where its card is (under 今天 or 工件 nobody saw it).
+				if (m.type === "tdh-chat-call") { if (m.ringing) window.dispatchEvent(new CustomEvent("tdh-dock-page", { detail: "chat" })); return; }
 				if (m.type === "tdh-chat-topic") chatTopicNow = /^(usr|grp|p2p)[A-Za-z0-9_-]{2,60}$/.test(String(m.topic || "")) ? String(m.topic) : "";
 				else if (m.type === "tdh-chat-drag") chatDrag = { id: m.id, href: String(m.href || ""), name: String(m.name || "文件"), mime: String(m.mime || ""), bytes: null, at: Date.now(), done: false };
 				else if (m.type === "tdh-chat-drag-bytes" && chatDrag && chatDrag.id === m.id && m.buf) chatDrag.bytes = m.buf;
@@ -10589,6 +10595,12 @@ window.__ModuleLoader__.load({
 			const page = pageHook[0];
 			const pageRef = React.useRef(page);
 			pageRef.current = page;
+			React.useEffect(function () {
+				if (!window.addEventListener) return undefined;
+				const turn = function (e) { if (e && e.detail === "chat" && pageRef.current !== "chat") pageHook[1]("chat"); };
+				window.addEventListener("tdh-dock-page", turn);
+				return function () { window.removeEventListener("tdh-dock-page", turn); };
+			}, []);
 			// company-dock-art-v1 (the user, 2026-11-24: 「任务就不展开了，如果有工件，展开在今天 / 聊天 / 工件这边」「deepseek
 			// harness 底层那个侧边栏默认再也不打开」): the kernel's right column (files, artifacts, browser, terminal) is the
 			// column's third page, 工件, laid over it (CSS: [data-rightbar-col]); it no longer takes a column of its own.
@@ -13873,6 +13885,8 @@ window.__ModuleLoader__.load({
 			"  background: var(--look-glass, rgba(255,255,255,.62)); border: 1px solid var(--look-glass-line, rgba(255,255,255,.78)); color: var(--look-ink, #1c1c1e);",
 			"  backdrop-filter: blur(28px) saturate(1.6); -webkit-backdrop-filter: blur(28px) saturate(1.6); box-shadow: 0 18px 60px rgba(0,0,0,.2); font-size: 13.5px; }",
 			".cs-meet-card.small { width: min(420px, calc(100vw - 32px)); }",
+			// a thicker backing than the look's glass (the user, 2026-12-04): the words stay readable over a bright picture
+			".cs-meet-card { background: rgba(255,255,255,.84); } body[data-ds-dark-theme] .cs-meet-card { background: rgba(38,38,42,.84); }",
 			".cs-meet-card h3 { margin: 0; font-size: 17px; } .cs-meet-card .sub { color: var(--look-ink2, #6e6e73); font-size: 12.5px; }",
 			".cs-meet-card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .cs-meet-card .end { justify-content: flex-end; }",
 			".cs-meet-card input, .cs-meet-card select { height: 34px; border-radius: 12px; border: 1px solid var(--look-glass-line, rgba(0,0,0,.1)); background: var(--look-soft, rgba(120,120,128,.1));",

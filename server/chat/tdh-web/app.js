@@ -893,15 +893,55 @@
 	function callShow() {
 		S.call = call ? { topic: call.topic, dir: call.dir, state: call.state, started: call.started || 0, muted: !!call.muted, tx: !!call.tx,
 			ringing: !!call.peerRinging, why: "" } : null;
+		callTell();
 		bump();
 	}
 	function stopStream(s) {
 		try { if (s) s.getTracks().forEach((k) => k.stop()); } catch (e) { /* gone */ }
 	}
+	// company-chat-ring-v1 (the user, 2026-12-04: 「语音待接听要更明显一些」): a call coming in rings as a phone does (two
+	// notes, twice, louder than a message's ding) every two seconds; the caller's own side keeps the soft ding.
+	function ringTone() {
+		try {
+			const AC = window.AudioContext || window.webkitAudioContext;
+			if (!AC) return false;
+			audio = audio || new AC();
+			if (audio.state === "suspended" && audio.resume) audio.resume().catch(() => {});
+			const t0 = audio.currentTime;
+			[0, 0.42].forEach((at) => {
+				const o = audio.createOscillator();
+				const g = audio.createGain();
+				o.type = "sine";
+				o.frequency.setValueAtTime(784, t0 + at);
+				o.frequency.setValueAtTime(1047, t0 + at + 0.14);
+				g.gain.setValueAtTime(0.0001, t0 + at);
+				g.gain.exponentialRampToValueAtTime(0.3, t0 + at + 0.03);
+				g.gain.setValueAtTime(0.3, t0 + at + 0.24);
+				g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 0.34);
+				o.connect(g);
+				g.connect(audio.destination);
+				o.start(t0 + at);
+				o.stop(t0 + at + 0.36);
+			});
+			return true;
+		} catch (e) {
+			return false; // no sound here; the card still shows
+		}
+	}
 	function callRing(c) {
 		clearInterval(c.ring);
-		ding();
-		c.ring = setInterval(() => { if (call === c) ding(); }, 1600);
+		const tone = c.dir === "in" ? ringTone : ding;
+		tone();
+		c.ring = setInterval(() => { if (call === c) tone(); }, c.dir === "in" ? 2000 : 1600);
+	}
+	// The desk around this page (the chat is one page of its right column) is told when a call is ringing here, so it
+	// turns to 聊天: under 今天 or 工件 the card could not be seen. Only that it rings, nothing else.
+	let ringTold = false;
+	function callTell() {
+		const on = !!(call && call.dir === "in" && call.state === "ringing");
+		if (on === ringTold) return;
+		ringTold = on;
+		try { if (window.parent && window.parent !== window) window.parent.postMessage({ type: "tdh-chat-call", ringing: on }, "*"); } catch (e) { /* no desk around */ }
 	}
 	function callTopicOf(name) { return client.getTopic(name); }
 	function callSignal(c, event, payload) {
@@ -1198,6 +1238,7 @@
 			if (t && t.isSubscribed()) t.leave(false).catch(() => {});
 		}
 		S.call = quiet ? null : { topic: c.topic, state: "ended", why: why || (secs ? "通话结束 " + mmss(secs) : "已挂断"), tx: !!(c.tx && secs > 0) };
+		callTell();
 		bump();
 		if (!quiet) setTimeout(() => { if (S.call && S.call.state === "ended") { S.call = null; bump(); } }, c.tx && secs > 0 ? 6000 : 2500);
 	}
@@ -1835,8 +1876,10 @@
 				h("span", { className: "cb-line" }, k.why + (k.tx ? " · 纪要稍后发在聊天里" : "")));
 		}
 		if (k.dir === "in" && k.state === "ringing") {
-			return h("div", { className: "callbar ring", role: "alertdialog", "data-call-state": "ringing" }, h("span", { className: "cb-ic" }, ICON.phone(16)),
-				h("b", null, who), h("span", { className: "cb-line" }, "邀请你语音通话"),
+			// company-chat-ring-v1: a card, not a line: the caller's name large, a green phone that pulses, 拒绝 and 接听
+			// each half the card's width.
+			return h("div", { className: "callbar ring", role: "alertdialog", "aria-label": who + " 来电", "data-call-state": "ringing" }, h("span", { className: "cb-ic" }, ICON.phone(22)),
+				h("span", { className: "cb-who" }, h("b", null, who), h("span", { className: "cb-line" }, "邀请你语音通话")),
 				// company-chat-callbar-fit-v1 (BIGDAY, 2026-12-04): in the desk's chat column (300px) the buttons ran past the
 				// bar's right edge and 接听 was cut off; they keep together and go under the words when the column is narrow.
 				h("span", { className: "cb-acts" },

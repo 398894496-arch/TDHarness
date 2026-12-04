@@ -137,6 +137,18 @@ async function callBar() {
   const btns = acts ? [...acts.querySelectorAll('button')].map((b) => b.textContent) : [];
   ok(bar && bar.getAttribute('data-call-state') === 'ringing' && btns.join('|') === '拒绝|接听', 'ringing: 拒绝 and 接听 together in one group');
   ok(acts.querySelector('.cb-yes').textContent === '接听' && acts.querySelector('.cb-no').textContent === '拒绝', '接听 is the green one, 拒绝 the red one');
+  // company-chat-ring-v1: a call coming in is a card (the name large beside a pulsing phone, the two buttons half its
+  // width each), rings as a phone does, and tells the desk around it so the column turns to 聊天
+  const rule = (sel) => { const m = new RegExp('\\n' + sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\{([^}]*)\\}').exec(CSS_SRC); return m ? m[1] : ''; };
+  const who = bar.querySelector('.cb-who');
+  ok(who && who.querySelector('b') && who.querySelector('.cb-line').textContent === '邀请你语音通话' && /来电$/.test(bar.getAttribute('aria-label') || ''), 'ringing: the caller and the line together, named for a screen reader');
+  ok(/animation: tc-ring-ic/.test(rule('.callbar.ring .cb-ic')) && /flex: 1 1 0/.test(rule('.callbar.ring .cb-acts button')) && /@keyframes tc-ring-ic/.test(CSS_SRC)
+    && !/light-dark/.test(rule('.callbar.ring') + rule('.callbar.ring .cb-ic')), 'the card: a pulsing phone, 拒绝 and 接听 half its width each, plain colours');
+  ok(/function ringTone\(\)/.test(APP_SRC) && /c\.dir === "in" \? ringTone : ding/.test(APP_SRC), 'a call coming in rings with its own tone, louder than a message');
+  ok(/type: "tdh-chat-call", ringing: on/.test(APP_SRC) && (APP_SRC.match(/callTell\(\);/g) || []).length >= 2, 'the desk is told when it rings and when it stops');
+  const DESK_SRC = fs.readFileSync(path.join(__dirname, '..', 'desk', 'plugins', 'company-shell', 'lib', 'client.js'), 'utf8');
+  ok(/m\.type === "tdh-chat-call"\) \{ if \(m\.ringing\) window\.dispatchEvent\(new CustomEvent\("tdh-dock-page", \{ detail: "chat" \}\)\)/.test(DESK_SRC)
+    && /addEventListener\("tdh-dock-page", turn\)/.test(DESK_SRC), 'the desk turns its column to 聊天 on a call (from the chat frame only)');
   C.S.call = { topic: 'usrP1', dir: 'out', state: 'live', started: Date.now() - 5000, tx: true };
   C.bump();
   await wait(30);
