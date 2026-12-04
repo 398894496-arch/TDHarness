@@ -3304,6 +3304,20 @@ export const EXT_CHAIN_PROMPT = "公司功能里的数据（客户和跟进、�
 	"「只有管理员能…」「不是你的」是没权限；「这个站点没有开…」「is the pack installed」是这家公司没有这个功能；「没有这个功能：…」是 route 写错了，对照技能改一次；" +
 	"「连不上公司服务器」「没有回答」是服务器的事，请用户稍后再试。不要换别的工具或别的路由硬试，同一个调用不要重复第二次。";
 
+// company-plain-bold-v1 (BIGDAY, 2026-12-05, the phone: an answer showed 「**筹备提醒：**11 场」 with its asterisks): bold
+// that ends on a full-width mark and runs straight into the next character does not close in Markdown, so the page
+// shows the asterisks themselves. The mark goes outside the bold.
+export const PLAIN_BOLD_PROMPT = "回答里用加粗时，加粗只包住词本身，冒号、逗号、括号、引号这类标点写在加粗外面：" +
+	"写「**筹备提醒**：11 场」，不要写「**筹备提醒：**11 场」「**「总表」**里」（后两种在页面上会原样露出星号）。";
+
+export function addPlainBoldSection(ctx) {
+	const systemPrompt = ctx.systemPrompt;
+	if (systemPrompt == null || typeof systemPrompt.section !== "function") return;
+	const row = { name: "company-plain-bold", order: 46, text: PLAIN_BOLD_PROMPT };
+	if (typeof ctx.effect === "function") ctx.effect(() => systemPrompt.section(row), row.name);
+	else systemPrompt.section(row);
+}
+
 export function addExtChainSection(ctx) {
 	const systemPrompt = ctx.systemPrompt;
 	if (systemPrompt == null || typeof systemPrompt.section !== "function") return;
@@ -3634,6 +3648,7 @@ export function apply(ctx) {
 	addChatHistorySection(ctx);
 	addMailSection(ctx);
 	addExtChainSection(ctx);
+	addPlainBoldSection(ctx);
 	addInlineImageSection(ctx);
 	addKouboSection(ctx);
 	addWebSearchTipSection(ctx);
