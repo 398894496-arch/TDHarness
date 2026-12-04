@@ -9,3 +9,9 @@ handle /company/ext/workbench/* {
 		}
 	}
 }
+
+# company-meet-v1: 案例分享, a guest's page of one case and its pictures (people-api.py, by the link's token, no sign-in).
+# On the site's own address only (inside the company network); the cloud entry does not pass it (see server/meet_api.py).
+handle /share/case/* {
+	reverse_proxy 127.0.0.1:4181
+}

@@ -20,6 +20,9 @@
 #   _schedule (runtime\schedule-folders.json, company-schedule-v1)  everyone lists it, admins change;
 #                                       each booking's folder in it: the people on that booking (own
 #                                       accounts, never dshshare) and admins
+#   _meet (runtime\meet-folders.json, company-meet-v1)  everyone lists it, admins change; each meeting's
+#                                       folder in it: who recorded it and the enquiry's followers (own
+#                                       accounts, never dshshare) and admins
 #   _shared (company memory)            everyone reads, admins and directors change
 #   _office                             admins
 #   each person's folder (personal) and content\emp-<login>: the person changes, the
@@ -187,6 +190,36 @@ if (-not $ServerOnly) {
         foreach ($s in $admins) { Grant $cd.FullName $s 'M' }
       }
       Write-Output ('SCHEDULE_FOLDERS=' + $sdirs.Count)
+    }
+  }
+  # company-meet-v1: each meeting's folder (server\meet_api.py, the recording, its words and the review), <company>\<root>\<name>.
+  # Who opens each is runtime\meet-folders.json, which only the people service writes: the person who recorded it and the
+  # enquiry's followers, with their own accounts only (never dshshare), and admins. The root: everyone lists it
+  # (access-based enumeration shows each person their own), admins change it. A folder the list does not name is the
+  # admins' only. The service makes a meeting's folder and waits for this run before anything is written into it.
+  $meetFile = Join-Path $Runtime 'meet-folders.json'
+  if (Test-Path -LiteralPath $meetFile) {
+    $mf = $null
+    try { $mf = Get-Content -LiteralPath $meetFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $mf = $null }
+    $mroot = '_meet'
+    if ($mf -and $mf.root) { $mroot = [string]$mf.root }
+    if ($mf -and $mroot -match '^_[A-Za-z0-9._-]+$' -and $mroot -ne $sroot) {
+      $mdir = Join-Path $Company $mroot
+      foreach ($s in $staff) { Grant $mdir $s 'R' }
+      foreach ($s in $admins) { Grant $mdir $s 'M' }
+      $mlisted = @{}
+      if ($mf.folders) { foreach ($pr in @($mf.folders.PSObject.Properties)) { $mlisted[[string]$pr.Name] = @(@($pr.Value) | ForEach-Object { [string]$_ } | Where-Object { $_ }) } }
+      $mdirs = @()
+      if (Test-Path -LiteralPath $mdir) { $mdirs = @(Get-ChildItem -LiteralPath $mdir -Directory -Force -ErrorAction SilentlyContinue) }
+      foreach ($cd in $mdirs) {
+        $key = [IO.Path]::GetFullPath($cd.FullName).TrimEnd('\')
+        if (-not $rules.Contains($key)) { $rules[$key] = @{} }
+        $on = @()
+        if ($mlisted.ContainsKey($cd.Name)) { $on = $mlisted[$cd.Name] }
+        foreach ($l in $on) { if ($own.ContainsKey($l)) { Grant $cd.FullName $own[$l] 'M' } }
+        foreach ($s in $admins) { Grant $cd.FullName $s 'M' }
+      }
+      Write-Output ('MEET_FOLDERS=' + $mdirs.Count)
     }
   }
   $companyFull = [IO.Path]::GetFullPath($Company).TrimEnd('\')

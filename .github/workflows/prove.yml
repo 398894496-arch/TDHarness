@@ -307,6 +307,14 @@ jobs:
         run: |
           npm install --no-save --no-fund --no-audit --prefix "$RUNNER_TEMP/wb" react@18.3.1 react-dom@18.3.1 jsdom@25.0.1
           WB_NODE_MODULES="$RUNNER_TEMP/wb/node_modules" node scripts/prove-workbench-desk.mjs
+      - name: 见客 (recording, marks, Groq words without the made-up ones, the review, the enquiry, the folder) and 案例分享 links (company-meet-v1)
+        if: runner.os == 'Linux'
+        run: python3 scripts/prove-meet.py
+      - name: 见客, the cases' full-screen viewer and 分享给客人 on the desk, rendered against the real people service (company-meet-v1; react 18.3.1, jsdom 25.0.1)
+        if: runner.os == 'Linux'
+        run: |
+          npm install --no-save --no-fund --no-audit --prefix "$RUNNER_TEMP/wb" react@18.3.1 react-dom@18.3.1 jsdom@25.0.1
+          MEET_NODE_MODULES="$RUNNER_TEMP/wb/node_modules" node scripts/prove-meet-desk.mjs
       - name: Prove task-card reminders (due soon, overdue, the admins' page, WeCom against a fake)
         run: python scripts/prove-task-notify.py
       - name: Prove task cards (share reach, no self-approval, damaged board, body limits)

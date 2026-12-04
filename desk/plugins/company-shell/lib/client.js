@@ -11076,19 +11076,66 @@ window.__ModuleLoader__.load({
 		// others in the same list one arrow away. Its styles are the 素材库's, put in while it is open.
 		// company-workbench-cases-v4 (the user, 2026-12-04: the big picture as in 素材库): the same side as the 素材库's — 交给助手
 		// (a new chat with the picture in its box), 转发 (to colleagues or a chat), 下载 — and which one of how many, its size.
+		// company-meet-v1 (BIGDAY, 2026-12-04: 「放大图片之后 图片得是全屏的 … 我不要右边有一个他们的主题」): `full` (the
+		// cases' viewer) asks for the screen (Fullscreen API; TDH's Windows window follows it, AppHost.cs), leaves the side
+		// column out (the picture takes the whole width) and hides the desk's own columns (聊天, 今天, 工件) while it is
+		// open; its buttons float over the picture on glass and fade away when the mouse rests. Leaving fullscreen (Esc)
+		// closes it. `track`: while a meeting is on, the picture shown, and a zoom into it, are noted.
 		function WbViewer(props) {
 			const h = React.createElement;
 			const [fwd, setFwd] = React.useState(false);
+			const [idle, setIdle] = React.useState(false);
 			const fwdOpen = React.useRef(false);
 			fwdOpen.current = fwd;
+			const closeRef = React.useRef(props.close);
+			closeRef.current = props.close;
 			React.useEffect(function () {
 				const st = document.createElement("style");
 				st.textContent = LIB_CSS;
 				document.head.appendChild(st);
 				return function () { st.remove(); };
 			}, []);
+			React.useEffect(function () {
+				if (!props.full) return undefined;
+				const de = document.documentElement;
+				de.setAttribute("data-cs-view-full", "1");
+				let mine = false;
+				let gone = false;
+				try {
+					if (!document.fullscreenElement && de.requestFullscreen) {
+						const pr = de.requestFullscreen({ navigationUI: "hide" });
+						if (pr && pr.then) pr.then(function () { mine = true; if (gone && document.fullscreenElement && document.exitFullscreen) { mine = false; document.exitFullscreen().catch(function () {}); } }, function () {});
+					}
+				} catch (err) {}
+				const onFs = function () { if (mine && !document.fullscreenElement) { mine = false; closeRef.current(); } };
+				document.addEventListener("fullscreenchange", onFs);
+				return function () {
+					gone = true;
+					de.removeAttribute("data-cs-view-full");
+					document.removeEventListener("fullscreenchange", onFs);
+					if (mine && document.fullscreenElement && document.exitFullscreen) { mine = false; document.exitFullscreen().catch(function () {}); }
+				};
+			}, []);
+			const idleT = React.useRef(0);
+			const wake = function () {
+				if (!props.full) return;
+				setIdle(false);
+				clearTimeout(idleT.current);
+				idleT.current = setTimeout(function () { setIdle(true); }, 2600);
+			};
+			React.useEffect(function () { wake(); return function () { clearTimeout(idleT.current); }; }, []);
 			const items = props.items || [];
 			const at = items.findIndex(function (x) { return x.key === props.cur; });
+			const zoomed = React.useRef(false);
+			React.useEffect(function () {
+				if (!props.track || at < 0) return undefined;
+				zoomed.current = false;
+				meetMark("pic_open", { case: props.track.case, title: props.track.title, idx: at });
+				return function () { meetMark("pic_close", { case: props.track.case, idx: at }); };
+			}, [props.cur]);
+			const onZoom = props.track ? function (rel) {
+				if (rel > 1.3 && !zoomed.current) { zoomed.current = true; meetMark("zoom", { case: props.track.case, idx: at, n: rel }); }
+			} : null;
 			const it = items[at];
 			if (!it) return null;
 			const go = function (d) { const n = items[at + d]; if (n) props.pick(n.key); };
@@ -11112,17 +11159,24 @@ window.__ModuleLoader__.load({
 				a.click();
 				a.remove();
 			};
-			return h(React.Fragment, null, ReactDOM.createPortal(h("div", { className: "tl-view", "data-tdh-no-media-bar": "1", "data-wb-viewer": "1", role: "dialog", "aria-label": it.alt || "大图" },
+			const tools = h(React.Fragment, null,
+				h("button", { className: "tl-btn main", title: "开一个新对话，把这张图放进输入框", onClick: give }, "交给助手"),
+				h("button", { className: "tl-btn", title: "发给同事或群聊", onClick: function () { setFwd(true); } }, "转发"),
+				h("button", { className: "tl-btn", title: "下载这张图", onClick: download }, "下载"));
+			return h(React.Fragment, null, ReactDOM.createPortal(h("div", { className: "tl-view" + (props.full ? " wb-full" + (idle && !fwd ? " idle" : "") : ""), "data-tdh-no-media-bar": "1", "data-wb-viewer": props.full ? "full" : "1",
+					role: "dialog", "aria-label": it.alt || "大图", onMouseMove: wake, onMouseDown: wake },
 				h(LibViewer, { src: it.src, alt: it.alt || "", hasPrev: at > 0, hasNext: at < items.length - 1, onPrev: function () { go(-1); }, onNext: function () { go(1); }, onClose: props.close,
-					busy: function () { return fwdOpen.current; } }),
-				h("div", { className: "tl-side" },
+					busy: function () { return fwdOpen.current; }, onZoom: onZoom }),
+				props.full ? h("div", { className: "wb-fv-bar" },
+					h("b", { className: "t" }, it.alt || "图片"),
+					h("span", { className: "n" }, (at + 1) + " / " + items.length + (it.w && it.h ? " · " + it.w + "×" + it.h : "")),
+					tools,
+					h("button", { className: "tl-btn", "aria-label": "关闭", title: "关闭（Esc）", onClick: props.close }, "✕")) : null,
+				props.full ? null : h("div", { className: "tl-side" },
 					h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } },
 						h("b", { style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, it.alt || "图片"),
 						h("button", { className: "tl-btn", onClick: props.close }, "关闭")),
-					h("div", { className: "tl-row" },
-						h("button", { className: "tl-btn main", title: "开一个新对话，把这张图放进输入框", onClick: give }, "交给助手"),
-						h("button", { className: "tl-btn", title: "发给同事或群聊", onClick: function () { setFwd(true); } }, "转发"),
-						h("button", { className: "tl-btn", title: "下载这张图", onClick: download }, "下载")),
+					h("div", { className: "tl-row" }, tools),
 					h("div", { className: "tl-note" }, "第 " + (at + 1) + " / " + items.length + " 张" + (it.w && it.h ? " · " + it.w + "×" + it.h : "")))), document.body),
 				fwd ? h(ForwardSheet, { item: { title: fileName(), name: fileName() }, send: function (topics, note) { return asFile().then(function (f) { return forwardFile(f, topics, note); }); },
 					onClose: function () { setFwd(false); } }) : null);
@@ -12655,6 +12709,8 @@ window.__ModuleLoader__.load({
 			const [open, setOpen] = React.useState(null);
 			const [form, setForm] = React.useState(null);
 			const [round, setRound] = React.useState(0);
+			const [meetAsk, setMeetAsk] = React.useState(false);
+			const meetOn = useMeet();
 			const more = React.useRef(false);
 			React.useEffect(function () { const t = setTimeout(function () { setQ(qIn); }, 300); return function () { clearTimeout(t); }; }, [qIn]);
 			// company-workbench-cases-v2: 860 cases from the old system's showcase: a page of 50, the next as the grid scrolls
@@ -12704,6 +12760,8 @@ window.__ModuleLoader__.load({
 				h("div", { className: "wb-stabs wb-glass", role: "tablist", style: { borderRadius: 16, borderBottom: "1px solid var(--look-glass-line)" } },
 					tabs.map(function (t) { return h("button", { key: t.id, type: "button", className: tab === t.id ? "on" : "", onClick: function () { setTab(t.id); } }, t.label); }),
 					h("span", { className: "end" },
+						// company-meet-v1: 见客, the meeting's recording and marks; while one is on, its bar is at the top of the window
+						meetOn.on ? null : h("button", { type: "button", className: "wb-btn main wb-meet-go", title: "开始见客：录音，并记下翻了哪些案例", onClick: function () { setMeetAsk(true); } }, "● 见客"),
 						h("button", { type: "button", className: "wb-ibtn", "aria-label": "收藏", title: "只看收藏", onClick: function () { setTab("cases"); setFavOnly(!favOnly); } }, wbI("star")),
 						h("button", { type: "button", className: "wb-ibtn", "aria-label": "分享", title: "复制案例名称", onClick: function () { try { navigator.clipboard.writeText(rows.map(function (c) { return c.title; }).join("\n")); wbToast("已复制 " + rows.length + " 个案例名称"); } catch (err) {} } }, wbI("link")),
 						h("button", { type: "button", className: "wb-ibtn", "aria-label": "日历", title: "日历看板在 ERP 里" }, wbI("cal")))),
@@ -12716,7 +12774,8 @@ window.__ModuleLoader__.load({
 						h("button", { type: "button", className: oldest ? "on" : "", title: oldest ? "最早的在前" : "最新的在前", onClick: function () { setOldest(!oldest); } }, wbI("sort"), "排序"),
 						h("button", { type: "button", title: "没有新消息" }, wbI("msg"), "消息")))),
 				open ? h(WbCase, { cfg: cfg, name: open, close: function () { setOpen(null); }, edit: admin ? function (rec) { setOpen(null); setForm(rec); } : null }) : null,
-				form ? h(WbCaseForm, { cfg: cfg, rec: form.name ? form : null, close: function (name) { setForm(null); if (name) { setRound(round + 1); setOpen(name); } } }) : null);
+				form ? h(WbCaseForm, { cfg: cfg, rec: form.name ? form : null, close: function (name) { setForm(null); if (name) { setRound(round + 1); setOpen(name); } } }) : null,
+				meetAsk ? h(MeetStart, { close: function () { setMeetAsk(false); }, open: open ? { case: open, title: ((rows.find(function (c) { return c.name === open; }) || {}).title) || open } : null }) : null);
 		}
 		// company-workbench-cases-v2 (the user, 2026-12-03: 「案例这个也怪怪的能不能只留一排不要跨行啊 那个检索筛选」): 案例类型、
 		// 标签、颜色 each one row, never wrapping; what does not fit goes under 更多 ▾ at the row's end (it names the pick when the
@@ -12781,12 +12840,517 @@ window.__ModuleLoader__.load({
 					list.map(function (x) { return h("span", { key: nameOf(x), className: "wb-chip" }, dot(x), nameOf(x)); }),
 					h("span", { className: "wb-chip" }, (props.cur || "更多") + " ▾")));
 		}
+		// ---- company-meet-v1: 见客 (BIGDAY, 2026-12-04: 「见客的时候有一个见客按钮 … 开始录音 … 知道你在这个软件里面的所有操作」) ----
+		// 「见客」 records the room (16 kHz mono, a WAV piece a minute to the server, server/meet_api.py) and notes what is on the
+		// screen meanwhile: a case opened, a picture large, zoomed in, the case closed, each on the meeting's clock. The likes
+		// are the server's: the words on their times against the case open then. 「复盘」 ends it: the last piece and the marks
+		// go up, the server hears, reviews and writes the enquiry; the bar follows it and shows what came out.
+		// The state lives here, not in a page: the recording goes on whatever page is open.
+		const MEET_RATE = 16000;
+		const MEET_PIECE = MEET_RATE * 60;
+		const meet = { on: false, phase: "", id: "", guest: "", lead: "", folder: "", t0: 0, seq: 0, at: 0, buf: [], n: 0, queue: [], marks: [],
+			live: [], err: "", sending: false, stream: null, ac: null, node: null, src: null, subs: [], view: null, root: null, hear: true };
+		function meetEmit() { meet.subs.slice().forEach(function (f) { try { f(); } catch (err) {} }); }
+		function meetSub(fn) { meet.subs.push(fn); return function () { meet.subs = meet.subs.filter(function (x) { return x !== fn; }); }; }
+		function meetNow() { return meet.t0 ? Date.now() - meet.t0 : 0; }
+		// A mark while recording (the case page and the viewer call it; nothing happens when no meeting is on).
+		function meetMark(k, x) {
+			if (!meet.on || meet.phase !== "rec") return;
+			meet.marks.push(Object.assign({ t: meetNow(), k: k }, x || {}));
+		}
+		// Float samples at `rate` to 16 kHz 16-bit (each output sample the mean of the input it covers).
+		function meetDown(f32, rate) {
+			const ratio = rate / MEET_RATE;
+			const n = Math.floor(f32.length / ratio);
+			const out = new Int16Array(n);
+			for (let i = 0; i < n; i++) {
+				const a = Math.floor(i * ratio);
+				const b = Math.max(a + 1, Math.floor((i + 1) * ratio));
+				let s = 0;
+				for (let j = a; j < b && j < f32.length; j++) s += f32[j];
+				const v = Math.max(-1, Math.min(1, s / (b - a)));
+				out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+			}
+			return out;
+		}
+		function meetWav(pcm) {
+			const out = new Uint8Array(44 + pcm.length * 2);
+			const dv = new DataView(out.buffer);
+			const tag = function (at, s) { for (let i = 0; i < 4; i++) out[at + i] = s.charCodeAt(i); };
+			tag(0, "RIFF"); dv.setUint32(4, 36 + pcm.length * 2, true); tag(8, "WAVE"); tag(12, "fmt ");
+			dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, MEET_RATE, true);
+			dv.setUint32(28, MEET_RATE * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); tag(36, "data"); dv.setUint32(40, pcm.length * 2, true);
+			for (let i = 0; i < pcm.length; i++) dv.setInt16(44 + i * 2, pcm[i], true);
+			return out;
+		}
+		function meetB64(u8) {
+			return new Promise(function (res, rej) {
+				const fr = new FileReader();
+				fr.onload = function () { res(String(fr.result).replace(/^data:[^,]*,/, "")); };
+				fr.onerror = function () { rej(fr.error); };
+				fr.readAsDataURL(new Blob([u8], { type: "audio/wav" }));
+			});
+		}
+		function meetFlush() {
+			if (!meet.n) return;
+			const pcm = new Int16Array(meet.n);
+			let at = 0;
+			meet.buf.forEach(function (b) { pcm.set(b, at); at += b.length; });
+			meet.buf = [];
+			meet.n = 0;
+			meet.queue.push({ seq: meet.seq, at: meet.at, wav: meetWav(pcm), tries: 0 });
+			meet.seq += 1;
+			meet.at += Math.round(pcm.length * 1000 / MEET_RATE);
+			meetPump();
+		}
+		// The pieces go up one at a time, in order, with the marks made since; a piece that does not get there is tried
+		// again in 8 seconds (the network in a shop comes and goes), the marks with it.
+		function meetPump() {
+			if (meet.sending || !meet.queue.length || !meet.id) return;
+			meet.sending = true;
+			const c = meet.queue[0];
+			const ev = meet.marks.splice(0);
+			meetB64(c.wav).then(function (data) {
+				return wbCall("meet_chunk", { id: meet.id, seq: c.seq, at: c.at, data: data, events: ev });
+			}).then(function (j) {
+				meet.sending = false;
+				if (j && j.ok) {
+					meet.queue.shift();
+					meet.live = j.live || meet.live;
+					meet.err = "";
+				} else {
+					meet.marks = ev.concat(meet.marks);
+					c.tries += 1;
+					meet.err = (j && j.error) || "录音没传上去";
+					if (j && j.httpStatus >= 400 && j.httpStatus < 500 && j.httpStatus !== 401 && c.tries >= 3) meet.queue.shift();
+				}
+				meetEmit();
+				if (meet.queue.length) setTimeout(meetPump, j && j.ok ? 0 : 8000);
+			}, function () {
+				meet.sending = false;
+				meet.marks = ev.concat(meet.marks);
+				meet.err = "录音没传上去，稍后再试";
+				meetEmit();
+				setTimeout(meetPump, 8000);
+			});
+		}
+		function meetStopMic() {
+			try { if (meet.node) meet.node.disconnect(); } catch (err) {}
+			try { if (meet.src) meet.src.disconnect(); } catch (err) {}
+			try { if (meet.stream) meet.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (err) {}
+			try { if (meet.ac) meet.ac.close(); } catch (err) {}
+			meet.node = meet.src = meet.stream = meet.ac = null;
+		}
+		function meetLeave(e) { if (meet.on && meet.phase === "rec") { e.preventDefault(); e.returnValue = "见客还在录音"; return e.returnValue; } return undefined; }
+		// The microphone first, and the recording starts at once (the guests are at the door); the server's meeting is
+		// made meanwhile (its folder closed to the right people first, which can take a while): the pieces wait for it.
+		function meetStart(opt) {
+			if (meet.on) return Promise.resolve({ ok: false, error: "已经在见客了" });
+			const md = navigator.mediaDevices;
+			if (!md || !md.getUserMedia) return Promise.resolve({ ok: false, error: "这里用不了麦克风：请更新 TDH 后再试" });
+			return md.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
+				const AC = window.AudioContext || window.webkitAudioContext;
+				let ac = null;
+				try { ac = new AC({ sampleRate: MEET_RATE }); } catch (err) { ac = new AC(); }
+				Object.assign(meet, { on: true, phase: "rec", id: "", guest: opt.guest || "", lead: opt.lead || "", folder: "", t0: Date.now(),
+					seq: 0, at: 0, buf: [], n: 0, queue: [], marks: [], live: [], err: "", hear: true, view: null, stream: stream, ac: ac });
+				meet.src = ac.createMediaStreamSource(stream);
+				meet.node = ac.createScriptProcessor(4096, 1, 1);
+				meet.node.onaudioprocess = function (e) {
+					if (meet.phase !== "rec") return;
+					const s = meetDown(e.inputBuffer.getChannelData(0), ac.sampleRate);
+					meet.buf.push(s);
+					meet.n += s.length;
+					if (meet.n >= MEET_PIECE) meetFlush();
+				};
+				meet.src.connect(meet.node);
+				meet.node.connect(ac.destination);
+				window.addEventListener("beforeunload", meetLeave);
+				if (opt.open) meetMark("case_open", opt.open); // the case on the screen right now is the first mark
+				meetMount();
+				meetEmit();
+				const t0 = meet.t0;
+				wbCall("meet_start", { lead: opt.lead || "", guest: opt.guest || "" }).then(function (j) {
+					if (meet.t0 !== t0) { if (j.ok) wbCall("meet_drop", { id: j.id }); return; }  // given up meanwhile
+					if (!j.ok) { wbToast("见客没开始：" + (j.error || "服务器没回答")); meetReset(); return; }
+					Object.assign(meet, { id: j.id, guest: j.guest || meet.guest, lead: j.lead || meet.lead, folder: j.folder || "", hear: !!j.hear,
+						err: j.hear ? "" : "服务器还没有转写密钥：录音照样存" });
+					meetEmit();
+					meetPump();
+				});
+				return { ok: true };
+			}, function (err) {
+				return { ok: false, error: err && err.name === "NotAllowedError" ? "麦克风没有被允许：请在弹出的提示里点「允许」" : "麦克风没打开（" + ((err && err.name) || "未知") + "）" };
+			});
+		}
+		function meetReset() {
+			meetStopMic();
+			window.removeEventListener("beforeunload", meetLeave);
+			Object.assign(meet, { on: false, phase: "", id: "", guest: "", lead: "", folder: "", t0: 0, seq: 0, at: 0, buf: [], n: 0, queue: [], marks: [], live: [], err: "", view: null });
+			meetEmit();
+			if (meet.root) { const r = meet.root; meet.root = null; setTimeout(function () { try { r.unmount(); } catch (err) {} const el = document.querySelector("[data-cs-meet-host]"); if (el) el.remove(); }, 0); }
+		}
+		function meetFollow() {
+			wbCall("meet_get", { id: meet.id }).then(function (j) {
+				if (!meet.on) return;
+				if (j.ok) {
+					meet.view = j.meet;
+					if (j.meet.state === "done") { meet.phase = "done"; meetEmit(); return; }
+					if (j.meet.state === "failed") { meet.phase = "failed"; meet.err = j.meet.error || "复盘没做完"; meetEmit(); return; }
+				}
+				meetEmit();
+				setTimeout(meetFollow, 2500);
+			});
+		}
+		// 复盘: the last piece, every piece up (two minutes at most for a slow network), then the server's review.
+		function meetReview() {
+			if (!meet.on) return;
+			if (meet.phase === "rec") {
+				meetMark("case_close", {});
+				meet.phase = "send";
+				meetFlush();
+				meetStopMic();
+				meet.ended = meetNow();
+				window.removeEventListener("beforeunload", meetLeave);
+				meetEmit();
+			}
+			const until = Date.now() + 120000;
+			const wait = function () {
+				if ((meet.queue.length || !meet.id) && Date.now() < until) { meetPump(); setTimeout(wait, 500); return; }
+				if (!meet.id) { meet.phase = "failed"; meet.err = "服务器一直没回答，这次见客没存上"; meetEmit(); return; }
+				meet.phase = "review";
+				meet.err = meet.queue.length ? "有 " + meet.queue.length + " 段录音没传上去，复盘先用已传的" : "";
+				meetEmit();
+				wbCall("meet_review", { id: meet.id, events: meet.marks.splice(0), ended: meet.ended || 0 }).then(function (j) {
+					if (!j.ok) { meet.phase = "failed"; meet.err = j.error; meetEmit(); return; }
+					meet.view = j.meet;
+					meetFollow();
+				});
+			};
+			wait();
+		}
+		function meetDrop() {
+			const id = meet.id;
+			meetReset();
+			if (id) wbCall("meet_drop", { id: id });
+		}
+		function meetMount() {
+			if (meet.root || !document.body) return;
+			if (!document.getElementById("cs-meet-css")) {
+				const st = document.createElement("style");
+				st.id = "cs-meet-css";
+				st.textContent = MEET_CSS;
+				document.head.appendChild(st);
+			}
+			const el = document.createElement("div");
+			el.setAttribute("data-cs-meet-host", "1");
+			document.body.appendChild(el);
+			if (ReactDOM.createRoot) { meet.root = ReactDOM.createRoot(el); meet.root.render(React.createElement(MeetBar)); }
+			else { ReactDOM.render(React.createElement(MeetBar), el); meet.root = { unmount: function () { ReactDOM.unmountComponentAtNode(el); } }; }
+		}
+		const MEET_CSS = [
+			".cs-meet-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1760; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px;",
+			"  border-radius: 22px; background: var(--look-glass, rgba(255,255,255,.6)); border: 1px solid var(--look-glass-line, rgba(255,255,255,.7)); color: var(--look-ink, #1c1c1e);",
+			"  backdrop-filter: blur(22px) saturate(1.6); -webkit-backdrop-filter: blur(22px) saturate(1.6); box-shadow: 0 8px 30px rgba(0,0,0,.14); font-size: 13px; max-width: calc(100vw - 32px); }",
+			".cs-meet-bar .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--look-red, #ff453a); animation: cs-meet-blink 1.4s ease-in-out infinite; flex: none; }",
+			"@keyframes cs-meet-blink { 50% { opacity: .3; } }",
+			".cs-meet-bar .tm { font-variant-numeric: tabular-nums; font-weight: 600; } .cs-meet-bar .who { color: var(--look-ink2, #6e6e73); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".cs-meet-bar .lk { color: var(--look-red, #ff453a); font-weight: 600; } .cs-meet-bar .er { color: var(--look-orange, #c26a00); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".cs-meet-btn { height: 30px; padding: 0 14px; border-radius: 15px; border: 1px solid var(--look-glass-line, rgba(255,255,255,.7)); background: transparent; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }",
+			".cs-meet-btn.main { background: var(--look-accent, #2f6fe4); border-color: transparent; color: #fff; font-weight: 600; } .cs-meet-btn:hover { filter: brightness(1.06); }",
+			".cs-meet-btn.rec { background: var(--look-red, #ff453a); border-color: transparent; color: #fff; font-weight: 600; }",
+			".cs-meet-mask { position: fixed; inset: 0; z-index: 1780; display: grid; place-items: center; background: rgba(20,28,48,.16); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }",
+			".cs-meet-card { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 60px); overflow: auto; border-radius: 24px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px;",
+			"  background: var(--look-glass, rgba(255,255,255,.62)); border: 1px solid var(--look-glass-line, rgba(255,255,255,.78)); color: var(--look-ink, #1c1c1e);",
+			"  backdrop-filter: blur(28px) saturate(1.6); -webkit-backdrop-filter: blur(28px) saturate(1.6); box-shadow: 0 18px 60px rgba(0,0,0,.2); font-size: 13.5px; }",
+			".cs-meet-card h3 { margin: 0; font-size: 17px; } .cs-meet-card .sub { color: var(--look-ink2, #6e6e73); font-size: 12.5px; }",
+			".cs-meet-card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .cs-meet-card .end { justify-content: flex-end; }",
+			".cs-meet-card input, .cs-meet-card select { height: 34px; border-radius: 12px; border: 1px solid var(--look-glass-line, rgba(0,0,0,.1)); background: var(--look-soft, rgba(120,120,128,.1));",
+			"  color: inherit; font: inherit; padding: 0 12px; min-width: 0; flex: 1; outline: none; }",
+			".cs-meet-pick { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }",
+			".cs-meet-pick button { text-align: left; padding: 8px 12px; border-radius: 12px; border: 1px solid transparent; background: var(--look-soft, rgba(120,120,128,.1)); color: inherit; font: inherit; cursor: pointer; }",
+			".cs-meet-pick button.on { border-color: var(--look-accent, #2f6fe4); background: color-mix(in srgb, var(--look-accent, #2f6fe4) 14%, transparent); }",
+			".cs-meet-pick small { color: var(--look-ink2, #6e6e73); margin-left: 8px; }",
+			".cs-meet-sec { display: flex; flex-direction: column; gap: 4px; } .cs-meet-sec b { font-size: 12.5px; color: var(--look-ink2, #6e6e73); font-weight: 600; }",
+			".cs-meet-sec ul { margin: 0; padding-left: 18px; } .cs-meet-sec li { margin: 2px 0; }",
+			".cs-meet-kv { display: grid; grid-template-columns: 56px 1fr; gap: 4px 10px; } .cs-meet-kv span { color: var(--look-ink2, #6e6e73); }",
+			".cs-meet-like { display: flex; gap: 8px; align-items: baseline; } .cs-meet-like i { font-style: normal; color: var(--look-red, #ff453a); }",
+			".cs-meet-shot { max-height: 52vh; overflow: auto; border-radius: 14px; background: var(--look-soft, rgba(120,120,128,.1)); display: grid; place-items: center; min-height: 120px; }",
+			".cs-meet-shot img { width: 100%; display: block; }",
+			".cs-meet-link { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; padding: 8px 10px; border-radius: 10px; background: var(--look-soft, rgba(120,120,128,.1)); }"
+		].join("\n");
+		function meetClock(ms) { const s = Math.max(0, Math.floor((ms || 0) / 1000)); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }
+		function useMeet() {
+			const [, tick] = React.useState(0);
+			React.useEffect(function () { return meetSub(function () { tick(function (n) { return n + 1; }); }); }, []);
+			return meet;
+		}
+		function MeetBar() {
+			const h = React.createElement;
+			const m = useMeet();
+			const [, sec] = React.useState(0);
+			React.useEffect(function () { const t = setInterval(function () { sec(function (n) { return n + 1; }); }, 1000); return function () { clearInterval(t); }; }, []);
+			const [sure, setSure] = React.useState(false);
+			if (!m.on) return null;
+			const likes = (m.view && m.view.live && m.view.live.length ? m.view.live : m.live) || [];
+			if (m.phase === "done" || m.phase === "failed") return ReactDOM.createPortal(h(MeetResult, { m: m }), document.body);
+			const v = m.view || {};
+			const working = m.phase === "send" ? "正在传录音" + (m.queue.length > 1 ? "（还有 " + m.queue.length + " 段）" : "") + "…"
+				: m.phase === "review" ? (v.step === "hear" || !v.step ? "正在转写（" + (v.heard || 0) + " / " + (v.segs || m.seq) + " 分钟）…" : v.step === "review" ? "正在归纳重点…" : v.step === "lead" ? "正在写客资…" : "正在存档…") : "";
+			return h("div", { className: "cs-meet-bar", role: "status", "data-cs-meet": m.phase },
+				m.phase === "rec" ? h("span", { className: "dot" }) : null,
+				h("span", null, m.phase === "rec" ? "见客中" : "复盘"),
+				m.phase === "rec" ? h("span", { className: "tm" }, meetClock(meetNow())) : null,
+				m.guest ? h("span", { className: "who" }, m.guest) : null,
+				likes.length ? h("span", { className: "lk", title: "从录音里听出喜欢：" + likes.map(function (x) { return x.title; }).join("、") }, "♥ " + likes.length) : null,
+				working ? h("span", { className: "who", style: { maxWidth: 260 } }, working) : null,
+				m.err ? h("span", { className: "er", title: m.err }, m.err) : null,
+				m.phase === "rec" && m.queue.length > 1 ? h("span", { className: "er" }, m.queue.length + " 段待上传") : null,
+				m.phase === "rec" ? h("button", { type: "button", className: "cs-meet-btn main", onClick: meetReview }, "复盘") : null,
+				m.phase === "rec" ? (sure ? h("button", { type: "button", className: "cs-meet-btn rec", onClick: meetDrop, onMouseLeave: function () { setSure(false); } }, "确认放弃录音")
+					: h("button", { type: "button", className: "cs-meet-btn", onClick: function () { setSure(true); } }, "放弃")) : null);
+		}
+		function MeetResult(props) {
+			const h = React.createElement;
+			const m = props.m;
+			const v = m.view || {};
+			const r = v.result || {};
+			const g = r.review || {};
+			const lead = r.lead || {};
+			const files = r.files || {};
+			const likes = r.likes || [];
+			const kv = [["婚期", g.date], ["场地", g.venue], ["预算", g.budget], ["桌数", g.tables], ["喜好", g.style], ["电话", g.phone]].filter(function (x) { return x[1]; });
+			const list = function (title, xs) { return xs && xs.length ? h("div", { className: "cs-meet-sec" }, h("b", null, title), h("ul", null, xs.map(function (x, i) { return h("li", { key: i }, x); }))) : null; };
+			return h("div", { className: "cs-meet-mask", "data-cs-meet": m.phase },
+				h("div", { className: "cs-meet-card", role: "dialog", "aria-label": "见客复盘" },
+					h("div", { className: "row" }, h("h3", { style: { flex: 1 } }, "见客复盘" + (m.guest || lead.customer ? "：" + (lead.customer || m.guest) : "")),
+						h("button", { type: "button", className: "cs-meet-btn", onClick: meetReset }, "关闭")),
+					m.phase === "failed" ? h(React.Fragment, null, h("div", { className: "sub", style: { color: "var(--look-orange)" } }, m.err || "复盘没做完"),
+						h("div", { className: "row end" }, h("button", { type: "button", className: "cs-meet-btn main", onClick: function () { meet.phase = "review"; meet.err = ""; meetEmit(); meetReview(); } }, "再复盘一次"))) : null,
+					m.phase === "done" ? h(React.Fragment, null,
+						h("div", { className: "sub" }, (lead.ok ? (lead.made ? "已新建客资：" : "已写进客资的跟进记录：") + (lead.customer || lead.name) : "客资没写上：" + (lead.error || "")) +
+							(files.ok ? " · 录音、转写、复盘存在公司盘 " + files.dir : files.error ? " · " + files.error : "")),
+						!r.key ? h("div", { className: "sub", style: { color: "var(--look-orange)" } }, "服务器还没有转写密钥（runtime\\groq.key），这次只存了录音和操作记录。") : null,
+						r.key && !r.model && r.lines ? h("div", { className: "sub" }, "模型没有回答，下面只有转写里能直接看出的内容。") : null,
+						g.summary ? h("div", { className: "cs-meet-sec" }, h("b", null, "聊了什么"), h("div", null, g.summary)) : null,
+						kv.length ? h("div", { className: "cs-meet-kv" }, kv.map(function (x) { return h(React.Fragment, { key: x[0] }, h("span", null, x[0]), h("div", null, x[1])); })) : null,
+						likes.length ? h("div", { className: "cs-meet-sec" }, h("b", null, "喜欢的案例（自动标出）"), likes.map(function (x, i) {
+							return h("div", { key: i, className: "cs-meet-like" }, h("i", null, "♥"), h("span", null, x.title), h("span", { className: "sub" }, meetClock(x.t) + (x.why ? " · " + x.why : "")));
+						})) : null,
+						list("客人喜好", g.prefs), list("待确认", g.todo),
+						(r.cases || []).length ? h("div", { className: "cs-meet-sec" }, h("b", null, "看过的案例"), h("div", { className: "sub" },
+							r.cases.map(function (c) { return c.title + " " + meetClock(c.ms); }).join(" · "))) : null,
+						r.unheard && r.unheard.length ? h("div", { className: "sub" }, "有 " + r.unheard.length + " 分钟没转写出来（录音照样存了）。") : null) : null));
+		}
+		function MeetStart(props) {
+			const h = React.createElement;
+			const [guest, setGuest] = React.useState("");
+			const [q, setQ] = React.useState("");
+			const [rows, setRows] = React.useState([]);
+			const [lead, setLead] = React.useState(null);
+			const [busy, setBusy] = React.useState(false);
+			const [err, setErr] = React.useState("");
+			React.useEffect(function () {
+				if (!q.trim()) { setRows([]); return undefined; }
+				let live = true;
+				const t = setTimeout(function () { wbCall("lead_list", { q: q.trim(), size: 15 }).then(function (j) { if (live && j.ok) setRows(j.rows || []); }); }, 300);
+				return function () { live = false; clearTimeout(t); };
+			}, [q]);
+			const go = function () {
+				setBusy(true);
+				setErr("");
+				meetStart({ lead: lead ? lead.name : "", guest: guest.trim() || (lead ? lead.customer : ""), open: props.open }).then(function (j) {
+					setBusy(false);
+					if (!j.ok) setErr(j.error || "没开始");
+					else props.close();
+				});
+			};
+			return ReactDOM.createPortal(h("div", { className: "cs-meet-mask", onMouseDown: function (e) { if (e.target === e.currentTarget) props.close(); } },
+				h("div", { className: "cs-meet-card", role: "dialog", "aria-label": "开始见客" },
+					h("h3", null, "见客"),
+					h("div", { className: "sub" }, "开始后录下这次面谈，同时记下你翻了哪些案例、放大了哪张图。客人说喜欢哪个案例，复盘时会自动标出来。录音存进这台客自己的文件夹，只有管理员和这台客的负责人能看。"),
+					h("div", { className: "row" }, h("input", { value: guest, placeholder: "客人怎么称呼（可以不填，复盘时从录音里认）", "aria-label": "客人称呼", onChange: function (e) { setGuest(e.target.value); } })),
+					h("div", { className: "row" }, h("input", { value: q, placeholder: "已经是客资？搜名字或电话，选上就写进这条客资", "aria-label": "搜客资", onChange: function (e) { setQ(e.target.value); } })),
+					rows.length ? h("div", { className: "cs-meet-pick" }, rows.map(function (r) {
+						return h("button", { key: r.name, type: "button", className: lead && lead.name === r.name ? "on" : "", onClick: function () { setLead(lead && lead.name === r.name ? null : r); } },
+							r.customer || r.name, h("small", null, [r.source, r.state].filter(Boolean).join(" · ")));
+					})) : null,
+					lead ? h("div", { className: "sub" }, "复盘会写进客资「" + (lead.customer || lead.name) + "」的跟进记录。") : h("div", { className: "sub" }, "不选客资：复盘时新建一条。"),
+					err ? h("div", { className: "sub", style: { color: "var(--look-orange)" } }, err) : null,
+					h("div", { className: "row end" },
+						h("button", { type: "button", className: "cs-meet-btn", onClick: props.close }, "取消"),
+						h("button", { type: "button", className: "cs-meet-btn rec", disabled: busy, onClick: go }, busy ? "正在打开麦克风…" : "开始见客")))), document.body);
+		}
+
+		// ---- company-meet-v1: 案例分享给客人 (the site, 2026-12-04: 「最好是一个在线链接；做不到的话，至少能把一个案例生成一张拼图」) ----
+		// The collage: the case's name and words on top, up to 12 pictures in rows of one height (the case page's own
+		// layout, wbJustify), 1080 wide, for WeChat. The pictures are this desk's own (/company/workbench/img), so the
+		// canvas can be read back.
+		const COLLAGE_W = 1080;
+		function collagePlan(pics, head) {
+			const P = 44;
+			const G = 10;
+			const list = (pics || []).filter(function (x) { return x && x.width > 0 && x.height > 0; }).slice(0, 12);
+			const rows = wbJustify(list, COLLAGE_W - 2 * P, list.length <= 2 ? 560 : list.length <= 6 ? 340 : 280, G);
+			let y = P + (head || 150);
+			const cells = [];
+			rows.forEach(function (r) {
+				const used = r.items.reduce(function (a, x) { return a + x.w; }, 0) + G * (r.items.length - 1);
+				let x = P + Math.max(0, Math.floor((COLLAGE_W - 2 * P - used) / 2));
+				r.items.forEach(function (c) { cells.push({ it: c.it, x: x, y: Math.round(y), w: c.w, h: Math.round(r.h) }); x += c.w + G; });
+				y += r.h + G;
+			});
+			return { w: COLLAGE_W, h: Math.round(y - G + 70), cells: cells, pad: P };
+		}
+		function caseCollage(o) {
+			const load = function (src) {
+				return new Promise(function (res) {
+					const im = new Image();
+					im.onload = function () { res(im); };
+					im.onerror = function () { res(null); };
+					im.src = src;
+				});
+			};
+			return Promise.all((o.pics || []).slice(0, 12).map(function (p) { return load(p.src); })).then(function (ims) {
+				const pics = ims.map(function (im) { return im ? { im: im, width: im.naturalWidth, height: im.naturalHeight } : null; }).filter(Boolean);
+				if (!pics.length) throw new Error("这个案例的图片没读出来");
+				const plan = collagePlan(pics, o.sub ? 150 : 112);
+				const cv = document.createElement("canvas");
+				cv.width = plan.w;
+				cv.height = plan.h;
+				const g = cv.getContext && cv.getContext("2d");
+				if (!g) throw new Error("这里画不了图");
+				const font = "'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif";
+				g.fillStyle = "#f7f4ef";
+				g.fillRect(0, 0, plan.w, plan.h);
+				g.textBaseline = "top";
+				g.fillStyle = "#8a8378";
+				g.font = "500 24px " + font;
+				if (o.brand) g.fillText(o.brand, plan.pad, plan.pad);
+				g.fillStyle = "#1f1d1a";
+				g.font = "600 46px " + font;
+				let title = String(o.title || "");
+				while (title.length > 1 && g.measureText(title).width > plan.w - 2 * plan.pad) title = title.slice(0, -2) + "…";
+				g.fillText(title, plan.pad, plan.pad + 36);
+				if (o.sub) {
+					g.fillStyle = "#6d675f";
+					g.font = "400 26px " + font;
+					let sub = String(o.sub);
+					while (sub.length > 1 && g.measureText(sub).width > plan.w - 2 * plan.pad) sub = sub.slice(0, -2) + "…";
+					g.fillText(sub, plan.pad, plan.pad + 96);
+				}
+				plan.cells.forEach(function (c) {
+					const im = c.it.im;
+					const s = Math.max(c.w / im.naturalWidth, c.h / im.naturalHeight);
+					const sw = c.w / s;
+					const sh = c.h / s;
+					g.save();
+					g.beginPath();
+					if (g.roundRect) g.roundRect(c.x, c.y, c.w, c.h, 12); else g.rect(c.x, c.y, c.w, c.h);
+					g.clip();
+					g.drawImage(im, (im.naturalWidth - sw) / 2, (im.naturalHeight - sh) / 2, sw, sh, c.x, c.y, c.w, c.h);
+					g.restore();
+				});
+				g.fillStyle = "#a39b90";
+				g.font = "400 22px " + font;
+				g.textAlign = "center";
+				g.fillText((o.brand ? o.brand + " · " : "") + "案例", plan.w / 2, plan.h - 48);
+				return cv;
+			});
+		}
+		function WbShare(props) {
+			const h = React.createElement;
+			const r = props.rec;
+			const [tab, setTab] = React.useState("pic");
+			const [shot, setShot] = React.useState(null); // { url, jpg, png } or { err }
+			const [fwd, setFwd] = React.useState(false);
+			const [links, setLinks] = React.useState(null);
+			const [days, setDays] = React.useState(7);
+			const [made, setMade] = React.useState(null);
+			const [busy, setBusy] = React.useState(false);
+			const fileName = String(r.title || "案例").replace(/[\\/:*?"<>|\s&]+/g, "").slice(0, 40) + "-拼图.jpg";
+			React.useEffect(function () {
+				let live = true;
+				let url = "";
+				const sub = [r.kind, r.hotel, r.tags].filter(Boolean).join(" · ").replace(/[,，]/g, " ");
+				caseCollage({ title: r.title, sub: sub, brand: SITE_BRAND_LABEL && SITE_BRAND_LABEL !== "TDHarness" ? SITE_BRAND_LABEL : "", pics: props.pics }).then(function (cv) {
+					return new Promise(function (res) { cv.toBlob(function (jpg) { cv.toBlob(function (png) { res({ jpg: jpg, png: png }); }, "image/png"); }, "image/jpeg", 0.9); });
+				}).then(function (b) {
+					if (!b.jpg) throw new Error("这张拼图没生成出来");
+					url = URL.createObjectURL(b.jpg);
+					if (live) setShot({ url: url, jpg: b.jpg, png: b.png }); else URL.revokeObjectURL(url);
+				}).catch(function (e) { if (live) setShot({ err: (e && e.message) || "拼图没做出来" }); });
+				meetMark("share", { case: r.name, title: r.title });
+				return function () { live = false; if (url) URL.revokeObjectURL(url); };
+			}, [r.name]);
+			const listLinks = function () { wbCall("case_share_list", { name: r.name }).then(function (j) { setLinks(j.ok ? j : { on: false, rows: [], error: j.error }); }); };
+			React.useEffect(function () { if (tab === "link" && !links) listLinks(); }, [tab]);
+			const save = function () {
+				const a = document.createElement("a");
+				a.href = shot.url;
+				a.download = fileName;
+				a.style.display = "none";
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+			};
+			const copyPic = function () {
+				try {
+					navigator.clipboard.write([new ClipboardItem({ "image/png": shot.png })]).then(function () { wbToast("拼图已复制，到微信里粘贴就能发"); }, function () { wbToast("这里复制不了图片，请用「保存图片」"); });
+				} catch (err) { wbToast("这里复制不了图片，请用「保存图片」"); }
+			};
+			const make = function () {
+				setBusy(true);
+				wbCall("case_share_make", { name: r.name, days: days }).then(function (j) {
+					setBusy(false);
+					if (!j.ok) { wbToast(j.error); return; }
+					setMade(j);
+					try { navigator.clipboard.writeText(j.url); wbToast("链接已复制，" + j.days + " 天内有效"); } catch (err) {}
+					listLinks();
+				});
+			};
+			return ReactDOM.createPortal(h("div", { className: "cs-meet-mask", "data-wb-share": "1", onMouseDown: function (e) { if (e.target === e.currentTarget) props.close(); } },
+				h("div", { className: "cs-meet-card", role: "dialog", "aria-label": "分享给客人" },
+					h("div", { className: "row" }, h("h3", { style: { flex: 1 } }, "分享给客人：" + r.title), h("button", { type: "button", className: "cs-meet-btn", onClick: props.close }, "关闭")),
+					h("div", { className: "row" },
+						h("button", { type: "button", className: "cs-meet-btn" + (tab === "pic" ? " main" : ""), onClick: function () { setTab("pic"); } }, "生成拼图"),
+						h("button", { type: "button", className: "cs-meet-btn" + (tab === "link" ? " main" : ""), onClick: function () { setTab("link"); } }, "在线链接")),
+					tab === "pic" ? h(React.Fragment, null,
+						h("div", { className: "cs-meet-shot" }, !shot ? h("span", { className: "sub" }, "正在拼图…") : shot.err ? h("span", { className: "sub" }, shot.err) : h("img", { src: shot.url, alt: "拼图" })),
+						h("div", { className: "row end" },
+							h("button", { type: "button", className: "cs-meet-btn", disabled: !shot || !!shot.err, onClick: function () { setFwd(true); } }, "转发给同事"),
+							h("button", { type: "button", className: "cs-meet-btn", disabled: !shot || !!shot.err || !shot.png, onClick: copyPic }, "复制图片"),
+							h("button", { type: "button", className: "cs-meet-btn main", disabled: !shot || !!shot.err, onClick: save }, "保存图片"))) : null,
+					tab === "link" ? h(React.Fragment, null,
+						!links ? h("div", { className: "sub" }, "正在读取…") : !links.on ? h("div", { className: "sub" }, links.error || "在线链接没开。发给客人请用「生成拼图」。") : h(React.Fragment, null,
+							h("div", { className: "sub" }, "链接用公司自己的地址：只有在公司网络里、装了公司证书的电脑和手机能打开（适合店里的平板、同事之间）。发给公司外的客人请用「生成拼图」。"),
+							h("div", { className: "sub" }, "打开不用登录，只能看这一个案例（不含价格），到期自动失效，随时可以停用。"),
+							h("div", { className: "row" }, h("select", { value: days, "aria-label": "有效期", style: { flex: "none", width: 120 }, onChange: function (e) { setDays(Number(e.target.value)); } },
+								[3, 7, 30].map(function (d) { return h("option", { key: d, value: d }, d + " 天有效"); })),
+								h("button", { type: "button", className: "cs-meet-btn main", disabled: busy, onClick: make }, "生成链接并复制")),
+							made ? h("div", { className: "cs-meet-link" }, made.url) : null,
+							(links.rows || []).length ? h("div", { className: "cs-meet-sec" }, h("b", null, "发过的链接"), links.rows.map(function (x) {
+								return h("div", { key: x.token, className: "row" }, h("span", { className: "sub", style: { flex: 1 } }, x.made.slice(5, 16).replace("T", " ") + " 发 · " + (x.live ? x.until.slice(5, 10) + " 前有效" : x.stopped ? "已停用" : "已过期")),
+									x.live ? h("button", { type: "button", className: "cs-meet-btn", onClick: function () { try { navigator.clipboard.writeText(x.url); wbToast("链接已复制"); } catch (err) {} } }, "复制") : null,
+									x.live ? h("button", { type: "button", className: "cs-meet-btn", onClick: function () { wbCall("case_share_stop", { token: x.token }).then(function () { listLinks(); }); } }, "停用") : null);
+							})) : null)) : null),
+				fwd && shot && shot.jpg ? h(ForwardSheet, { item: { title: fileName, name: fileName }, send: function (topics, note) { return forwardFile(new File([shot.jpg], fileName, { type: "image/jpeg" }), topics, note); },
+					onClose: function () { setFwd(false); } }) : null), document.body);
+		}
 		function WbCase(props) {
 			const cfg = props.cfg;
 			const h = React.createElement;
 			const [j, setJ] = React.useState(null);
 			const [big, setBig] = React.useState(null);
+			const [share, setShare] = React.useState(false);
 			React.useEffect(function () { wbCall("case_get", { name: props.name }).then(setJ); }, [props.name]);
+			// company-meet-v1: while a meeting is on, the case on the screen is noted (open, closed), on the meeting's clock
+			const shownTitle = j && j.ok ? String(j.record.title || "") : "";
+			React.useEffect(function () {
+				if (!shownTitle) return undefined;
+				meetMark("case_open", { case: props.name, title: shownTitle });
+				return function () { meetMark("case_close", { case: props.name }); };
+			}, [props.name, shownTitle]);
 			if (!j) return h(WbSheet, { title: "…", close: props.close }, h("div", { className: "wb-muted" }, "正在读取…"));
 			if (!j.ok) return h(WbSheet, { title: "", close: props.close }, h("div", { className: "wb-err" }, j.error));
 			const r = j.record;
@@ -12794,12 +13358,17 @@ window.__ModuleLoader__.load({
 			const links = String(r.video || "").split(/\s+/).filter(function (x) { return /^https?:\/\//i.test(x); });
 			const pics = (j.images || []).map(function (im) { return { key: String(im.idx), width: im.width, height: im.height, alt: im.caption || r.title,
 				thumb: wbImg("case", r.name + "~" + im.idx, "t"), src: wbImg("case", r.name + "~" + im.idx, "f") }; });
-			return h(WbSheet, { title: r.title, close: props.close, tools: props.edit ? h("button", { type: "button", className: "wb-btn", onClick: function () { props.edit(r); } }, "编辑") : null },
+			const sharePics = pics.length ? pics.map(function (x) { return { src: x.thumb, width: x.width, height: x.height }; }) : r.cover ? [{ src: wbImg("case", r.name, "f") }] : [];
+			return h(WbSheet, { title: r.title, close: props.close, tools: h(React.Fragment, null,
+					h("button", { type: "button", className: "wb-btn main", title: "做成拼图，或生成一个客人不用登录就能看的链接", onClick: function () { setShare(true); } }, "分享给客人"),
+					props.edit ? h("button", { type: "button", className: "wb-btn", onClick: function () { props.edit(r); } }, "编辑") : null) },
+				share ? h(WbShare, { rec: r, pics: sharePics, close: function () { setShare(false); } }) : null,
 				// company-workbench-cases-v4: the pictures at their own proportions, in rows that fill the width; with none, the cover
 				!(j.images || []).length && r.cover ? h("button", { type: "button", className: "wb-photo", "aria-label": "看大图", onClick: function () { setBig("c"); } }, h("img", { alt: r.title, src: wbImg("case", r.name, "f") })) : null,
 				(j.images || []).length ? h(WbJustified, { items: pics, open: setBig }) : null,
 				big ? h(WbViewer, { items: (j.images || []).length ? pics.map(function (x) { return { key: x.key, src: x.src, alt: r.title, name: r.title, w: x.width, h: x.height }; })
-					: [{ key: "c", src: wbImg("case", r.name, "f"), alt: r.title, name: r.title }], cur: big, pick: setBig, close: function () { setBig(null); } }) : null,
+					: [{ key: "c", src: wbImg("case", r.name, "f"), alt: r.title, name: r.title }], cur: big, pick: setBig, close: function () { setBig(null); },
+					full: true, track: { case: r.name, title: r.title } }) : null,
 				h("div", { className: "wb-fields" }, keys.filter(function (k) { return r[k]; }).map(function (k) { return h("div", { key: k, className: /story|description|venue_note/.test(k) ? "wide" : "" }, h("span", null, wbL(cfg, "case." + k)), h("b", { style: { whiteSpace: "pre-wrap" } }, String(r[k]))); }),
 					links.length ? h("div", { className: "wide" }, h("span", null, wbL(cfg, "case.video", "视频链接")), h("b", null, links.map(function (u, i) { return h("a", { key: i, href: u, target: "_blank", rel: "noopener noreferrer", style: { display: "block", color: "var(--accent)", wordBreak: "break-all" } }, links.length > 1 ? "视频 " + (i + 1) : "打开视频"); }))) : null));
 		}
@@ -12836,6 +13405,11 @@ window.__ModuleLoader__.load({
 		}
 		exports.WorkbenchPage = WorkbenchPage;
 		exports.CasesPage = CasesPage;
+		exports.meetState = meet; // company-meet-v1: for the proofs
+		exports.meetMark = meetMark;
+		exports.meetWav = meetWav;
+		exports.meetDown = meetDown;
+		exports.collagePlan = collagePlan;
 		exports.browserNeeded = browserNeeded; // company-opencli-silent-v1: 「the browser is wanted now」 (搜一批; the proof)
 		// company-mail-v1: 邮箱 (the user, 2026-11-21: "在TDH做一个邮箱管理系统 放在左上角跟ERP 工件 插件 定时任务 放在一起
 		// 叫邮箱 ... 登陆多个企业邮箱 ... 可以可视化 也可以直接让AI帮忙管理邮件和回复邮件"). The person's mailboxes (every
@@ -12926,7 +13500,20 @@ window.__ModuleLoader__.load({
 			"  background: var(--look-glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); font-size: 15px; color: var(--look-ink); pointer-events: none; }",
 			".tl-offline { font-size: 12px; color: var(--look-ink); background: var(--look-soft); border-radius: 10px; padding: 6px 10px; }",
 			".tl-oops { margin: 40px auto; max-width: 420px; padding: 18px 20px; border-radius: 22px; background: var(--look-glass); border: 1px solid var(--look-glass-line); color: var(--look-ink);",
-			"  box-shadow: var(--look-shadow); font-family: " + FONT + "; font-size: 13px; line-height: 1.7; }"
+			"  box-shadow: var(--look-shadow); font-family: " + FONT + "; font-size: 13px; line-height: 1.7; }",
+			// company-meet-v1: the cases' viewer full screen: the picture alone, its buttons on dark glass over it, gone while
+			// the mouse rests; the desk's own columns hidden while it is open
+			".tl-view.wb-full { background: #000; }",
+			".wb-fv-bar { position: absolute; top: 12px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px; border-radius: 20px; max-width: 48vw;",
+			"  background: rgba(30,30,34,.42); border: 1px solid rgba(255,255,255,.14); color: #fff; backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5);",
+			"  transition: opacity .35s; box-shadow: 0 6px 24px rgba(0,0,0,.3); }",
+			".wb-fv-bar .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .wb-fv-bar .n { flex: none; color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; margin-right: 4px; }",
+			".wb-fv-bar .tl-btn { flex: none; background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.16); color: #fff; }",
+			".wb-fv-bar .tl-btn:hover { background: rgba(255,255,255,.22); } .wb-fv-bar .tl-btn.main { background: var(--look-accent); border-color: transparent; color: #fff; }",
+			".tl-view.wb-full .tl-tools, .tl-view.wb-full .tl-nav { transition: opacity .35s; }",
+			".tl-view.wb-full.idle .wb-fv-bar, .tl-view.wb-full.idle .tl-tools, .tl-view.wb-full.idle .tl-nav { opacity: 0; pointer-events: none; }",
+			".tl-view.wb-full.idle .tl-stage { cursor: none; }",
+			"html[data-cs-view-full] .cs-chat-dock, html[data-cs-view-full] [data-rightbar-col], html[data-cs-view-full] .cs-mid-switch { visibility: hidden !important; }"
 		].join("\n");
 		function LibGlyph(props) {
 			const size = (props && props.size) || 16;
@@ -12963,6 +13550,7 @@ window.__ModuleLoader__.load({
 				if (!el || !nat) return;
 				const cur = z.s || fit();
 				const s2 = Math.max(0.05, Math.min(8, next));
+				if (props.onZoom) props.onZoom(s2 / fit()); // company-meet-v1: the cases' viewer notes a zoom during a meeting
 				const px = (cx == null ? el.clientWidth / 2 : cx) - el.clientWidth / 2;
 				const py = (cy == null ? el.clientHeight / 2 : cy) - el.clientHeight / 2;
 				setZ({ s: s2, x: px - (px - z.x) * s2 / cur, y: py - (py - z.y) * s2 / cur });

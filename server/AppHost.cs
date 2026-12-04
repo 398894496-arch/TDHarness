@@ -3134,11 +3134,36 @@ internal sealed class ShellForm : Form
             AppHost.OpenOutside(e.Uri, "navigation");
         };
         // company-chat-voice-v1: the chat (its page on this machine's own relay, 127.0.0.1) records voice messages; the
-        // microphone is allowed there without WebView2's own question each time. Anything else keeps the default.
+        // microphone is allowed there without WebView2's own question each time. company-meet-v1: so does the desk's own
+        // page (见客 records the meeting). Anything else keeps the default.
         _web.CoreWebView2.PermissionRequested += delegate(object sender, CoreWebView2PermissionRequestedEventArgs e)
         {
-            if (e.PermissionKind == CoreWebView2PermissionKind.Microphone && AppHost.IsLocalChatUrl(e.Uri))
+            if (e.PermissionKind == CoreWebView2PermissionKind.Microphone && (AppHost.IsLocalChatUrl(e.Uri) || AppHost.IsDeskUrl(e.Uri)))
                 e.State = CoreWebView2PermissionState.Allow;
+        };
+        // company-meet-v1 (the site, 2026-12-04: a case's picture 「要全屏」): a page element asking for fullscreen (the
+        // case viewer) gets the whole screen: no border, no title bar, the window over the taskbar; back as it was after.
+        FormBorderStyle fsBorder = FormBorderStyle;
+        FormWindowState fsState = WindowState;
+        bool fsOn = false;
+        _web.CoreWebView2.ContainsFullScreenElementChanged += delegate(object sender, object e)
+        {
+            bool want = _web.CoreWebView2.ContainsFullScreenElement;
+            if (want == fsOn) return;
+            fsOn = want;
+            if (want)
+            {
+                fsBorder = FormBorderStyle;
+                fsState = WindowState;
+                if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Maximized;
+            }
+            else
+            {
+                FormBorderStyle = fsBorder;
+                WindowState = fsState;
+            }
         };
         // company-desk-server-mode-v1: the relay's page has no start token of this computer's to wait for (the hub hands
         // the kernel's on the first GET /); a web-runtime.out left by an earlier local desk must not be read.
