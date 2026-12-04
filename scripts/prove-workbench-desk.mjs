@@ -228,10 +228,11 @@ try {
 	assert.ok(cases.all(".wb-jrow").every((row) => Array.from(row.children).every((b) => b.style.height === row.style.height)), "one height in a row");
 	cases.all(".wb-jpic")[0].click();
 	await cases.until(() => cases.all("[data-wb-viewer] img").some((i) => /&s=f$/.test(i.getAttribute("src"))), "a picture opens large");
-	const side = cases.all("[data-wb-viewer] .tl-side button").map((b) => b.textContent);
-	assert.ok(["交给助手", "转发", "下载"].every((x) => side.includes(x)) && /第 1 \/ 3 张 · 32×48/.test(cases.w.document.querySelector("[data-wb-viewer] .tl-side").textContent),
-		"the big viewer has 交给助手, 转发, 下载 and says which one and its size");
-	cases.all("[data-wb-viewer] .tl-side button").find((b) => b.textContent === "关闭").click();
+	// company-meet-v1: the cases' viewer is full screen: no side column, its buttons on a bar over the picture
+	const side = cases.all("[data-wb-viewer] .wb-fv-bar button").map((b) => b.textContent);
+	assert.ok(["交给助手", "转发", "下载"].every((x) => side.includes(x)) && /1 \/ 3 · 32×48/.test(cases.w.document.querySelector("[data-wb-viewer] .wb-fv-bar").textContent)
+		&& !cases.all("[data-wb-viewer] .tl-side").length, "the big viewer has 交给助手, 转发, 下载 and says which one and its size");
+	cases.all("[data-wb-viewer] .wb-fv-bar button").find((b) => b.getAttribute("aria-label") === "关闭").click();
 	cases.all(".wb-sheet-h button[aria-label=返回]")[0].click();
 	const chips = cases.all(".wb-facet > button").map((b) => b.textContent);
 	assert.ok(chips.includes("商业庆典") && chips.includes("森系") && !chips.includes("户外婚礼 "), "the filters: the old system's dictionaries (商业庆典) and what the cases carry (森系), nothing fixed in the code");
