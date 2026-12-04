@@ -51,7 +51,9 @@ function why(rc, hint, own) {
 	if (rc === 4) return hint || own;
 	if (rc === 5) return hint || "登录失败次数太多，请 15 分钟后再试，或找管理员。";
 	if (rc === 7) return "公司还没开通手机验证码，请用账号和密码登录。";
-	return hint || own || "服务器没有正常回应，请稍后再试；一直这样请找管理员。";
+	// "own" (账号或密码不对 / 验证码不对) is only for a refused sign-in (rc 4, above); anything else that went wrong is
+	// the server's doing, and saying "wrong password" for it sends people to reset a password that is fine.
+	return hint || "服务器没有正常回应，请稍后再试；一直这样请找管理员。";
 }
 
 function runLogin(env) {

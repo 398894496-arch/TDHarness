@@ -145,7 +145,7 @@ def main():
                 if plat == "mac":
                     # As a publish on the Windows server wrote it before company-zip-unix-mode-v1:
                     # "made by MS-DOS", so unzip on a Mac ignored the 755.
-                    dos = zipfile.ZipInfo("CompanyDesk/mac-join-off-lan.sh")
+                    dos = zipfile.ZipInfo("CompanyDesk/mac-tunnel.sh")
                     dos.create_system = 0
                     dos.external_attr = 0o755 << 16
                     zz.writestr(dos, "old")

@@ -90,26 +90,12 @@ foreach ($name in 'CompanyDesk-win.zip', 'CompanyDesk-mac.zip') {
   if ($LASTEXITCODE -ne 0) { throw ('patch-failed-' + $name) }
 }
 
-# 2b. Remote desks over the site's tailnet: the join key, the server's tailnet address and Tailscale's MSI
-#     go into the Windows pack (vendor\); pack-setup.ps1 also builds the remote Setup from them.
-#     Without runtime\tailscale\desk.key nothing changes (TAILNET_SKIP=no-desk-key).
-$tn = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Server 'tailnet-site.ps1') 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0) { Write-Output $tn; throw 'tailnet-site-failed' }
-Write-Output $tn.Trim()
-if ($tn -match 'TAILNET_SITE_OK=1') {
-  & $py $SitePy --site $SiteYml put-zip --src (Join-Path $Dist 'CompanyDesk-win.zip') --file 'D:\dsh\runtime\tailscale\vendor' --name 'CompanyDesk/vendor/'
-  if ($LASTEXITCODE -ne 0) { throw 'tailnet-vendor-put-failed' }
-  Copy-Item -Force 'D:\dsh\runtime\tailscale\vendor\tailscale-setup.msi' (Join-Path $Dist 'tailscale-setup.msi')
-  # company-mac-tailnet-join-v1: the Mac pack gets the same files and Tailscale's pkg (mac-join-off-lan.sh).
-  $macZip = Join-Path $Dist 'CompanyDesk-mac.zip'
-  if ((Test-Path -LiteralPath $macZip) -and (Test-Path -LiteralPath 'D:\dsh\runtime\tailscale\vendor-mac\Tailscale.pkg')) {
-    & $py $SitePy --site $SiteYml put-zip --src $macZip --file 'D:\dsh\runtime\tailscale\vendor-mac' --name 'CompanyDesk/vendor/'
-    if ($LASTEXITCODE -ne 0) { throw 'tailnet-vendor-mac-put-failed' }
-  }
-}
+# 2b. (removed, company-entry-only-v2, the user 2026-12-05: retired for good.) Nothing of the old remote network goes
+#     into a pack or the download folder any more; what an earlier publish left there is taken out below.
+foreach ($old in @((Join-Path $Dist 'tailscale-setup.msi'))) { if (Test-Path -LiteralPath $old) { Remove-Item -Force -LiteralPath $old } }
 
 # 2e. company-employee-entry-v1 (the user, 2026-12-03: "use the cloud entry"): the company's cloud entry, for desks away from
-#     the office when the server has no Tailscale: runtime\entry-ca\company-entry.txt (ip=<the entry's public IPv4>,
+#     the office: runtime\entry-ca\company-entry.txt (ip=<the entry's public IPv4>,
 #     put there with the entry) and the entry's CA certificate go into both packs' vendor\ (mac-resolve.js, AppHost.cs,
 #     desk-hub-relay.js, mac-company-login.js read them). The two files are staged on their own: the CA's key in the
 #     same folder never goes into a pack. Without company-entry.txt nothing changes (ENTRY_SKIP=no-entry).

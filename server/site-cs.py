@@ -720,6 +720,18 @@ def pack_sources(pack: Path, plat: str) -> dict:
     return out
 
 
+# company-entry-only-v2 (the user, 2026-12-05: the old remote network is retired for good): packs are patched in place
+# from publish to publish, so the join key, the address note, the two installers and the join script an earlier
+# publish put into a pack would stay in it for ever. Each overlay drops them.
+RETIRED_PACK_FILES = {
+    "CompanyDesk/vendor/employee.auth",
+    "CompanyDesk/vendor/company-tailnet.txt",
+    "CompanyDesk/vendor/tailscale-setup.msi",
+    "CompanyDesk/vendor/Tailscale.pkg",
+    "CompanyDesk/mac-join-off-lan.sh",
+}
+
+
 def overlay_zip(src: Path, plugins: Path, host: str) -> int:
     """Put this repository's desk source into a pack: every plugin in `plugins` (desk/plugins)
     replaces the pack's copy in both places a pack keeps it, and every file in the sibling
@@ -748,7 +760,7 @@ def overlay_zip(src: Path, plugins: Path, host: str) -> int:
         else:
             # A regular Unix file (0o100000 = S_IFREG), made by Unix (3): without create_system=3 a zip
             # written on the Windows server says "MS-DOS" and unzip/ditto on a Mac drop the mode, so a new
-            # script (mac-join-off-lan.sh, 2026-11-19) arrived without its execute bit. An entry an earlier
+            # script (2026-11-19) arrived without its execute bit. An entry an earlier
             # publish wrote that way is repaired here too, keeping its permission bits.
             mode = ((old.external_attr >> 16) & 0o777) if old is not None else 0
             if not mode:
@@ -780,6 +792,9 @@ def overlay_zip(src: Path, plugins: Path, host: str) -> int:
                 continue
             if name in files or (owned_skills and name.startswith("CompanyDesk/skills/")):
                 was[name] = item
+                continue
+            if name in RETIRED_PACK_FILES:      # company-entry-only-v2: what earlier publishes put in, taken out
+                n += 1
                 continue
             zout.writestr(item, zin.read(item.filename))
         for home, nm in sorted(present):

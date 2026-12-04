@@ -585,34 +585,11 @@ function isSitePeer(p) {
   return dns === site || host === site || (!/^[0-9.:]+$/.test(site) && dns.split('.')[0] === site.split('.')[0]);
 }
 
+// company-entry-only-v2 (the user, 2026-12-05): the old remote network is retired for good; nothing here looks for
+// it or asks it anything. Away from the office a desk is the one on the server, reached through the cloud entry.
 function officeViaDerp() {
-  if (process.platform !== 'darwin') return false;
-  const bins = [
-    'tailscale',
-    '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
-  ];
-  for (const bin of bins) {
-    const r = spawnSync(bin, ['status', '--json'], { encoding: 'utf8', timeout: 5000 });
-    const text = String(r.stdout || '').trim();
-    if (r.status !== 0 || text.charAt(0) !== '{') continue;
-    try {
-      const j = JSON.parse(text);
-      const peers = j.Peer || {};
-      for (const p of Object.values(peers)) {
-        if (!isSitePeer(p)) continue;
-        const relay = String((p && p.Relay) || '');
-        // CLI "relay lax" is DERP even when CurAddr still has a stale
-        // endpoint. Body copy over that path wedges cp in uninterruptible
-        // SMB I/O; Node's spawnSync timeout cannot reap it.
-        return relay.length > 0;
-      }
-    } catch { /* next bin */ }
-  }
   return false;
 }
-
-const COPY_KEEP_TIMES = "const fs=require('fs');const [s,d]=process.argv.slice(1);"
-  + "fs.copyFileSync(s,d);const st=fs.statSync(s);fs.utimesSync(d,st.atime,st.mtime);";
 
 function copyTimed(src, dst, ms) {
   if (!src || !dst || !fs.existsSync(src)) return 0;

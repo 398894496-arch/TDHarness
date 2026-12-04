@@ -184,6 +184,13 @@ dns.lookup(u.hostname, { family: 4 }, (err, addr) => {
         }
         if (res.statusCode === 401 || res.statusCode === 403) fail("login-http:" + res.statusCode, BAD_LOGIN);
         if (res.statusCode === 429) fail("login-http:429", TOO_MANY);
+        // company-login-gateway-v1 (一通达, 2026-12-05: the server dropped off its cloud entry and the sign-in page said
+        // 「账号或密码不对」): 502 / 504 without a JSON body is the entry (or the site's own proxy) saying the server
+        // behind it did not answer. That is "not reached", not a wrong password.
+        if ((res.statusCode === 502 || res.statusCode === 504 || (res.statusCode === 503 && !hit))) {
+          process.stdout.write("HINT=公司服务器现在没有回应（入口连不到它）。不是账号或密码的问题，请稍后再试；一直这样请找管理员。\n");
+          fail("login-gateway:" + res.statusCode, ODD);
+        }
         if (res.statusCode === 503 && hit && hit.error === "sms-off") fail("login-sms-off", SMS_OFF);
         if (res.statusCode >= 400) fail("login-http:" + res.statusCode, ODD);
         if (!hit) fail("login-json", ODD);
