@@ -3673,8 +3673,33 @@ def chat_assist_once() -> dict:
             chat_assist.save_state(runtime, state)
             return {"ok": True, "started_after": state["last_id"]}
         rows = chat_assist.fetch(cfg, runtime, int(state["last_id"]))
+        # company-chat-assist-voice-v1 (BIGDAY, the user, 2026-12-05: 「我语音交代一件事情以后不是要生成任务卡吗」): a voice
+        # message has no words of its own, and the recogniser (chat_voice_once) has them some seconds after this loop
+        # has passed it. It waits here, by its recordings' keys, until its words are in (ten minutes at most), then is
+        # looked at like any other message, its words as what was written.
+        try:
+            voice_on = bool(chat_voice.load_conf(runtime).get("on"))
+        except Exception:  # noqa: BLE001 - no voice text on this server
+            voice_on = False
+        waiting = state.get("voice_wait") if isinstance(state.get("voice_wait"), dict) else {}
+        state["voice_wait"] = waiting
+        heard, changed = [], False
+        for rid in sorted(waiting, key=int):
+            w = waiting[rid] if isinstance(waiting[rid], dict) else {}
+            said = chat_voice.words_in(runtime, w.get("slots") or []) if voice_on else ""
+            if said:
+                got = [r for r in chat_assist.fetch(cfg, runtime, int(rid) - 1, 1) if int(r.get("id") or 0) == int(rid)]
+                if got:
+                    got[0]["_said"] = said
+                    heard.append(got[0])
+            if said or time.time() - float(w.get("at") or 0) > 600:
+                del waiting[rid]
+                changed = True
+        rows = heard + rows
         out = {"ok": True, "rows": len(rows), "looked": 0, "answered": 0, "cannot": 0, "proposed": 0, "skipped": {}}
         if not rows:
+            if changed:
+                chat_assist.save_state(runtime, state)
             return out
         if state.get("day") != chat_assist.today():
             state["day"], state["calls"] = chat_assist.today(), 0
@@ -3698,7 +3723,15 @@ def chat_assist_once() -> dict:
                 topic = str(row.get("topic") or "")
                 head = row.get("head") if isinstance(row.get("head"), dict) else {}
                 who = chat_assist.login_of(row.get("from_tags"))
-                words = chat_assist.own_words(row.get("content"))
+                said = str(row.get("_said") or "")
+                if voice_on and not said and who and who not in CHAT_BOTS and not (head.get("tdh_ai") or head.get("replace")):
+                    slots = chat_voice.slots_of(row)
+                    if slots:
+                        said = chat_voice.words_in(runtime, slots)
+                        if not said:
+                            waiting[str(int(row.get("id") or 0))] = {"at": time.time(), "slots": slots}
+                            continue
+                words = (chat_assist.own_words(row.get("content")) + " " + said).strip()
                 ctx = _ASSIST_CTX.setdefault(topic, [])
                 if who and words and not head.get("tdh_ai"):
                     ctx.append("%s：%s" % ((people.get(who) or {}).get("name") or who, words[:120]))
@@ -3716,7 +3749,7 @@ def chat_assist_once() -> dict:
                         _docs_row(row, people, links, cfg, token, state, ctx[:-1] if words else list(ctx), out)
                     except OSError as e:
                         out["skipped"]["docs-" + type(e).__name__] = out["skipped"].get("docs-" + type(e).__name__, 0) + 1
-                c = chat_assist.candidate(row, CHAT_BOTS, cfg.get("market"))
+                c = chat_assist.candidate(row, CHAT_BOTS, cfg.get("market"), said)
                 if c is None:
                     continue
                 out["looked"] += 1

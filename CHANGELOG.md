@@ -4,6 +4,12 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.15
+
+**聊天里用语音交代的事，也会提出任务卡**
+- 用户（2026-12-05，BIGDAY 手机）：「我语音交代一件事情以后不是要生成任务卡吗 现在不会生成任务卡吗」。聊天助手只看消息里的文字；语音消息本身没有文字，转写是识别服务过几秒另外存下的，助手那时已经看过这条消息，再也不回头。现在语音消息先在助手这里等它的转写（最多十分钟），转写到了就和打字的消息一样过「有时间、有要做的事」这道门，再交给模型判断，照常提出「要记成任务卡吗？」，由说话的人或负责人点「记下」才生成（`company-chat-assist-voice-v1`）。
+- 证明：`prove-chat-assist.py` 多了一段——一条没转写的语音进来，助手不问模型、记下在等；转写写进去以后，模型拿到的是转写的话，聊天里出现任务卡提议，等待清空。日志里仍然不出现说话内容。
+
 ## 2026.12.04.14
 
 **手机输入框真正模糊掉后面的字；助手回答里不再露出星号**

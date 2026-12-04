@@ -284,6 +284,19 @@ def run_once(cfg: dict, runtime: Path, people: dict, office: Path, bots, recogni
     return total
 
 
+def slots_of(row: dict) -> list[str]:
+    """The store's keys for a message's recordings, as run_once writes them (the upload's file name, else topic:seq)."""
+    return [a["ref"] or ("%s:%d" % (row.get("topic"), int(row.get("seq") or 0)) + ("" if i == 0 else "#%d" % i))
+            for i, a in enumerate(audios_of(row))]
+
+
+def words_in(runtime: Path, slots: list) -> str:
+    """company-chat-assist-voice-v1: what was said in these recordings, "" until the recogniser has every one of them."""
+    store = _load(Path(runtime) / STORE)
+    parts = [str((store.get(s) or {}).get("text") or "").strip() for s in slots]
+    return " ".join(parts) if parts and all(parts) else ""
+
+
 def text_for(runtime: Path, ref: str, login: str, admin: bool = False) -> dict | None:
     """The words of one voice message (by its recording's file name) for `login`, a member of its chat or an admin;
     None when not known (yet) or not theirs."""

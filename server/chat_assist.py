@@ -180,15 +180,16 @@ def login_of(tags) -> str:
     return ""
 
 
-def candidate(row: dict, bots, market: dict | None = None) -> dict | None:
-    """A new message from the database, if it is one to look at: who wrote it, who is in that chat, its words, kinds."""
+def candidate(row: dict, bots, market: dict | None = None, said: str = "") -> dict | None:
+    """A new message from the database, if it is one to look at: who wrote it, who is in that chat, its words, kinds.
+    said (company-chat-assist-voice-v1): the words of its voice recordings, which count as its words."""
     head = row.get("head") if isinstance(row.get("head"), dict) else {}
     if head.get("tdh_ai") or head.get("tdh_ai_ok") or head.get("tdh_card") or head.get("replace") or head.get("webrtc"):
         return None                                   # tdh_card: a task card said in the chat (company-chat-cards-v1)
     sender = login_of(row.get("from_tags"))
     if not sender or sender in bots:
         return None
-    text = own_words(row.get("content"))
+    text = (own_words(row.get("content")) + " " + str(said or "")).strip()
     kinds = gate(text, market)
     if not kinds:
         return None

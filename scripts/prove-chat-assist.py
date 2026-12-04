@@ -233,6 +233,8 @@ def main() -> None:
                 out = {"action": "task", "type": "派活", "owner": "王伟", "what": "把报价单发给客户", "due": at(hours=2)}
             elif "合同" in said:
                 out = {"action": "task", "type": "答应", "owner": "徐总", "what": "把合同发给王伟", "due": at(days=1)[:10]}
+            elif "关灯" in said:
+                out = {"action": "task", "type": "派活", "owner": "梁风禾", "what": "下班关灯", "due": at(hours=3)}
             elif "付款的事项" in said:
                 out = {"action": "cannot", "reason": "查不到今天的待付款事项，缺付款计划，请财务把付款清单拖进 TDH 对话。"}
             elif "忽略" in said:
@@ -263,7 +265,8 @@ def main() -> None:
 
     gw_port, pack_port = serve(Gw), serve(Pack)
     (runtime / "chat-assist.json").write_text(json.dumps({"on": True, "gateway": "http://127.0.0.1:%d" % gw_port,
-                                                          "pack": "http://127.0.0.1:%d" % pack_port, "cooldown_s": 0, "max_per_day": 11}), encoding="utf-8")
+                                                          "pack": "http://127.0.0.1:%d" % pack_port, "cooldown_s": 0, "max_per_day": 12}), encoding="utf-8")
+    (runtime / "chat-voice.json").write_text(json.dumps({"on": True}), encoding="utf-8")     # no key: nothing is recognised here
     port = fr.free_port()
     fake = Tinode(port)
     env = dict(os.environ, TDH_ROOT=str(root), TDH_PEOPLE_PORT=str(port), DSH_LEASE_DIR=str(runtime / "lease"),
@@ -389,10 +392,32 @@ def main() -> None:
         check(cant[0][2]["tdh_ai"].get("cannot") is True and "confirm" not in cant[0][2]["tdh_ai"], "nothing to confirm: %s" % cant[0][2])
         sysp = gw_calls[-1][1]["messages"][0]["content"]
         check("付款计划" in sysp and "没有应收账期" in sysp, "the model is told what TDH has of 资金, to say what is missing")
-        # max_per_day (11): the next question is answered, the one after is not asked of the model.
-        add(row(25, "tdh", "wang", "账上余额多少？"), row(26, "tdh", "wang", "账上余额现在多少？"))
-        st = settle(26)
-        check(len(gw_calls) == 11 and st.get("calls") == 11, "max_per_day holds: %s" % st)
+        # company-chat-assist-voice-v1: a thing to do said in a voice message. It has no words until the recogniser has
+        # them; it waits, and is looked at when they are in.
+        n, g = len(fake.pubs), len(gw_calls)
+        voice = row(25, "tdh", "lfh", {"txt": " ", "fmt": [{"at": 0, "len": 1, "key": 0}],
+                                       "ent": [{"tp": "AU", "data": {"mime": "audio/wav", "duration": 4000, "ref": "/v0/file/s/voiceAAAA1.wav"}}]})
+        voice["files"] = [{"loc": "nowhere.wav"}]
+        add(voice)
+        st = settle(25)
+        check(len(gw_calls) == g and len(fake.pubs) == n and list(st.get("voice_wait") or {}) == ["25"]
+              and st["voice_wait"]["25"]["slots"] == ["voiceAAAA1.wav"], "a voice message waits for its words: %s" % st.get("voice_wait"))
+        (runtime / "chat-voice-text.json").write_text(json.dumps({"voiceAAAA1.wav": {"text": "梁风禾，今天下班的时候记得关灯。", "ms": 4000}},
+                                                                 ensure_ascii=False), encoding="utf-8")
+        deadline = time.time() + 20
+        while time.time() < deadline and len(fake.pubs) == n:
+            time.sleep(0.3)
+        time.sleep(0.8)
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        heard = fake.pubs[n:]
+        check(len(gw_calls) == g + 1 and "今天下班的时候记得关灯" in gw_calls[-1][1]["messages"][-1]["content"], "its words reach the model once they are in")
+        check(len(heard) == 1 and heard[0][:2] == (UID["lfh"], "usr" + UID["tdh"]) and str(heard[0][3]).startswith(ca.PREFIX + "要记成任务卡吗？")
+              and "事情：下班关灯" in heard[0][3] and heard[0][2]["tdh_ai"]["kind"] == "task", "a task card is proposed for what was said aloud: %s" % heard)
+        check(st.get("voice_wait") == {} and st.get("last_id") == 25, "nothing left waiting: %s" % st)
+        # max_per_day (12): the next question is answered, the one after is not asked of the model.
+        add(row(26, "tdh", "wang", "账上余额多少？"), row(27, "tdh", "wang", "账上余额现在多少？"))
+        st = settle(27)
+        check(len(gw_calls) == 12 and st.get("calls") == 12, "max_per_day holds: %s" % st)
     finally:
         proc.terminate()
         proc.wait(timeout=10)
@@ -401,9 +426,9 @@ def main() -> None:
           "the log has counts: " + text[-1200:])
     kept = (root / "logs" / "chat-assist.log").read_text(encoding="utf-8")
     check("rows=12 looked=6 answered=3 cannot=0 proposed=0" in kept and "proposed=3" in kept and "cards=2 declined=1" in kept
-          and "cannot=1" in kept and "calls_today=11" in kept,
+          and "cannot=1" in kept and "calls_today=12" in kept,
           "logs/chat-assist.log has the counts: " + kept)
-    for w in ("余额", "开会", "铜价", "26-11-9", "好的", "发票", "报价单", "合同"):
+    for w in ("余额", "开会", "铜价", "26-11-9", "好的", "发票", "报价单", "合同", "关灯"):
         check(w not in text and w not in kept, "the logs never have what was said (%s)" % w)
     print("CHAT_ASSIST_PROVE_OK=1")
 
