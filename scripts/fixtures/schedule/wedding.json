@@ -52,11 +52,13 @@
     },
     {
       "key": "light",
-      "label": "灯光"
+      "label": "灯光",
+      "outside": true
     },
     {
       "key": "flower",
-      "label": "花艺"
+      "label": "花艺",
+      "outside": true
     }
   ],
   "stages": [
@@ -184,7 +186,8 @@
     },
     {
       "id": "build",
-      "name": "搭建"
+      "name": "搭建",
+      "outside": true
     },
     {
       "id": "sound",

@@ -648,11 +648,11 @@ def prove(site: Site, root: Path, runtime: Path, company: Path, ledger: Path) ->
     # company-schedule-crew-v1: who works the booking, the company's own people apart from the people from outside.
     crew = g["booking"]["crew"]
     check(crew["staff"] == [{"role": "策划", "who": "阿博"}, {"role": "顾问", "who": "小猫"}, {"role": "设计", "who": "阿美"},
-                             {"role": "搭建", "who": "老丹"}, {"role": "现场执行", "who": "阿博"}],
+                             {"role": "现场执行", "who": "阿博"}],
           "crew: the company's own people by role, in the site's order: %s" % crew["staff"])
-    check([o["what"] for o in crew["outside"]] == ["音响", "摄像团队（男家）", "摄像团队（女家）", "摄影团队（男家）", "摄影团队（女家）", "化妆师", "司仪团队"]
-          and crew["outside"][0]["who"] == "阿美" and all(o["who"] == "" for o in crew["outside"][1:]),
-          "crew: the people from outside (音响, 四大金刚), each with what is written for it, empty when nothing is: %s" % crew["outside"])
+    check([o["what"] for o in crew["outside"]] == ["搭建", "音响", "灯光", "花艺", "摄像团队（男家）", "摄像团队（女家）", "摄影团队（男家）", "摄影团队（女家）", "化妆师", "司仪团队"]
+          and [o["who"] for o in crew["outside"][:2]] == ["老丹", "阿美"] and all(o["who"] == "" for o in crew["outside"][2:]),
+          "crew: the people from outside (搭建, 音响, 灯光, 花艺, 四大金刚), each with what is written for it, empty when nothing is: %s" % crew["outside"])
     code, j = site.s(amy, "dayplan", {"id": w10, "contacts": {"司仪团队": "测试司仪"}})
     code, g2 = site.s(bob, "get", {"id": w10, "parts": []})
     check(code == 200 and {o["what"]: o["who"] for o in g2["booking"]["crew"]["outside"]}["司仪团队"] == "测试司仪" and "day_plan" not in g2["booking"],
