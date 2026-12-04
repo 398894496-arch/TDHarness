@@ -284,6 +284,7 @@ jobs:
           TINODE_SDK="$RUNNER_TEMP/tinode/node_modules/tinode-sdk" node scripts/prove-chat-client.js
           TINODE_SDK="$RUNNER_TEMP/tinode/node_modules/tinode-sdk" JSDOM="$RUNNER_TEMP/tinode/node_modules/jsdom" node scripts/prove-chat-composer.js
           TINODE_SDK="$RUNNER_TEMP/tinode/node_modules/tinode-sdk" JSDOM="$RUNNER_TEMP/tinode/node_modules/jsdom" node scripts/prove-chat-ai-card.js
+          TINODE_SDK="$RUNNER_TEMP/tinode/node_modules/tinode-sdk" JSDOM="$RUNNER_TEMP/tinode/node_modules/jsdom" node scripts/prove-chat-fit.js
       - name: 档期, one card per booking; each person sees the bookings they are on, folders follow (company-schedule-v1)
         if: runner.os == 'Linux'
         run: python3 scripts/prove-schedule.py

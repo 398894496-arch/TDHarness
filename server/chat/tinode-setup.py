@@ -13,8 +13,9 @@ match the sample exactly once (a newer release that moved one stops here instead
   - no email validation and no clean-up of unvalidated accounts (TDH makes the accounts; they have no email);
   - uploads under --uploads, files up to 200 MB;
   - voice calls (company-chat-call-v1): webrtc on, its ICE servers from runtime/chat-ice.json (a JSON list as
-    tinode.conf has it) or one public STUN server reachable in China (stun.miwifi.com). The desks of the office and of
-    the tunnel reach each other directly; STUN only helps two desks behind different home routers.
+    tinode.conf has it) or public STUN servers reachable in China (company-chat-stun-v1, BIGDAY 2026-12-04:
+    stun.miwifi.com, the only one until then, no longer answers; stun.chat.bilibili.com first). The desks of the office
+    and of the tunnel reach each other directly; STUN only helps two desks behind different home routers.
   - company-turn-v1: when runtime/chat-turn.json is there ({"urls": ["turn:<ip>:3478?transport=udp", ...],
     "days": 30}), a TURN server is added (coturn on the cloud entry, server/cloud/turnserver.conf, use-auth-secret):
     a phone on 4G and a desk behind a company router cannot reach each other without one. Its credential is coturn's
@@ -70,7 +71,7 @@ def keep_secret(path: Path, make) -> dict:
     return val
 
 
-ICE_DEFAULT = [{"urls": ["stun:stun.miwifi.com:3478"]}]
+ICE_DEFAULT = [{"urls": ["stun:stun.chat.bilibili.com:3478", "stun:stun.miwifi.com:3478"]}]
 
 
 def webrtc(t: str, ice: list) -> str:
