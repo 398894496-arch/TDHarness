@@ -178,8 +178,10 @@ jobs:
         run: |
           npm install --no-save --no-fund --no-audit --prefix "$RUNNER_TEMP/oncli" react@18.3.1 react-dom@18.3.1 jsdom@25.0.1
           OPENCLI_NODE_MODULES="$RUNNER_TEMP/oncli/node_modules" node scripts/prove-opencli-once.mjs
-      - name: Industry skills load (company-* stay in the handbook); a server desk's catalog has the pack's skills (company-skill-industry-v1, company-desk-hub-skills-v1)
+      - name: Industry skills and the function packs' skills load (the handbook's nine stay retired); a server desk's catalog has the pack's skills (company-skill-industry-v1, company-desk-hub-skills-v1, company-skill-pack-load-v1)
         run: node scripts/prove-skill-load.js
+      - name: The skills name only routes the server has, and every route has a skill or a reason (company-skills-map-v1)
+        run: python3 scripts/prove-skills-map.py
       - name: Every delta carries the pack's top-level scripts, and the desk takes them (company-delta-top-files-v1)
         if: runner.os == 'Linux'
         run: bash scripts/prove-delta-top-files.sh
