@@ -21,7 +21,7 @@ REACH = {
     "Item": {"Item Manager", "Stock Manager", "Stock User", "Sales User", "System Manager"}, "Task": {"Projects User", "Projects Manager"},
     "Customer": {"Sales Manager", "Sales User"}, "Comment": None, "Company": None, "UTM Source": None, "UOM": None, "Item Group": None,
     "Role": None, "User": {"System Manager"}, "Custom Field": {"System Manager"}, "DocType": {"System Manager"}, "File": None,
-    "TDH Case": {"System Manager", "Sales Manager", "Sales User"},
+    "TDH Case": {"System Manager", "Sales Manager", "Sales User"}, "TDH Hotel": {"System Manager", "Sales Manager", "Sales User"},
 }
 ROLES = ["System Manager", "Sales Manager", "Sales User", "Stock Manager", "Stock User", "Item Manager", "Projects Manager", "Projects User"]
 
@@ -124,6 +124,16 @@ class FakeErp:
                         return bad
         return ""
 
+    def name_rows(self, dt: str, doc: dict) -> None:
+        """Frappe names a table's rows (the row's `name`, kept when the row comes back in a save) and numbers them."""
+        fields = self.fields_of(dt)
+        for k, v in doc.items():
+            if (fields.get(k) or (None,))[0] == "Table" and isinstance(v, list):
+                for i, child in enumerate(v):
+                    if isinstance(child, dict):
+                        child.setdefault("name", secrets.token_hex(5))
+                        child["idx"] = i + 1
+
     # ---- the API ----
     def serve(self, h, method):
         u = urllib.parse.urlparse(h.path)
@@ -210,6 +220,7 @@ class FakeErp:
                     return 417, {"exc_type": "CharacterLengthExceededError", "_server_messages": json.dumps([json.dumps({"message": long})])}
             if method == "POST":
                 doc = json.loads(raw or b"{}")
+                self.name_rows(dt, doc)
                 if doc.get("status") in self.fail_status_on_insert.get(dt, set()):
                     return 417, {"_server_messages": json.dumps([json.dumps({"message": "不能直接设成 %s" % doc["status"]})])}
                 if dt == "Opportunity" and (not doc.get("opportunity_from") or not doc.get("party_name") or not doc.get("company")):
@@ -230,7 +241,9 @@ class FakeErp:
                 d = self.docs.get(dt, {}).get(name)
                 if not d:
                     return 404, {}
-                d.update(json.loads(raw or b"{}"))
+                ch = json.loads(raw or b"{}")
+                self.name_rows(dt, ch)
+                d.update(ch)
                 return 200, {"data": d}
             if method == "DELETE":
                 self.docs.get(dt, {}).pop(name, None)

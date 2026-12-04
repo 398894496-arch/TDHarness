@@ -19,6 +19,11 @@ scripts/fixtures/schedule/wedding.json) and made-up people and records (no custo
      employee is 流失待审核 until an admin confirms, 生成订单 makes a booking in 档期's own store (one store: 档期's
      list has it, the order list has it, a step moved here is moved there), an enquiry made an opportunity;
   6  the calendar (orders and open opportunities on their day), the first page's numbers, 销售统计, tasks, pictures;
+  6b 客户跟进 (company-workbench-crm-v1): enquiries and opportunities one table, a row a customer and its step; 群名;
+     流失结果 and 流失原因; the last 跟进 and who wrote it; an enquiry's notes on its opportunity; who sees what unchanged;
+     按人统计: every person's whole list of customers and orders, the orders they changed; a thing's photo uploaded from
+     the page; hotels (company-workbench-hotels-v1) with halls (sizes, tables) and photos, by tables, a renamed hall
+     keeps its photos, an admin's only;
   7  through the people service: a site without runtime/workbench.json has no 工作台; the routes with a desk token
      (none: 401); a picture by GET; the Caddy route and install script are there (ASCII, installs the route, sets up
      ERPNext, restarts 4181), the site's brand patch knows the workbench and cases tabs.
@@ -97,8 +102,8 @@ def prove_module(root: Path, erp: FakeErp) -> tuple:
     # 1. setup
     rc, out = quiet(wi.main, ["setup", "--runtime", str(rt)])
     first = json.loads(out.splitlines()[0])
-    check(rc == 0 and first["schema"]["fields_made"] == sum(len(v) + 1 for v in we.FIELDS.values()) and first["schema"]["doctypes_made"] == 2,
-          "setup makes the custom fields (%d) and the showcase DocTypes" % first["schema"]["fields_made"])
+    check(rc == 0 and first["schema"]["fields_made"] == sum(len(v) + 1 for v in we.FIELDS.values()) and first["schema"]["doctypes_made"] == 5,
+          "setup makes the custom fields (%d), the showcase and the hotels DocTypes" % first["schema"]["fields_made"])
     labels = {f["fieldname"]: f["label"] for f in erp.all("Custom Field") if f["dt"] == "Opportunity"}
     check(labels.get("tdh_event_date") == cfg["labels"]["opp.event_date"] and labels.get("tdh_venue") == cfg["labels"]["opp.venue"],
           "the fields carry the site's labels")
@@ -490,6 +495,163 @@ def prove_follow_up(rt: Path, company: Path, people: dict) -> None:
           "the batch undone: each back to the state it had")
 
 
+def b64(data: bytes) -> str:
+    import base64
+    return base64.b64encode(data).decode()
+
+
+def prove_crm(rt: Path, company: Path, people: dict) -> None:
+    """BIGDAY 2026-12-04 (company-workbench-crm-v1, -hotels-v1): 客户跟进 one table (an enquiry not yet an opportunity, or
+    the opportunity; the step it is at), 群名, 流失结果 and 流失原因, the last 跟进 and who wrote it, an enquiry's notes on
+    its opportunity; 按人统计 (every customer and every order a person has, the orders they changed); a thing's photo
+    from the page; hotels with their halls and photos."""
+    erp_ = we.service_erp(rt)
+    wa._CACHE.clear()
+    leads, opps = wa.rows({"erp": erp_}, "lead"), wa.rows({"erp": erp_}, "opp")
+    st, c = call(rt, company, people, "boss", "config")
+    check(c.get("lost_results", [""])[0] == "签了别家" and c.get("hotel_coops") and c["sales_tabs"][0]["id"] == "follow" and c["sales_tabs"][1]["id"] == "team",
+          "config: 流失结果's choices, the hotels' 合作情况, 客户跟进 and 按人统计 first")
+    # one table
+    st, al = call(rt, company, people, "boss", "crm_list", {"view": "all", "all": True})
+    made = {r["name"] for r in leads if r.get("opportunity")}
+    want = len(leads) - len(made) + len(opps)
+    check(st == 200 and al["total"] == al["counts"]["all"] == len(al["rows"]) == want,
+          "客户跟进: every customer once (%s = enquiries not made opportunities + opportunities %s)" % (al.get("total"), want))
+    check(made and not any(x["kind"] == "lead" and x["name"] in made for x in al["rows"]), "an enquiry made an opportunity is its opportunity's row, not two")
+    stages = {k for k, _n in wa.CRM_STAGES} | {"lost", "review"}
+    cn = al["counts"]
+    check(all(x["stage"] in stages and x["stage_name"] for x in al["rows"]) and cn["open"] == sum(cn[k] for k in wa.CRM_OPEN)
+          and cn["all"] == cn["open"] + cn["won"] + cn["lost"], "each row has its step; the counts add up")
+    check(all(not x["followers"] for x in al["rows"] if x["stage"] == "new") and any(x["stage"] == "won" and x["booking"] for x in al["rows"]),
+          "待分配 is nobody's; an order made is 已签单")
+    st, op = call(rt, company, people, "boss", "crm_list", {"view": "open", "all": True})
+    late = [x["overdue"] for x in op["rows"]]
+    check(op["total"] == cn["open"] and all(x["stage"] in wa.CRM_OPEN for x in op["rows"]) and late == sorted(late, reverse=True), "在跟: the open ones, the late first")
+    # who sees what (unchanged: an employee their own)
+    st, am = call(rt, company, people, "amy", "crm_list", {"view": "all", "all": True})
+    st, ao = call(rt, company, people, "amy", "opp_list", {"preset": "all", "all": True})
+    st, alx = call(rt, company, people, "amy", "lead_list", {"preset": "all", "all": True})
+    check({x["name"] for x in am["rows"] if x["kind"] == "opp"} == {r["name"] for r in ao["rows"]}
+          and {x["name"] for x in am["rows"] if x["kind"] == "lead"} <= {r["name"] for r in alx["rows"]} and am["total"] < al["total"] and not am.get("people"),
+          "amy sees in 客户跟进 exactly what she sees in 机会 and 客资 (not the others')")
+    st, am2 = call(rt, company, people, "amy", "crm_list", {"view": "all", "all": True, "who": "bob"})
+    check(am2["total"] == am["total"], "an employee's `who` is ignored")
+    st, wa_ = call(rt, company, people, "boss", "crm_list", {"view": "all", "all": True, "who": "amy"})
+    st, wn = call(rt, company, people, "boss", "crm_list", {"view": "all", "all": True, "who": "none"})
+    check(wa_["total"] >= 1 and all("amy" in x["followers"] for x in wa_["rows"]) and wn["total"] >= 1 and all(not x["followers"] for x in wn["rows"])
+          and any(p["login"] == "amy" for p in al.get("people") or []), "an admin: one person's customers, the ones nobody follows; the people to pick")
+    # 群名, the last 跟进 and who wrote it
+    mine = next(x for x in am["rows"] if x["kind"] == "opp")
+    st, sv = call(rt, company, people, "amy", "opp_save", {"name": mine["name"], "fields": {"group_name": "示例群·婚礼筹备"}})
+    st, fl = call(rt, company, people, "amy", "opp_follow", {"name": mine["name"], "note": "发了三个案例，客人喜欢草坪那个"})
+    st, q = call(rt, company, people, "boss", "crm_list", {"view": "all", "q": "示例群"})
+    row = (q.get("rows") or [{}])[0]
+    check(sv["record"].get("group_name") == "示例群·婚礼筹备" and q["total"] == 1 and row["group_name"] == "示例群·婚礼筹备"
+          and row["last_note"].startswith("发了三个案例") and row["last_by"] == "amy" and row["last_by_name"] == "阿美",
+          "群名 kept and searched; 最近跟进: what and who")
+    # 流失结果 and 流失原因
+    st, nl = call(rt, company, people, "bob", "lead_save", {"fields": {"customer": "流失示例", "phone": "13700000001", "source": "小红书", "source_note": "酒店介绍来的"}})
+    lname = nl["record"]["name"]
+    st, l1 = call(rt, company, people, "bob", "lead_lose", {"name": lname, "result": "签了别家", "reason": "嫌贵"})
+    st2, l2 = call(rt, company, people, "boss", "lead_lose", {"name": lname, "reason": "嫌贵，预算只有两万"})
+    st, lq = call(rt, company, people, "boss", "crm_list", {"view": "lost", "q": "流失示例"})
+    lr = (lq.get("rows") or [{}])[0]
+    check(l1["record"]["state"] == "流失待审核" and l1["record"].get("lost_result") == "签了别家" and l2["record"]["state"] == "已流失"
+          and l2["record"].get("lost_result") == "签了别家" and lr.get("stage") == "lost" and lr.get("lost_result") == "签了别家"
+          and lr.get("lost_reason") == "嫌贵，预算只有两万" and lr.get("source_note") == "酒店介绍来的",
+          "流失: the result and the reason (an admin confirming without a result keeps the one given); 来源说明 on the row")
+    # an enquiry's notes go with it to its opportunity
+    st, n2 = call(rt, company, people, "bob", "lead_save", {"fields": {"customer": "转机会示例", "phone": "13700000002"}})
+    st, _f = call(rt, company, people, "bob", "lead_follow", {"name": n2["record"]["name"], "note": "客资时聊过预算"})
+    st, cv = call(rt, company, people, "bob", "lead_convert", {"name": n2["record"]["name"]})
+    st, og = call(rt, company, people, "bob", "opp_get", {"name": cv.get("opportunity")})
+    check(st == 200 and any(x.get("from_lead") and x["text"] == "客资时聊过预算" for x in og.get("notes") or []),
+          "the opportunity's 跟进 has what was written while it was an enquiry (marked so)")
+    # 按人统计
+    st, tm = call(rt, company, people, "boss", "team")
+    st, crm_all = call(rt, company, people, "boss", "crm_list", {"view": "open", "all": True})
+    ppl = {p["login"]: p for p in tm.get("people") or []}
+    check(st == 200 and tm["admin"] and set(ppl) >= {"boss", "amy", "bob", "cat"} and tm["totals"]["customers"] == crm_all["total"],
+          "按人统计: every person on the roster; the totals are 客户跟进's")
+    full = all(p["customers_n"] == len(p["customers"]) == sum(1 for x in crm_all["rows"] if (p["login"][1:] in x["followers_text"] if p["off_roster"] else p["login"] in x["followers"]))
+               and p["orders_n"] == len(p["orders"]) and sum(p["by_stage"].values()) == p["customers_n"] for p in ppl.values())
+    check(full, "each person's whole list: every customer they follow, every order they are on (none left out)")
+    old = ppl.get("~旧同事") or {}
+    check(old.get("off_roster") and old["customers_n"] >= 1 and [p["off_roster"] for p in tm["people"]] == sorted(p["off_roster"] for p in tm["people"])
+          and any(p["login"] == "~旧同事" for p in al["people"]),
+          "a name the old system had and the roster has not (旧同事) is a line of its own, after the roster's people, and in the 跟进人 filter")
+    st, wo = call(rt, company, people, "boss", "crm_list", {"view": "open", "all": True, "who": "~旧同事"})
+    check(wo["total"] == old["customers_n"] and all("旧同事" in x["followers_text"] for x in wo["rows"])
+          and not any(x["followers_text"] for x in wn["rows"]), "客户跟进 by that name; 没人跟的 are not theirs")
+    ol = call(rt, company, people, "boss", "order_list", {"q": "新客"})[1]["rows"][0]
+    bob = ppl["bob"]
+    check(any(o["id"] == ol["id"] and o["stage_name"] for o in bob["orders"]) and any(o["id"] == ol["id"] and o["changes"] >= 3 for o in bob["updated"])
+          and bob["updated_n"] == len(bob["updated"]), "bob's orders in hand and the ones he changed this week (how many changes)")
+    imported = {r["id"] for r in call(rt, company, people, "boss", "order_list", {"service": "all", "all": True, "size": 100})[1]["rows"] if r.get("src")}
+    check(imported and not any(o["id"] in imported for p in ppl.values() for o in p["updated"]),
+          "近 7 天改过: an import's own lines (the bookings it made) are not someone's changes")
+    check(tm["unassigned_n"] == len(tm["unassigned"]) == sum(1 for x in crm_all["rows"] if x["stage"] == "new"), "没人跟的: the 待分配 ones")
+    st, tme = call(rt, company, people, "amy", "team")
+    check(st == 200 and not tme["admin"] and [p["login"] for p in tme["people"]] == ["amy"] and tme["unassigned"] == []
+          and all(o["id"] for o in tme["people"][0]["updated"]), "an employee sees only their own line")
+    # 新增物品 with its photo (B8)
+    st, ip = call(rt, company, people, "boss", "item_photo", {"name": "C002", "file": b64(JPEG), "thumb": "data:image/jpeg;base64," + b64(JPEG), "filename": "新照片.jpg"})
+    url = erp.docs["Item"]["C002"].get("image") or ""
+    sst, ct, data = wa.image("item", "C002", "f", rt, {}, we.service_erp(rt))
+    check(st == 200 and url.endswith("新照片.jpg") and erp.files.get(url) == JPEG and data == JPEG and erp.docs["Item"]["C002"].get("tdh_thumb", "").endswith(".jpg"),
+          "a thing's photo from the page: in ERPNext on the thing, its small copy too")
+    st1, _x = call(rt, company, people, "amy", "item_photo", {"name": "C002", "file": b64(JPEG)})
+    st2, bad = call(rt, company, people, "boss", "item_photo", {"name": "C002", "file": b64(b"MZ not a picture")})
+    check(st1 == 403 and st2 == 400 and "JPG" in bad.get("error", ""), "an employee does not; what is not a picture is refused")
+    # hotels (酒店 has its own fields, not a showcase's)
+    hd = erp.docs["DocType"].get(we.HOTEL_DOCTYPE) or {}
+    hf = {f["fieldname"]: f["fieldtype"] for f in hd.get("fields") or []}
+    check(hf.get("halls") == "Table" and hf.get("photos") == "Table" and hf.get("halls_text") == "Small Text" and hf.get("tables_max") == "Int"
+          and we.HOTEL_HALL_DOCTYPE in erp.docs["DocType"] and we.HOTEL_PHOTO_DOCTYPE in erp.docs["DocType"], "the hotel DocTypes: halls and photos as tables")
+    halls = [{"hall": "一号厅", "length": "30米", "width": "20", "height": "8.5", "tables_min": "20", "tables_max": "30", "shape": "无柱"},
+             {"hall": "二号厅", "tables_min": "10"}, {"hall": "  "}]
+    st, hs = call(rt, company, people, "boss", "hotel_save", {"fields": {"title": "海边酒店", "area": "东区", "coop": "合作中", "contact_phone": "020-0000"}, "halls": halls})
+    rec = hs.get("record") or {}
+    hn = rec.get("name")
+    check(st == 200 and rec.get("halls_text") == "一号厅 20-30 桌 · 二号厅 10 桌" and rec.get("tables_max") == 30 and len(hs["halls"]) == 2
+          and hs["halls"][0]["length"] == 30.0 and hs["halls"][0]["height"] == 8.5 and hs["halls"][1]["tables_max"] == 10 and all(x["row"] for x in hs["halls"]),
+          "a hotel with its halls: sizes and tables as numbers, an empty hall dropped, 宴会厅一览 and the most tables")
+    check(any(x["title"] == "海边仪式" for x in hs["cases"]), "its showcases (the cases held there)")
+    st, x = call(rt, company, people, "boss", "hotel_save", {"fields": {"title": "坏的"}, "halls": [{"hall": "厅", "tables_max": "很多"}]})
+    check(st == 400 and "数字" in x.get("error", ""), "a size that is not a number is refused")
+    st, h1 = call(rt, company, people, "cat", "hotel_list", {"tables": 25})
+    st, h2 = call(rt, company, people, "cat", "hotel_list", {"tables": 31})
+    st, h3 = call(rt, company, people, "cat", "hotel_list", {"q": "二号厅", "area": "东区"})
+    check(h1["total"] == 1 and h2["total"] == 0 and h3["total"] == 1 and "东区" in h1["areas"] and "合作中" in h1["coops"] and not h1["admin"],
+          "hotels for everyone: by how many tables, by hall, by area")
+    st, x = call(rt, company, people, "cat", "hotel_save", {"name": hn, "fields": {"title": "改"}})
+    st2, _y = call(rt, company, people, "cat", "hotel_photo", {"name": hn, "file": b64(JPEG)})
+    check(st == 403 and st2 == 403, "an employee does not change a hotel")
+    pic = png(40, 30, (200, 180, 160))
+    st, p1 = call(rt, company, people, "boss", "hotel_photo", {"name": hn, "file": b64(JPEG), "thumb": b64(JPEG), "width": 1600, "height": 1000, "filename": "外观.jpg"})
+    st2, p2 = call(rt, company, people, "boss", "hotel_photo", {"name": hn, "hall": "一号厅", "file": b64(pic), "width": 40, "height": 30, "filename": "一号厅.png"})
+    check(st == st2 == 200 and [(x["hall"], x["cover"], x["width"]) for x in p2["photos"]] == [("", True, 1600), ("一号厅", False, 40)],
+          "photos: how it looks (the first is its picture) and a hall's")
+    s1, ct1, d1 = wa.image("hotel", hn, "f", rt, {}, we.service_erp(rt))
+    s2, ct2, d2 = wa.image("hotel", hn + "~1", "f", rt, {}, we.service_erp(rt))
+    check(s1 == s2 == 200 and d1 == JPEG and d2 == pic, "a hotel's picture and a photo by its place")
+    ren = [dict(hs["halls"][0], hall="金色大厅"), hs["halls"][1]]
+    st, rn = call(rt, company, people, "boss", "hotel_save", {"name": hn, "fields": {"title": "海边酒店"}, "halls": ren})
+    check(st == 200 and [x["hall"] for x in rn["halls"]] == ["金色大厅", "二号厅"] and [x["hall"] for x in rn["photos"]] == ["", "金色大厅"]
+          and rn["record"]["halls_text"].startswith("金色大厅"), "a hall renamed keeps its photos")
+    st, cv2 = call(rt, company, people, "boss", "hotel_cover", {"name": hn, "idx": 1})
+    st2, dl = call(rt, company, people, "boss", "hotel_photo_del", {"name": hn, "idx": 1})
+    check(cv2["photos"][1]["cover"] and len(dl["photos"]) == 1 and dl["photos"][0]["cover"], "another picture for the list; deleting it brings back the first one")
+    st, x = call(rt, company, people, "boss", "hotel_photo_del", {"name": hn, "idx": 5})
+    check(st == 404, "no such photo")
+    st, x = call(rt, company, people, "cat", "hotel_delete", {"name": hn})
+    st2, dd = call(rt, company, people, "boss", "hotel_delete", {"name": hn})
+    st3, gone = call(rt, company, people, "cat", "hotel_get", {"name": hn})
+    check(st == 403 and st2 == 200 and st3 == 404, "only an admin deletes a hotel")
+    audit = (rt / wa.AUDIT_NAME).read_text(encoding="utf-8")
+    check('"hotel"' in audit and "13700000001" not in audit and "020-0000" not in audit, "the audit has the hotels' changes, never a phone")
+
+
 class Site:
     def __init__(self, port: int):
         self.port = port
@@ -582,6 +744,13 @@ def prove_files() -> None:
     skill = (ROOT / "desk" / "pack" / "common" / "skills" / "company-workbench" / "SKILL.md").read_text(encoding="utf-8")
     check(skill.startswith("---\nname: company-workbench\n") and "`pack` 填 `workbench`" in skill and "/opp_follow" in skill and "截图" in skill,
           "the pack carries the assistant's skill (follow-ups, screenshots)")
+    check("/team" in skill and "/crm_list" in skill and "不要只挑最急的几条" in skill and "各几单" in skill.split("---")[1],
+          "the skill: 按人统计 and 客户跟进 (B1: every person, every customer and order, never only the urgent ones)")
+    sk2 = (ROOT / "desk" / "pack" / "common" / "skills" / "company-schedule" / "SKILL.md").read_text(encoding="utf-8")
+    check("`/team`" in sk2 and "每个人、每一场都列全" in sk2, "档期's skill sends per-person questions to /team")
+    papi = (ROOT / "server" / "people-api.py").read_text(encoding="utf-8")
+    idx = (ROOT / "desk" / "plugins" / "company-shell" / "lib" / "index.js").read_text(encoding="utf-8")
+    check('kind not in ("item", "case", "hotel")' in papi and "/^(item|case|hotel)$/" in idx, "the picture route serves hotels' photos (the service and the desk)")
     caddy = (ROOT / "server" / "workbench" / "workbench.caddy").read_text(encoding="utf-8")
     check("handle /company/ext/workbench/*" in caddy and "127.0.0.1:4181" in caddy, "the Caddy route sends /company/ext/workbench/* to the people service")
     inst = (ROOT / "server" / "workbench" / "install-workbench.ps1").read_bytes()
@@ -607,6 +776,7 @@ def main() -> None:
     try:
         rt, company, people, _src = prove_module(root, erp)
         prove_routes(rt, company, people)
+        prove_crm(rt, company, people)
         prove_service(root, rt)
         prove_files()
     finally:

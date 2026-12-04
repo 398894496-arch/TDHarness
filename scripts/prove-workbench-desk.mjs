@@ -138,8 +138,36 @@ try {
 	assert.ok(!amy.text().includes("ERPNext"), "no ERPNext for an employee");
 	console.log("ok   the ERP seat opens on 工作台's first page; 打开 ERPNext（管理员） for the admin only");
 
-	// 2. 销售管理: presets, pending, table, board, a record.
+	// 2. 销售管理 opens on 客户跟进 (company-workbench-crm-v1, BIGDAY 2026-12-04): enquiries and opportunities one table, a row a
+	// customer and the step it is at; 按人统计: a person a row, their whole list.
 	boss.click("销售管理");
+	await boss.until(() => boss.all(".wb-crm tbody tr").length === 5 && /共 5 台客/.test(boss.text()), "销售管理 opens on 客户跟进");
+	const crmRows = boss.all(".wb-crm tbody tr").map((tr) => tr.textContent);
+	assert.ok(crmRows.some((t) => t.includes("访客一") && t.includes("待分配")) && crmRows.some((t) => t.includes("甲&乙") && t.includes("已到店")),
+		"enquiries and opportunities in one table, each with its step");
+	assert.equal(boss.all(".wb-crm .wb-crm-st .dots").length, 5, "each row draws its step (like the orders page)");
+	assert.deepEqual(boss.all(".wb-crm thead th").map((t) => t.textContent), ["序号", "客户 · 群名", "进度", "来源", "跟进人", "婚期 · 场地", "最近跟进", "下次跟进"], "the columns: 群名 under the name, 最近跟进");
+	assert.ok(/没人跟\(2\)/.test(boss.text()) && /超期未跟进\(2\)/.test(boss.text()), "待处理: nobody's, late");
+	boss.click("没人跟(", ".wb-pending button");
+	await boss.until(() => boss.all(".wb-crm tbody tr").length === 2 && boss.all(".wb-crm tbody tr").every((tr) => tr.textContent.includes("待分配")), "没人跟的");
+	boss.click("已流失", ".wb-quick button");
+	await boss.until(() => boss.all(".wb-crm tbody tr").length === 2 && boss.all(".wb-crm .wb-crm-lost").length === 2, "已流失");
+	boss.click("在跟(", ".wb-quick button");
+	await boss.until(() => boss.all(".wb-crm tbody tr").length === 5, "back to 在跟");
+	boss.all(".wb-crm tbody tr").find((tr) => tr.textContent.includes("甲&乙")).click();
+	await boss.until(() => boss.text().includes("主要信息") && boss.text().includes("群名"), "a row opens the record (群名 there)");
+	boss.all(".wb-sheet-h button[aria-label=返回]")[0].click();
+	boss.click("按人统计", ".wb-stabs button");
+	await boss.until(() => boss.all(".wb-team tbody tr").length >= 4, "按人统计: a person a row");
+	assert.ok(boss.all(".wb-team thead th").map((t) => t.textContent).join("|").includes("在手订单") && boss.text().includes("没人跟的 2"), "customers and orders a person; 没人跟的");
+	boss.all(".wb-team tbody tr").find((tr) => tr.textContent.startsWith("阿美")).click();
+	await boss.until(() => boss.all(".wb-team-sub").length === 1 && boss.all(".wb-team-sub .it").some((b) => b.textContent.includes("甲&乙")), "amy's whole list");
+	boss.click("在客户跟进里看", ".wb-team-sub button");
+	await boss.until(() => (boss.all(".wb-stabs button.on")[0] || {}).textContent?.startsWith("客户跟进") && boss.all(".wb-crm tbody tr").length === 1 && boss.text().includes("甲&乙"),
+		"one click to amy's customers in 客户跟进");
+	console.log("ok   销售管理: 客户跟进 (one table, a row a customer and its step, 待处理, 已流失), 按人统计 (a person's whole list, one click to their customers)");
+	// the opportunities' own list stays a tab
+	boss.click("机会", ".wb-stabs button");
 	await boss.until(() => boss.all(".wb-presets > button").length >= 20 && boss.all(".wb-tbl tbody tr").length >= 3, "the opportunities list");
 	const presets = boss.all(".wb-presets > button").map((b) => b.textContent);
 	assert.ok(presets[0].startsWith("全部") && presets.some((t) => /^跟进中的客户\d+$/.test(t)) && presets.some((t) => t.startsWith("已经成单")), "the presets in the site's order, with counts");
@@ -159,9 +187,13 @@ try {
 	await amy.until(() => amy.attr("[data-company-workbench]", "data-company-workbench") === "home", "amy's page opens on the first page again");
 	await sleep(300);
 	amy.click("销售管理");
-	await amy.until(() => amy.all(".wb-tbl tbody tr").length >= 1, "amy's opportunities");
-	assert.equal(amy.all(".wb-tbl tbody tr").length, 1, "amy sees the one she follows");
-	console.log("ok   amy sees her own opportunity only; a page opened again starts on the first page");
+	await amy.until(() => amy.all(".wb-crm tbody tr").length >= 1, "amy's customers");
+	assert.deepEqual(amy.all(".wb-crm tbody tr").map((tr) => tr.textContent.includes("甲&乙") ? "甲&乙" : tr.textContent.includes("访客一") ? "访客一" : "?").sort(), ["甲&乙", "访客一"],
+		"amy sees the one she follows and the enquiry she entered, nobody else's");
+	assert.ok(!amy.all("select[aria-label=跟进人]").length, "no 跟进人 filter for an employee");
+	amy.click("按人统计", ".wb-stabs button");
+	await amy.until(() => amy.all(".wb-team tbody tr").length === 1 && amy.text().includes("你手上的客户和订单"), "amy's 按人统计 is her own line");
+	console.log("ok   amy sees her own customers only (客户跟进, 按人统计); a page opened again starts on the first page");
 
 	// 3. 订单管理 (the bookings), 日历看板, 仓库管理.
 	boss.click("订单管理");
@@ -185,14 +217,19 @@ try {
 	boss.click("仓库管理");
 	// company-workbench-store-v2: 列表模式, one thing a row; ⋯ holds 新增采购 / 申请出库; a picture opens in the 素材库's viewer.
 	await boss.until(() => boss.all(".wb-irow img").length >= 2 && boss.all(".wb-seg button.on").some((b) => b.textContent === "列表模式"), "the store opens in 列表模式, a row a thing");
-	assert.ok(boss.all(".wb-irow img").every((i) => /^\/company\/workbench\/img\?k=item&n=.+&s=t$/.test(i.getAttribute("src"))), "small pictures through the desk's host");
+	assert.ok(boss.all(".wb-irow img").every((i) => /^\/company\/workbench\/img\?k=item&n=.+&s=t(&v=[^&]+)?$/.test(i.getAttribute("src"))), "small pictures through the desk's host (a new photo, a new address)");
 	assert.ok(!boss.text().includes("闲置率 100%") && !boss.all(".wb-cards4").length, "no four cards of zeros");
 	assert.ok(boss.attr("[data-company-workbench]", "data-tdh-no-media-bar") === "1", "no 超分 / 局部修改 bar on the workbench's pictures");
 	boss.click("⋯", ".wb-storebar button");
 	await boss.until(() => boss.all(".wb-menu button[disabled]").some((b) => b.textContent === "新增采购") && boss.all(".wb-menu button").some((b) => b.textContent === "申请出库"), "⋯ has 新增采购 and 申请出库");
 	assert.ok(boss.all(".wb-storebar > .end > button").map((b) => b.textContent).join("|").includes("新增物品"), "新增物品 stays a button");
+	// BIGDAY B8: the photo goes up with the new thing
+	boss.click("新增物品", ".wb-storebar > .end > button");
+	await boss.until(() => boss.all(".wb-photo-pick input[type=file][accept^='image']").length === 1 && boss.text().includes("添加物品"), "新增物品 has 上传照片");
+	boss.all(".wb-sheet-h button[aria-label=返回]").slice(-1)[0].click();
+	await boss.until(() => !boss.all(".wb-photo-pick").length, "the form closes");
 	boss.all(".wb-irow button.ph:not([disabled])")[0].click();
-	await boss.until(() => boss.all("[data-wb-viewer] img").some((i) => /&s=f$/.test(i.getAttribute("src"))), "a picture opens large in the viewer");
+	await boss.until(() => boss.all("[data-wb-viewer] img").some((i) => /&s=f(&v=[^&]+)?$/.test(i.getAttribute("src"))), "a picture opens large in the viewer");
 	assert.ok(boss.attr("[data-wb-viewer]", "data-tdh-no-media-bar") === "1", "the viewer keeps the bar off too");
 	boss.all("[data-wb-viewer] .tl-tool").find((b) => b.textContent === "关闭").click();
 	await boss.until(() => !boss.all("[data-wb-viewer]").length, "the viewer closes");
@@ -245,6 +282,21 @@ try {
 	await cases.until(() => cases.text().includes("海边仪式"), "filtered by its tag");
 	assert.ok(!cases.text().includes("上传") || cases.all(".wb-crail button[disabled]").some((b) => b.textContent.includes("上传")), "an employee cannot upload");
 	console.log("ok   案例: the showcase, filtered by tag; upload is an admin's");
+
+	// 5. 酒店 (company-workbench-hotels-v1): the hotel's own things, not a showcase's: halls, sizes, tables, photos by hall.
+	cases.click("酒店", ".wb-stabs > button");
+	await cases.until(() => cases.all(".wb-hotel").length === 2 && cases.text().includes("一号厅 20-30 桌"), "the hotels, each with its halls and tables");
+	cases.all(".wb-hotel").find((e) => e.textContent.includes("海边酒店")).querySelector("button.ph").click();
+	await cases.until(() => cases.text().includes("酒店外观") && cases.all(".wb-jpic").length === 3 && cases.text().includes("层高"), "a hotel: how it looks, the halls' table, each hall's photos");
+	assert.ok(cases.text().includes("海边仪式") && !cases.text().includes("传照片"), "its showcases; no 传照片 for an employee");
+	cases.all(".wb-sheet-h button[aria-label=返回]")[0].click();
+	const nb = page("boss", "cases");
+	await nb.until(() => nb.text().includes("海边仪式"), "the admin's 案例");
+	nb.click("酒店", ".wb-stabs > button");
+	await nb.until(() => nb.all(".wb-hotel").length === 2, "the admin's hotels");
+	nb.click("新增酒店");
+	await nb.until(() => nb.all(".wb-halls input").length >= 5 && nb.text().includes("能坐几桌"), "新增酒店: the hotel and a table of its halls");
+	console.log("ok   酒店: halls and tables on the cards, a hotel's photos by hall, its showcases; 新增酒店 for an admin");
 } finally {
 	for (const p of pages) p.close();
 	site.stdin.end();

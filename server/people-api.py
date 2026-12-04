@@ -2113,7 +2113,7 @@ class Handler(BaseHTTPRequestHandler):
         kind, _, name = rest.partition("/")
         name = urllib_parse_unquote(name)
         size = (parse_qs(urlparse(self.path).query).get("s") or ["t"])[0]
-        if kind not in ("item", "case") or not name or len(name) > 140:
+        if kind not in ("item", "case", "hotel") or not name or len(name) > 140:
             self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
             return
         runtime = TOKEN_STORE.parent
