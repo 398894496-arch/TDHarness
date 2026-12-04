@@ -11059,17 +11059,54 @@ window.__ModuleLoader__.load({
 		// others in the same list one arrow away. Its styles are the 素材库's, put in while it is open.
 		// company-workbench-cases-v4 (the user, 2026-12-04: the big picture as in 素材库): the same side as the 素材库's — 交给助手
 		// (a new chat with the picture in its box), 转发 (to colleagues or a chat), 下载 — and which one of how many, its size.
+		// company-meet-v1 (BIGDAY, 2026-12-04: 「放大图片之后 图片得是全屏的 … 我不要右边有一个他们的主题」): `full` (the
+		// cases' viewer) asks for the screen (Fullscreen API; TDH's Windows window follows it, AppHost.cs), leaves the side
+		// column out (the picture takes the whole width) and hides the desk's own columns (聊天, 今天, 工件) while it is
+		// open; its buttons float over the picture on glass and fade away when the mouse rests. Leaving fullscreen (Esc)
+		// closes it.
 		function WbViewer(props) {
 			const h = React.createElement;
 			const [fwd, setFwd] = React.useState(false);
+			const [idle, setIdle] = React.useState(false);
 			const fwdOpen = React.useRef(false);
 			fwdOpen.current = fwd;
+			const closeRef = React.useRef(props.close);
+			closeRef.current = props.close;
 			React.useEffect(function () {
 				const st = document.createElement("style");
 				st.textContent = LIB_CSS;
 				document.head.appendChild(st);
 				return function () { st.remove(); };
 			}, []);
+			React.useEffect(function () {
+				if (!props.full) return undefined;
+				const de = document.documentElement;
+				de.setAttribute("data-cs-view-full", "1");
+				let mine = false;
+				let gone = false;
+				try {
+					if (!document.fullscreenElement && de.requestFullscreen) {
+						const pr = de.requestFullscreen({ navigationUI: "hide" });
+						if (pr && pr.then) pr.then(function () { mine = true; if (gone && document.fullscreenElement && document.exitFullscreen) { mine = false; document.exitFullscreen().catch(function () {}); } }, function () {});
+					}
+				} catch (err) {}
+				const onFs = function () { if (mine && !document.fullscreenElement) { mine = false; closeRef.current(); } };
+				document.addEventListener("fullscreenchange", onFs);
+				return function () {
+					gone = true;
+					de.removeAttribute("data-cs-view-full");
+					document.removeEventListener("fullscreenchange", onFs);
+					if (mine && document.fullscreenElement && document.exitFullscreen) { mine = false; document.exitFullscreen().catch(function () {}); }
+				};
+			}, []);
+			const idleT = React.useRef(0);
+			const wake = function () {
+				if (!props.full) return;
+				setIdle(false);
+				clearTimeout(idleT.current);
+				idleT.current = setTimeout(function () { setIdle(true); }, 2600);
+			};
+			React.useEffect(function () { wake(); return function () { clearTimeout(idleT.current); }; }, []);
 			const items = props.items || [];
 			const at = items.findIndex(function (x) { return x.key === props.cur; });
 			const it = items[at];
@@ -11095,17 +11132,24 @@ window.__ModuleLoader__.load({
 				a.click();
 				a.remove();
 			};
-			return h(React.Fragment, null, ReactDOM.createPortal(h("div", { className: "tl-view", "data-tdh-no-media-bar": "1", "data-wb-viewer": "1", role: "dialog", "aria-label": it.alt || "大图" },
+			const tools = h(React.Fragment, null,
+				h("button", { className: "tl-btn main", title: "开一个新对话，把这张图放进输入框", onClick: give }, "交给助手"),
+				h("button", { className: "tl-btn", title: "发给同事或群聊", onClick: function () { setFwd(true); } }, "转发"),
+				h("button", { className: "tl-btn", title: "下载这张图", onClick: download }, "下载"));
+			return h(React.Fragment, null, ReactDOM.createPortal(h("div", { className: "tl-view" + (props.full ? " wb-full" + (idle && !fwd ? " idle" : "") : ""), "data-tdh-no-media-bar": "1", "data-wb-viewer": props.full ? "full" : "1",
+					role: "dialog", "aria-label": it.alt || "大图", onMouseMove: wake, onMouseDown: wake },
 				h(LibViewer, { src: it.src, alt: it.alt || "", hasPrev: at > 0, hasNext: at < items.length - 1, onPrev: function () { go(-1); }, onNext: function () { go(1); }, onClose: props.close,
 					busy: function () { return fwdOpen.current; } }),
-				h("div", { className: "tl-side" },
+				props.full ? h("div", { className: "wb-fv-bar" },
+					h("b", { className: "t" }, it.alt || "图片"),
+					h("span", { className: "n" }, (at + 1) + " / " + items.length + (it.w && it.h ? " · " + it.w + "×" + it.h : "")),
+					tools,
+					h("button", { className: "tl-btn", "aria-label": "关闭", title: "关闭（Esc）", onClick: props.close }, "✕")) : null,
+				props.full ? null : h("div", { className: "tl-side" },
 					h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } },
 						h("b", { style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, it.alt || "图片"),
 						h("button", { className: "tl-btn", onClick: props.close }, "关闭")),
-					h("div", { className: "tl-row" },
-						h("button", { className: "tl-btn main", title: "开一个新对话，把这张图放进输入框", onClick: give }, "交给助手"),
-						h("button", { className: "tl-btn", title: "发给同事或群聊", onClick: function () { setFwd(true); } }, "转发"),
-						h("button", { className: "tl-btn", title: "下载这张图", onClick: download }, "下载")),
+					h("div", { className: "tl-row" }, tools),
 					h("div", { className: "tl-note" }, "第 " + (at + 1) + " / " + items.length + " 张" + (it.w && it.h ? " · " + it.w + "×" + it.h : "")))), document.body),
 				fwd ? h(ForwardSheet, { item: { title: fileName(), name: fileName() }, send: function (topics, note) { return asFile().then(function (f) { return forwardFile(f, topics, note); }); },
 					onClose: function () { setFwd(false); } }) : null);
@@ -12782,7 +12826,7 @@ window.__ModuleLoader__.load({
 				!(j.images || []).length && r.cover ? h("button", { type: "button", className: "wb-photo", "aria-label": "看大图", onClick: function () { setBig("c"); } }, h("img", { alt: r.title, src: wbImg("case", r.name, "f") })) : null,
 				(j.images || []).length ? h(WbJustified, { items: pics, open: setBig }) : null,
 				big ? h(WbViewer, { items: (j.images || []).length ? pics.map(function (x) { return { key: x.key, src: x.src, alt: r.title, name: r.title, w: x.width, h: x.height }; })
-					: [{ key: "c", src: wbImg("case", r.name, "f"), alt: r.title, name: r.title }], cur: big, pick: setBig, close: function () { setBig(null); } }) : null,
+					: [{ key: "c", src: wbImg("case", r.name, "f"), alt: r.title, name: r.title }], cur: big, pick: setBig, close: function () { setBig(null); }, full: true }) : null,
 				h("div", { className: "wb-fields" }, keys.filter(function (k) { return r[k]; }).map(function (k) { return h("div", { key: k, className: /story|description|venue_note/.test(k) ? "wide" : "" }, h("span", null, wbL(cfg, "case." + k)), h("b", { style: { whiteSpace: "pre-wrap" } }, String(r[k]))); }),
 					links.length ? h("div", { className: "wide" }, h("span", null, wbL(cfg, "case.video", "视频链接")), h("b", null, links.map(function (u, i) { return h("a", { key: i, href: u, target: "_blank", rel: "noopener noreferrer", style: { display: "block", color: "var(--accent)", wordBreak: "break-all" } }, links.length > 1 ? "视频 " + (i + 1) : "打开视频"); }))) : null));
 		}
@@ -12896,7 +12940,20 @@ window.__ModuleLoader__.load({
 			".tl-btn:hover { background: var(--look-card); } .tl-side .tl-btn { background: var(--look-soft); }",
 			".tl-btn.main { background: var(--look-ink); color: var(--look-page); border-color: transparent; font-weight: 600; }",
 			".tl-btn.main:hover { background: var(--look-ink); transform: translateY(-1px); }",
-			".tl-note { font-size: 12px; color: var(--look-ink2); line-height: 1.6; }"
+			".tl-note { font-size: 12px; color: var(--look-ink2); line-height: 1.6; }",
+			// company-meet-v1: the cases' viewer full screen: the picture alone, its buttons on dark glass over it, gone while
+			// the mouse rests; the desk's own columns hidden while it is open
+			".tl-view.wb-full { background: #000; }",
+			".wb-fv-bar { position: absolute; top: 12px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px; border-radius: 20px; max-width: 48vw;",
+			"  background: rgba(30,30,34,.42); border: 1px solid rgba(255,255,255,.14); color: #fff; backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5);",
+			"  transition: opacity .35s; box-shadow: 0 6px 24px rgba(0,0,0,.3); }",
+			".wb-fv-bar .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .wb-fv-bar .n { flex: none; color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; margin-right: 4px; }",
+			".wb-fv-bar .tl-btn { flex: none; background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.16); color: #fff; }",
+			".wb-fv-bar .tl-btn:hover { background: rgba(255,255,255,.22); } .wb-fv-bar .tl-btn.main { background: var(--look-accent); border-color: transparent; color: #fff; }",
+			".tl-view.wb-full .tl-tools, .tl-view.wb-full .tl-nav { transition: opacity .35s; }",
+			".tl-view.wb-full.idle .wb-fv-bar, .tl-view.wb-full.idle .tl-tools, .tl-view.wb-full.idle .tl-nav { opacity: 0; pointer-events: none; }",
+			".tl-view.wb-full.idle .tl-stage { cursor: none; }",
+			"html[data-cs-view-full] .cs-chat-dock, html[data-cs-view-full] [data-rightbar-col], html[data-cs-view-full] .cs-mid-switch { visibility: hidden !important; }"
 		].join("\n");
 		function LibGlyph(props) {
 			const size = (props && props.size) || 16;

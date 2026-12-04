@@ -3140,6 +3140,30 @@ internal sealed class ShellForm : Form
             if (e.PermissionKind == CoreWebView2PermissionKind.Microphone && AppHost.IsLocalChatUrl(e.Uri))
                 e.State = CoreWebView2PermissionState.Allow;
         };
+        // company-meet-v1 (BIGDAY, 2026-12-04: a case's picture 「要全屏」): a page element asking for fullscreen (the
+        // case viewer) gets the whole screen: no border, no title bar, the window over the taskbar; back as it was after.
+        FormBorderStyle fsBorder = FormBorderStyle;
+        FormWindowState fsState = WindowState;
+        bool fsOn = false;
+        _web.CoreWebView2.ContainsFullScreenElementChanged += delegate(object sender, object e)
+        {
+            bool want = _web.CoreWebView2.ContainsFullScreenElement;
+            if (want == fsOn) return;
+            fsOn = want;
+            if (want)
+            {
+                fsBorder = FormBorderStyle;
+                fsState = WindowState;
+                if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Maximized;
+            }
+            else
+            {
+                FormBorderStyle = fsBorder;
+                WindowState = fsState;
+            }
+        };
         // company-desk-server-mode-v1: the relay's page has no start token of this computer's to wait for (the hub hands
         // the kernel's on the first GET /); a web-runtime.out left by an earlier local desk must not be read.
         _web.CoreWebView2.Navigate(_serverDesk ? AppHost.BareDeskUrl() : AppHost.WaitDeskNavigateUrl(8000));
