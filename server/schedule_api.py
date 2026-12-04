@@ -520,7 +520,7 @@ def due_items(cfg: dict, bookings: list, people: dict, today: date, ahead: int |
             out.append({"booking": b["id"], "title": title_of(cfg, b), "date": b.get("date"), "step": s["id"],
                         "step_name": s["name"], "label": s["due_label"], "due": s["due"], "late_days": max(0, (today - d).days),
                         "today": d == today, "late": s["late"], "rush": s["rush"], "again": bool(s.get("again")),
-                        "who": [_names(people, m["login"]) for m in team],
+                        "who": list(dict.fromkeys(_names(people, m["login"]) for m in team)),   # one name for one with several roles
                         "assist": s["id"] in cfg["assist"], "at_step": b.get("stage") == s["id"]})
     out.sort(key=lambda x: (x["due"], x["date"] or "", x["title"]))
     return out

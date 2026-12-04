@@ -611,6 +611,9 @@ def prove(site: Site, root: Path, runtime: Path, company: Path, ledger: Path) ->
                                                               for x in byp["amy"]["items"]), "each person's steps due are on their own bookings")
     check(byp["vic"]["count"] == 0 and byp["vic"]["items"] == [] and byp["vic"]["bookings"] == [], "the visitor: nothing in hand")
     check([x["count"] for x in pl["people"]] == sorted((x["count"] for x in pl["people"]), reverse=True), "the most in hand first")
+    b10 = next(b for b in json.loads((runtime / "schedule-data.json").read_text(encoding="utf-8"))["bookings"] if b["id"] == w10)
+    its = schedule_api.due_items(cfg, [b10], {l: {"login": l, "name": n} for l, n in (("amy", "阿美"), ("bob", "阿博"), ("cat", "小猫"), ("dan", "老丹"))}, TODAY, ahead=400)
+    check(its and all(x["who"].count("阿美") == 1 and x["who"].count("阿博") == 1 for x in its), "one with two roles is named once in what is due")
     for who_ in (amy, vic):
         code, j = site.s(who_, "plan")
         check(code == 403, "only an admin reads everyone's plan (%s)" % code)

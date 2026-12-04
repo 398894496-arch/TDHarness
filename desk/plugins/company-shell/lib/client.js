@@ -4713,7 +4713,7 @@ window.__ModuleLoader__.load({
 			".cs-sk-ptitle { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; } .cs-sk-ptitle span { color: var(--look-ink3); font-size: 12px; }",
 			".cs-sk-pitem { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; font-size: 13px; } .cs-sk-pitem input { margin-top: 3px; accent-color: var(--look-accent); }",
 			".cs-sk-pitem small { display: block; color: var(--look-ink3); font-size: 11.5px; line-height: 1.4; } .cs-sk-pitem.is-on .cs-sk-ptask { color: var(--look-ink2); }",
-			".cs-sk-dcontacts { margin: 4px 0 10px; } .cs-sk-dcontacts > span:nth-child(odd) { white-space: nowrap; }",
+			".cs-sk-dcontacts { margin: 4px 0 10px; grid-template-columns: max-content 1fr; } .cs-sk-dcontacts > span:nth-child(odd) { white-space: nowrap; }",
 			".cs-sk-dtabs { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: var(--look-soft); margin: 4px 0 8px; }",
 			".cs-sk-dtab { flex: 1; border: 0; background: transparent; border-radius: 999px; padding: 5px 6px; font: 12.5px " + FONT + "; color: var(--look-ink2); cursor: pointer; }",
 			".cs-sk-dtab.is-on { background: var(--look-card); color: var(--look-ink); font-weight: 600; box-shadow: var(--look-shadow); }",
@@ -4866,7 +4866,7 @@ window.__ModuleLoader__.load({
 				props.noLeft ? null : React.createElement("span", { className: "cs-sc-left" }, React.createElement("b", null, left.top), left.sub),
 				React.createElement("span", { className: "cs-sc-main" },
 					React.createElement("div", { className: "cs-sc-t" }, b.title),
-					React.createElement("div", { className: "cs-sc-sub" }, [schedMD(b.date), b.where, b.team.length ? b.team.map(function (m) { return m.name; }).join("、") : "未分配"].filter(Boolean).join(" · ")),
+					React.createElement("div", { className: "cs-sc-sub" }, [schedMD(b.date), b.where, b.team.length ? b.team.map(function (m) { return m.name; }).filter(function (n, i, a) { return a.indexOf(n) === i; }).join("、") : "未分配"].filter(Boolean).join(" · ")),
 					props.cells ? React.createElement(SchedCells, { b: b }) : null),
 				b.rush && !b.archived ? React.createElement("span", { className: "cs-sc-pill is-rush" }, "加急") : null,
 				React.createElement("span", { className: "cs-sc-pill" + (b.status === "tentative" ? " is-tent" : "") }, b.archived ? "已归档" : b.stage_name));
