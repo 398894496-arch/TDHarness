@@ -12,7 +12,7 @@ Codes (company-login-sms-v1):
 - 6 digits, good for 5 minutes, 5 tries; one code a minute per number, 10 a day per number, 30 an hour per address.
   Codes are kept hashed, in memory only.
 - The text goes out through Alibaba Cloud (the RPC signature, HMAC-SHA1, a POST): runtime/sms.json {"provider",
-  "sign_name", "template_code"} and runtime/aliyun-sms.key (the AccessKey ID on the first line, its secret on the
+  "sign_name", "template_code", optional "scheme_name"} and runtime/aliyun-sms.key (the AccessKey ID on the first line, its secret on the
   second; admins only, never logged). Without them, codes are off and the password is the way in. Providers:
     pnvs   短信认证 (Dypnsapi SendSmsVerifyCode, the default): one of the signatures and templates Alibaba Cloud gives
            (e.g. 恒创联众, 100001 「您的验证码为${code}…${min}分钟内有效…」); no company papers needed. The code is
@@ -98,7 +98,8 @@ def sms_config(runtime: Path) -> dict | None:
         return None
     provider = "dysms" if conf.get("provider") == "dysms" else "pnvs"
     return {"provider": provider, "sign_name": str(conf["sign_name"]), "template_code": str(conf["template_code"]),
-            "key_id": lines[0], "key_secret": lines[1], "host": str(conf.get("host") or (SMS_HOST if provider == "dysms" else PNVS_HOST))}
+            "key_id": lines[0], "key_secret": lines[1], "host": str(conf.get("host") or (SMS_HOST if provider == "dysms" else PNVS_HOST)),
+            "scheme_name": str(conf.get("scheme_name") or "")[:20]}
 
 
 def _pct(s: str) -> str:
@@ -125,6 +126,10 @@ def send_aliyun(conf: dict, phone: str, code: str, timeout: float = 15) -> bool:
         # 短信认证: our own code goes in as it is (Alibaba Cloud does not check it; we do), with its minutes.
         params.update({"Action": "SendSmsVerifyCode", "PhoneNumber": phone, "CountryCode": "86",
                        "TemplateParam": json.dumps({"code": code, "min": str(CODE_S // 60)}), "ValidTime": str(CODE_S), "Interval": str(GAP_S)})
+        # company-sms-scheme-v1: each company's codes under its own 方案, so the bill shows what each company spent
+        # (the user, 2026-12-04: 「不同公司花费多少我要知道」). Unset: Alibaba Cloud's 默认方案, as before.
+        if conf.get("scheme_name"):
+            params["SchemeName"] = conf["scheme_name"]
     # POST, the form in the body: some of Dysmsapi's actions refuse GET (UnsupportedHTTPMethod, 2026-11-24).
     body = signed_query(params, conf["key_secret"], "POST").encode("utf-8")
     req = urllib.request.Request(conf["host"].rstrip("/") + "/", data=body, method="POST",

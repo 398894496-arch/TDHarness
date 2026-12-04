@@ -4,6 +4,13 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.4
+
+**素材库不再白屏、能打分和加图；短信费按公司分开**
+- BIGDAY 12-04 核对会上的 B2、B3：发版后工作台重启的那一分钟里，素材库把已显示的图清空、也不重连，看起来「全没了」，资料页报「这台电脑连不上公司服务器」。现在请求失败按 1.5、3、6 秒自动重试；素材库失败时保留已有内容、显示「正在重连…」、每 8 秒再试，连回来自动恢复；出错只显示「重新打开素材库」，不再整页白屏（`company-library-v2`）。
+- 素材库：每人一票「好 / 不好」，默认排序算进票数，另有「大家觉得好」排序；删除按两下确认，进「已淘汰」，管理员能放回；选文件、拖进来、粘贴都能加图，对话里的图悬停多一个「加入素材库」；从大家加的、点好的、点不好的里学偏好，入库打分和搜图时用；大图里「用到设计意向」把这张图放进对话，替换意向里的某一块。
+- 短信验证码：`runtime/sms.json` 可以写 `scheme_name`，验证码按这个「方案」发，账单上每家公司的短信费分开列（`company-sms-scheme-v1`）。不写就是阿里云的默认方案，和以前一样。
+
 ## 2026.12.04.3
 
 **Mac 员工版离开公司网络后也能马上进去**

@@ -101,6 +101,11 @@ def main() -> None:
     check(q["Action"] == ["SendSmsVerifyCode"] and q["PhoneNumber"] == ["13800138000"] and q["SignName"] == ["恒创联众"] and q["TemplateCode"] == ["100001"]
           and json.loads(q["TemplateParam"][0]) == {"code": "654321", "min": "5"} and q["ValidTime"] == ["300"] and q["CountryCode"] == ["86"] and "PhoneNumbers" not in q,
           "pnvs: SendSmsVerifyCode, our own code and its 5 minutes")
+    check("SchemeName" not in q, "company-sms-scheme-v1: no scheme_name, no SchemeName (Alibaba Cloud's 默认方案)")
+    (tmp_rt / ls.SMS_CONF).write_text(json.dumps({"sign_name": "恒创联众", "template_code": "100001", "scheme_name": "BIGDAY"}), encoding="utf-8")
+    got.clear()
+    ls.send_aliyun(dict(ls.sms_config(tmp_rt), host="http://127.0.0.1:%d/" % srv.server_port), "13800138000", "654321")
+    check(got[0][1].get("SchemeName") == ["BIGDAY"], "company-sms-scheme-v1: scheme_name goes out as SchemeName, so the bill splits by company")
     srv.shutdown()
 
     root = Path(tempfile.mkdtemp(prefix="tdh-login-sms-"))
