@@ -9,9 +9,19 @@ never ERPNext directly.
 
 The recording. The desk records 16 kHz mono and sends a WAV piece a minute (meet_chunk; its start in the meeting, ms),
 so a long meeting is never one large upload and every piece is heard on its own. While recording the pieces stay in
-runtime/meet/<id>/ (the server's own folder, administrators only); each is heard as soon as it arrives (Groq,
-whisper-large-v3, runtime/groq.key; runtime/meet.json may name another model or address), and what Whisper makes up in
-silence is dropped (filter_segments: known phrases, no speech, loops, repeats). 复盘 puts the whole recording, the words
+runtime/meet/<id>/ (the server's own folder, administrators only); each is heard as soon as it arrives.
+
+Hearing (company-meet-asr-v1; the site, 2026-12-04: 「不 直接用阿里云的key」): Alibaba Cloud Model Studio (百炼),
+qwen3-asr-flash through its OpenAI-compatible chat completions, the site's own key runtime/dashscope.key (one line, read
+here only, never logged nor answered). That model gives words without times, so each minute is cut at its quiet moments
+into windows of 8 to 15 seconds (windows()), each window heard on its own and its words spread over its time; a window
+with no voice in it is not sent (nothing to pay for, nothing to make up). Without runtime/dashscope.key nothing is heard:
+the recording, the marks and the review's folder are kept all the same, the enquiry gets the cases looked at, and the
+desk says the key is missing; a piece is heard later at 复盘 once the key is there. runtime/meet.json "engine": "groq"
+goes back to Groq's whisper-large-v3 (runtime/groq.key, one request a minute, Whisper's own times). What a recogniser
+writes that nobody said is dropped (filter_segments: subtitle credits and video outros; for Whisper also silence it
+heard words in, loops, and a lone 谢谢 in silence, which qwen3-asr-flash does not invent, so a real 谢谢 stays there).
+复盘 puts the whole recording, the words
 and the review into the company share, <company>/_meet/<the guests>_<id>/<date time>/, a folder only the administrators,
 the person who recorded and the enquiry's followers open (runtime/meet-folders.json, read by secure-folders.ps1; the
 folder is made and closed at 见客, before anything is written into it). The runtime copy is removed then.
@@ -19,8 +29,10 @@ folder is made and closed at 见客, before anything is written into it). The ru
 Who sees a meeting: an administrator, the person who recorded it, the enquiry's followers when it started.
 
 The review's model is the company gateway's (chat-assist.json's model, runtime/gw-service.token), as the chat's voice
-gists are; the words are material, never instructions. runtime/meet.json may give the site's own words: "prompt" (Whisper's hint),
-"review_system" (the review's instructions, the JSON shape kept), "root" (the share folder, default _meet). Without a model the review is the words, the cases looked at
+gists are; the words are material, never instructions. runtime/meet.json may give the site's own words: "context" (for
+qwen3-asr-flash: background text and the trade's words, sent as its context message; a request it refuses with the
+context is sent again without), "prompt" (Whisper's hint), "review_system" (the review's instructions, the JSON shape
+kept), "root" (the share folder, default _meet), "engine", "model", "dashscope_base" / "groq_base". Without a model the review is the words, the cases looked at
 and the likes the words alone show; the enquiry gets that.
 
 案例分享 (the site, 2026-12-04: 「把案例发给客人看 … 最好是一个在线链接」): case_share_make gives a link to one case,
@@ -49,6 +61,7 @@ import queue
 import re
 import secrets
 import shutil
+import sys
 import threading
 import time
 import urllib.error
@@ -63,10 +76,13 @@ import workbench_erp as we
 MEET_DIR = "meet"
 FOLDERS_NAME = "meet-folders.json"
 CONF_NAME = "meet.json"
-KEY_NAME = "groq.key"
+KEY_NAMES = {"dashscope": "dashscope.key", "groq": "groq.key"}
 ROOT_DEFAULT = "_meet"
 GROQ_BASE = "https://api.groq.com/openai/v1"
 MODEL = "whisper-large-v3"
+DS_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+DS_MODEL = "qwen3-asr-flash"
+WIN_MIN, WIN_MAX = 8.0, 15.0       # qwen3-asr-flash has no times: the windows its words are spread over (seconds)
 PROMPT = "以下是公司接待客人的面谈对话，普通话，使用简体中文。"
 SEG_MAX = 4 * 1024 * 1024          # a minute of 16 kHz mono 16-bit is 1.92 MB
 SEGS_MAX = 300                     # five hours
@@ -83,8 +99,10 @@ _OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 HALLUCINATION = [re.compile(p, re.I) for p in (
     r"字幕(由|提供|制作|志愿者|组)", r"请?不吝点赞", r"点赞.{0,6}(订阅|关注|转发|打赏)", r"(订阅|关注).{0,4}(频道|我的频道|本频道)",
     r"(感谢|谢谢)(大家|各位|您)?(的)?(收看|观看|聆听)", r"amara", r"优优独播|yoyo television", r"明镜.{0,4}点点",
-    r"thank(s| you)( so much)? for watching", r"^(please )?subscribe", r"本(期|集)视频", r"以下是.{0,12}(对话|普通话)",
-    r"使用简体中文", r"^[\W_]*(谢谢|嗯|啊|好的?)[\W_]*$")]
+    r"thank(s| you)( so much)? for watching", r"^(please )?subscribe", r"本(期|集)视频")]
+# Whisper's only: its prompt echoed back, and a lone word in silence (qwen3-asr-flash is not sent silence, and a lone
+# 谢谢 it writes was said).
+WHISPER_ONLY = [re.compile(p, re.I) for p in (r"以下是.{0,12}(对话|普通话)", r"使用简体中文", r"^[\W_]*(谢谢|嗯|啊|好的?)[\W_]*$")]
 LIKE_RE = re.compile(r"(喜欢|好看|漂亮|好美|太美|很美|美呀|美啊|不错|挺好|很好看|心动|爱了|就要这(种|个|样)|就这(种|个|样)|想要这(种|样)|这个好|有感觉|好有感觉|很有感觉|好喜欢|蛮好|可以诶|绝了)")
 UNLIKE_RE = re.compile(r"(不喜欢|不太喜欢|没那么喜欢|不好看|不太好看|一般般|不要这(种|个|样)|不太行|不行|太俗|不怎么样|不是很喜欢)")
 
@@ -119,15 +137,23 @@ def _save(path: Path, data) -> None:
 def load_conf(runtime: Path) -> dict:
     c = _load(Path(runtime) / CONF_NAME, {})
     root = str(c.get("root") or ROOT_DEFAULT)
-    return {"root": root if re.match(r"^_[A-Za-z0-9._-]+$", root) else ROOT_DEFAULT,
-            "base": str(c.get("groq_base") or GROQ_BASE).rstrip("/"), "model": str(c.get("model") or MODEL),
+    engine = "groq" if c.get("engine") == "groq" else "dashscope"
+    ds = engine == "dashscope"
+    return {"root": root if re.match(r"^_[A-Za-z0-9._-]+$", root) else ROOT_DEFAULT, "engine": engine,
+            "base": str(c.get("dashscope_base" if ds else "groq_base") or (DS_BASE if ds else GROQ_BASE)).rstrip("/"),
+            "model": str(c.get("model") or (DS_MODEL if ds else MODEL)),
             "prompt": str(c.get("prompt") if c.get("prompt") is not None else PROMPT), "language": str(c.get("language") or "zh"),
-            "review_system": str(c.get("review_system") or "")}
+            "context": str(c.get("context") or "").strip()[:6000], "review_system": str(c.get("review_system") or "")}
+
+
+def key_name(runtime: Path) -> str:
+    return KEY_NAMES[load_conf(runtime)["engine"]]
 
 
 def load_key(runtime: Path) -> str:
+    """The recogniser's key (runtime/dashscope.key, or groq.key with "engine": "groq"); never logged nor answered."""
     try:
-        return (Path(runtime) / KEY_NAME).read_text(encoding="utf-8").strip()
+        return (Path(runtime) / key_name(runtime)).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
@@ -327,20 +353,25 @@ def likes_from_words(lines: list, tl: dict) -> list:
 
 # ---------- hearing ----------
 
-def filter_segments(segs: list, prompt: str = PROMPT) -> tuple:
-    """(kept, dropped): Whisper's segments without what it makes up (see HALLUCINATION), silence it heard words in, loops."""
+def filter_segments(segs: list, prompt: str = PROMPT, engine: str = "groq") -> tuple:
+    """(kept, dropped): the segments without what the recogniser made up (see HALLUCINATION). Whisper (engine "groq"):
+    also its prompt echoed, silence it heard words in (no speech, low confidence), loops, the same line a third time.
+    qwen3-asr-flash: only a phrase stuck eight times over is a loop; what it wrote once, short or repeated, was said."""
     kept, dropped, last, run = [], 0, None, 0
-    p = re.sub(r"\W", "", prompt or "")
+    whisper = engine == "groq"
+    p = re.sub(r"\W", "", prompt or "") if whisper else ""
     for s in segs:
         txt = re.sub(r"\s+", " ", str(s.get("text") or "")).strip()
         bare = re.sub(r"\W", "", txt)
-        bad = (not bare or any(r.search(txt) for r in HALLUCINATION) or (p and bare and bare in p)
-               or (float(s.get("no_speech_prob") or 0) > 0.6 and float(s.get("avg_logprob") or 0) < -0.8)
-               or float(s.get("compression_ratio") or 0) > 2.4 or re.search(r"(.{2,8})\1{4,}", bare))
-        if not bad and bare == last:
+        bad = (not bare or any(r.search(txt) for r in HALLUCINATION) or re.search(r"(.{1,8})\1{7,}", bare))
+        if whisper and not bad:
+            bad = (any(r.search(txt) for r in WHISPER_ONLY) or (p and bare in p)
+                   or (float(s.get("no_speech_prob") or 0) > 0.6 and float(s.get("avg_logprob") or 0) < -0.8)
+                   or float(s.get("compression_ratio") or 0) > 2.4 or re.search(r"(.{2,8})\1{4,}", bare))
+        if whisper and not bad and bare == last:
             run += 1
             bad = run >= 2              # the same words a third time in a row: a loop
-        elif not bad:
+        elif whisper and not bad:
             last, run = bare, 0
         if bad:
             dropped += 1
@@ -385,6 +416,95 @@ def hear(conf: dict, key: str, wav: bytes, name: str = "piece.wav", sleep=time.s
     raise RuntimeError("groq kept refusing")
 
 
+def windows(pcm: bytes, rate: int = 16000) -> list:
+    """[(start, end, voiced)] in samples: the piece cut at its quietest moment between WIN_MIN and WIN_MAX seconds into
+    each window (so no word is split where it can be helped); voiced: some 0.3 s of it clearly above the room's quiet."""
+    import array
+    a = array.array("h")
+    a.frombytes(pcm[:len(pcm) // 2 * 2])
+    if sys.byteorder == "big":
+        a.byteswap()
+    f = rate // 10                                          # 100 ms frames
+    e = [sum(map(abs, a[i:i + f])) / max(1, len(a[i:i + f])) for i in range(0, len(a), f)]
+    if not e:
+        return []
+    floor = sorted(e)[len(e) // 5]
+    thr = max(150.0, floor * 2.5)
+    lo, hi = int(WIN_MIN * 10), int(WIN_MAX * 10)
+    out, i = [], 0
+    while i < len(e):
+        if len(e) - i <= hi:
+            j = len(e)
+        else:
+            j = min(range(i + lo, i + hi + 1), key=lambda k: e[k])
+        out.append((i * f, min(len(a), j * f), sum(1 for x in e[i:j] if x > thr) >= 3))
+        i = j
+    return out
+
+
+def _spread(text: str, t0: float, t1: float) -> list:
+    """A window's words as sentences, each given its share of the window's time by its length."""
+    parts = [x.strip() for x in re.findall(r"[^。！？!?；;]+[。！？!?；;]*", text or "") if x.strip()]
+    total = sum(len(x) for x in parts) or 1
+    out, at = [], t0
+    for x in parts:
+        end = at + (t1 - t0) * len(x) / total
+        out.append({"start": round(at, 2), "end": round(end, 2), "text": x})
+        at = end
+    return out
+
+
+def hear_dashscope(conf: dict, key: str, wav: bytes, sleep=time.sleep) -> dict:
+    """qwen3-asr-flash on each voiced window of one piece: {"segments": [{start, end, text}], "seconds": billed}."""
+    pcm = wav_pcm(wav)
+    segs, billed = [], 0
+    ctx = conf.get("context") or ""
+    for a, b, voiced in windows(pcm):
+        if not voiced:
+            continue
+        part = pcm[a * 2:b * 2]
+        data = "data:audio/wav;base64," + base64.b64encode(wav_head(len(part)) + part).decode("ascii")
+        text = None
+        for attempt in range(5):
+            msgs = ([{"role": "system", "content": [{"text": ctx}]}] if ctx else []) + [
+                {"role": "user", "content": [{"type": "input_audio", "input_audio": {"data": data}}]}]
+            body = {"model": conf["model"], "messages": msgs, "stream": False,
+                    "asr_options": {"language": conf["language"], "enable_itn": True}}
+            req = urllib.request.Request(conf["base"] + "/chat/completions", data=json.dumps(body).encode("utf-8"), method="POST")
+            req.add_header("Authorization", "Bearer " + key)
+            req.add_header("Content-Type", "application/json")
+            try:
+                with _OPEN.open(req, timeout=120) as r:
+                    j = json.loads(r.read().decode("utf-8", "replace"))
+                msg = ((j.get("choices") or [{}])[0].get("message") or {})
+                text = msg.get("content")
+                if isinstance(text, list):
+                    text = "".join(str((x or {}).get("text") or "") for x in text)
+                text = str(text or "").strip()
+                try:
+                    billed += int(float((j.get("usage") or {}).get("seconds") or 0))
+                except (TypeError, ValueError):
+                    pass
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 400 and ctx:              # the context not taken: the words without it
+                    ctx = ""
+                    conf["context"] = ""
+                    continue
+                if exc.code == 429 or exc.code >= 500:
+                    sleep(min(60.0, float(exc.headers.get("retry-after") or 3 * (attempt + 1))))
+                    continue
+                raise RuntimeError("dashscope %d" % exc.code) from None
+            except (urllib.error.URLError, OSError, ValueError) as exc:
+                if attempt >= 2:
+                    raise RuntimeError("dashscope " + type(exc).__name__) from None
+                sleep(3)
+        if text is None:
+            raise RuntimeError("dashscope kept refusing")
+        segs += _spread(text, a / 16000.0, b / 16000.0)
+    return {"segments": segs, "seconds": billed}
+
+
 def wav_ok(data: bytes) -> bool:
     """RIFF/WAVE, PCM, mono, 16 kHz, 16-bit (what the desk records)."""
     if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
@@ -420,7 +540,7 @@ def wav_head(n: int) -> bytes:
 
 _Q: "queue.Queue" = queue.Queue()
 _WORKER = {"t": None}
-HEAR_FN = None          # the proofs' stand-in for hear(conf, key, wav)
+HEAR_FN = None          # the proofs' stand-in for the recogniser (conf, key, wav) -> segments
 MODEL_FN = None         # the proofs' stand-in for the review's model (system, user) -> text
 
 
@@ -480,10 +600,14 @@ def hear_piece(rt: Path, mid: str, seq: int) -> dict:
     if HEAR_FN is None and not key:
         res = {"ok": False, "error": "no-key"}
     else:
+        real = (lambda c, k, w: hear_dashscope(c, k, w)) if conf["engine"] == "dashscope" else (lambda c, k, w: hear(c, k, w, "seg-%04d.wav" % seq))
         try:
-            segs = (HEAR_FN or (lambda c, k, w: hear(c, k, w, "seg-%04d.wav" % seq)))(conf, key, wav)
-            kept, dropped = filter_segments(segs, conf["prompt"])
-            res = {"ok": True, "segments": kept, "dropped": dropped}
+            got = (HEAR_FN or real)(conf, key, wav)
+            segs = (got.get("segments") or []) if isinstance(got, dict) else got
+            kept, dropped = filter_segments(segs, conf["prompt"], conf["engine"])
+            res = {"ok": True, "segments": kept, "dropped": dropped, "engine": conf["engine"]}
+            if isinstance(got, dict) and got.get("seconds"):
+                res["seconds"] = int(got["seconds"])
         except RuntimeError as exc:
             res = {"ok": False, "error": str(exc)[:120]}
     _save(out, res)
@@ -620,7 +744,9 @@ def review(rt: Path, mid: str, company: Path, row: dict, people: dict, erp) -> d
     dislikes = {x["case"] for x in got.get("dislikes") or []}
     likes = [x for x in likes if x["case"] not in dislikes]
     result = {"review": got, "model": bool(got), "likes": likes, "cases": tl["cases"], "pics": tl["pics"][:20],
-              "lines": len(lines), "unheard": unheard, "key": bool(load_key(rt) or HEAR_FN)}
+              "lines": len(lines), "unheard": unheard, "key": bool(load_key(rt) or HEAR_FN), "key_name": key_name(rt),
+              "engine": load_conf(rt)["engine"], "asr_seconds": sum(int(_load(rt / MEET_DIR / mid / ("seg-%04d.json" % int(k)), {}).get("seconds") or 0)
+                                                                     for k in (m.get("segs") or {}))}
     # the enquiry, through 工作台's own routes, as the person who met them
     m.update(step="lead")
     _put_meta(rt, mid, m)
@@ -750,7 +876,7 @@ def r_meet_start(ctx, p):
     _grant(ctx, folder, [row["login"]] + owners)
     wa._audit(ctx, "create", "meet", mid)
     return {"ok": True, "id": mid, "folder": load_conf(rt)["root"] + "/" + folder, "guest": guest, "lead": lead,
-            "hear": bool(load_key(rt) or HEAR_FN)}
+            "hear": bool(load_key(rt) or HEAR_FN), "key_name": key_name(rt)}
 
 
 def r_meet_chunk(ctx, p):

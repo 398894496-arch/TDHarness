@@ -13844,7 +13844,7 @@ window.__ModuleLoader__.load({
 					m.phase === "done" ? h(React.Fragment, null,
 						h("div", { className: "sub" }, (lead.ok ? (lead.made ? "已新建客资：" : "已写进客资的跟进记录：") + (lead.customer || lead.name) : "客资没写上：" + (lead.error || "")) +
 							(files.ok ? " · 录音、转写、复盘存在公司盘 " + files.dir : files.error ? " · " + files.error : "")),
-						!r.key ? h("div", { className: "sub", style: { color: "var(--look-orange)" } }, "服务器还没有转写密钥（runtime\\groq.key），这次只存了录音和操作记录。") : null,
+						!r.key ? h("div", { className: "sub", style: { color: "var(--look-orange)" } }, "服务器还没有转写密钥（runtime\\" + (r.key_name || "dashscope.key") + "），这次只存了录音和操作记录；放上密钥后再点复盘会补上转写。") : null,
 						r.key && !r.model && r.lines ? h("div", { className: "sub" }, "模型没有回答，下面只有转写里能直接看出的内容。") : null,
 						g.summary ? h("div", { className: "cs-meet-sec" }, h("b", null, "聊了什么"), h("div", null, g.summary)) : null,
 						kv.length ? h("div", { className: "cs-meet-kv" }, kv.map(function (x) { return h(React.Fragment, { key: x[0] }, h("span", null, x[0]), h("div", null, x[1])); })) : null,

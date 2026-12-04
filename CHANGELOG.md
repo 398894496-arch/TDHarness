@@ -4,6 +4,17 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.6
+
+**见客转写改用阿里云百炼**（`company-meet-asr-v1`）
+- 用户 12-04 定：客户服务器上的见客转写用阿里云百炼，不用 Groq。模型 qwen3-asr-flash，走它的 OpenAI 兼容接口，密钥读服务器上的 `runtime/dashscope.key`（一行；只在发请求时读，不回显、不写日志、不写进见客的任何文件）。
+- qwen3-asr-flash 不返回时间：每分钟那一段在服务器上按安静的地方切成 8–15 秒的小段，每段单独转写，文字按句子摊在这一小段的时间上，「喜欢」仍按说话时屏幕上开着的案例标。没有人声的小段不送（不花钱，也不会对着静音编字）。每段记下百炼的计费秒数，复盘结果里有合计。
+- 幻觉过滤按百炼重看：只去掉字幕致谢、视频片尾口播和整串重复（同一个词连着 8 遍以上）；单独一句「谢谢」「好的」、同一句说两遍都保留（那是 Whisper 在静音里爱编的，百炼不送静音）。
+- 没有 `runtime/dashscope.key`：照样录音、记操作、建客资、存公司盘，只是没有转写和归纳；复盘结果写明缺哪个密钥。放上密钥后，录音还在服务器上的段落再点复盘会补转写。
+- 行业词：`runtime/meet.json` 的 `context` 作为百炼的上下文消息发出（文档只说放背景文本和专有词、必须是第一条，没给例子）；百炼拒收（400）就自动不带上下文重发，默认不配。
+- Groq 留作退路：`meet.json` 写 `"engine": "groq"` 才用（`runtime/groq.key`，Whisper 自带时间，原来的过滤规则）。
+- 证明：`scripts/prove-meet.py` 用假的百炼服务器验请求格式（Bearer 密钥、模型、WAV data URI、`asr_options` 的 zh 和 ITN）、按静音切段和只送有声段、上下文和被拒后重发、静音一分钟不送、没密钥时的行为、Groq 退路；本机用 `say` 合成中文语音、混入底噪，切段落在两句话之间、静音段不送。
+
 ## 2026.12.04.5
 
 **档期 v2、ERP 客户跟进一张表、见客模式和案例全屏、聊天能接听、短信方案兜底**
