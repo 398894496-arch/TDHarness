@@ -58,6 +58,15 @@ extension View {
         return g
     }
 
+    /// company-phone-clear-glass-v1 (the user, 2026-12-04: 「说话的那个胶囊要是透明毛玻璃 不要灰色底很丑」): frosted and see-through,
+    /// no grey fill — the blur of what is under it, a thin bright edge, a soft shadow.
+    func seeThrough<S: InsettableShape>(_ shape: S) -> some View {
+        self.background(.ultraThinMaterial.opacity(0.55), in: shape)
+            .background(Color.white.opacity(0.03), in: shape)
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.7))
+            .shadow(color: Color.black.opacity(0.12), radius: 12, y: 5)
+    }
+
     /// A pane of content (cards, bubbles, lists): frosted, a bright edge on top fading down, a soft shadow.
     func frosted<S: InsettableShape>(_ shape: S, wash: Color = .paper, amount: Double = 0.5) -> some View {
         self.background(wash.opacity(amount), in: shape)
@@ -686,15 +695,18 @@ struct PhoneComposer: View {
                         .frame(minHeight: 52)
                     }
                     // Interactive glass only while typing: its own press would otherwise take the hold's touch first.
-                    .glass(RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: typing, clear: true)
+                    .seeThrough(RoundedRectangle(cornerRadius: 26, style: .continuous))
                     if typing && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         // The send button comes out of the field like a drop pulling away (and melts back when emptied).
                         Button { submit() } label: {
                             Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white)
                                 .frame(width: 52, height: 52)
                         }
-                        // company-phone-clear-glass-v1 (the user: 「按钮不要灰色白色 看不清」): the brand's blue, a white arrow.
-                        .glass(Circle(), tint: Color.accentColor, interactive: true)
+                        // company-phone-clear-glass-v1 (the user: 「按钮不要灰色白色 看不清」): the brand's blue, solid, a white arrow
+                        // (the app's accent is the ink colour, white at night, so it is named here).
+                        .background(Circle().fill(Color(red: 0.25, green: 0.45, blue: 0.95)))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.6))
+                        .shadow(color: Color(red: 0.25, green: 0.45, blue: 0.95).opacity(0.35), radius: 10, y: 4)
                         .transition(.scale(scale: 0.3, anchor: .leading).combined(with: .opacity))
                         .accessibilityLabel("发送")
                     }
