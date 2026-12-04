@@ -13944,6 +13944,10 @@ window.__ModuleLoader__.load({
 					"html.cs-phone:not(.cs-phone-art) [data-sidebar-right-panel] { display: none !important; }",
 					"html.cs-phone.cs-phone-art [data-sidebar-right-panel] { position: fixed !important; inset: 0 !important; width: 100vw !important; z-index: 1400 !important; }",
 					"html.cs-phone body { -webkit-text-size-adjust: 100%; overscroll-behavior: none; }",
+					// company-phone-clear-glass-v1 (the user, 2026-12-04: 「一起改」, of this person's own words in grey): the bubble is
+					// see-through glass, light by day, dark at night.
+					"html.cs-phone [data-chat-flow-kind=user] [class*='_bubble'] { background: rgba(255,255,255,.42) !important; -webkit-backdrop-filter: blur(18px) saturate(160%) !important; backdrop-filter: blur(18px) saturate(160%) !important; border: .5px solid rgba(255,255,255,.75) !important; box-shadow: 0 4px 16px rgba(30,40,70,.08) !important; }",
+					"html.cs-phone body[data-ds-dark-theme] [data-chat-flow-kind=user] [class*='_bubble'] { background: rgba(255,255,255,.07) !important; border-color: rgba(255,255,255,.22) !important; box-shadow: 0 4px 16px rgba(0,0,0,.18) !important; }",
 					// company-phone-clear-glass-v1 (the user, 2026-12-04: 「包括那个向下的按钮」): 回到底部 is see-through glass, not grey.
 					"html.cs-phone [class*='_toBottom'] { background: rgba(255,255,255,.08) !important; -webkit-backdrop-filter: blur(18px) saturate(160%) !important; backdrop-filter: blur(18px) saturate(160%) !important; border: .5px solid rgba(255,255,255,.28) !important; box-shadow: 0 6px 18px rgba(0,0,0,.16) !important; }",
 					// The app lays the page under its glass bars and passes their heights; the conversation scrolls beneath them.
