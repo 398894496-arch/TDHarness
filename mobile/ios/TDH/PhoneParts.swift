@@ -100,9 +100,13 @@ extension View {
         // its blur out with it (the user, 2026-12-05: 「为什么这么透明 根本没有模糊 看不清」 — the answer's words ran
         // straight through what was being typed). So: the blur alone (PlainBlur, no wash of its own), a trace of the
         // page's own ground over it so words under it sink back, and the thin bright edge.
-        self.background(Color.ground.opacity(0.32), in: shape)
+        // company-phone-glass-feel-v1 (the user, same day: 「依然不是毛玻璃…完全没有玻璃质感」): blurred but flat is still not
+        // glass. A sheen falling from the top, a bright upper edge and a faint lower one, a soft shadow under it.
+        self.background(LinearGradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom), in: shape)
+            .background(Color.ground.opacity(0.22), in: shape)
             .background(PlainBlur().clipShape(shape))
-            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.14), Color.white.opacity(0.26)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
+            .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
     }
 
     /// A pane of content (cards, bubbles, lists): frosted, a bright edge on top fading down, a soft shadow.

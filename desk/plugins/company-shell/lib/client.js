@@ -15576,10 +15576,16 @@ window.__ModuleLoader__.load({
 					"html.cs-phone body { -webkit-text-size-adjust: 100%; overscroll-behavior: none; }",
 					// company-phone-clear-glass-v1 (the user, 2026-12-04: 「一起改」, of this person's own words in grey): the bubble is
 					// see-through glass, light by day, dark at night.
-					"html.cs-phone [data-chat-flow-kind=user] [class*='_bubble'] { background: rgba(255,255,255,.42) !important; -webkit-backdrop-filter: blur(18px) saturate(160%) !important; backdrop-filter: blur(18px) saturate(160%) !important; border: .5px solid rgba(255,255,255,.75) !important; box-shadow: 0 4px 16px rgba(30,40,70,.08) !important; }",
-					"html.cs-phone body[data-ds-dark-theme] [data-chat-flow-kind=user] [class*='_bubble'] { background: rgba(255,255,255,.07) !important; border-color: rgba(255,255,255,.22) !important; box-shadow: 0 4px 16px rgba(0,0,0,.18) !important; }",
+					// company-phone-glass-feel-v1 (the user, 2026-12-05: 「刚刚发出去的时候一开始是灰色底 然后又变成了蓝色底 完全没有玻璃质感」):
+					// the rule hung on data-chat-flow-kind=user, which the echo of a message just sent does not carry yet, so it
+					// was the kernel's grey first; it now goes by the bubble's own row. And a flat tint over a plain page is not
+					// glass: a sheen from the top, a bright upper edge, a darker lower one.
+					"html.cs-phone [class*='_userRow'] [class*='_bubble'], html.cs-phone [data-chat-flow-kind=user] [class*='_bubble'] { background: linear-gradient(180deg, rgba(255,255,255,.66), rgba(255,255,255,.36)) !important; -webkit-backdrop-filter: blur(18px) saturate(160%) !important; backdrop-filter: blur(18px) saturate(160%) !important; border: .5px solid rgba(255,255,255,.85) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.95), 0 6px 18px rgba(30,40,70,.10) !important; }",
+					"html.cs-phone body[data-ds-dark-theme] [class*='_userRow'] [class*='_bubble'], html.cs-phone body[data-ds-dark-theme] [data-chat-flow-kind=user] [class*='_bubble'] { background: linear-gradient(180deg, rgba(255,255,255,.17), rgba(255,255,255,.06)) !important; border-color: rgba(255,255,255,.24) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.34), inset 0 -1px 0 rgba(0,0,0,.22), 0 8px 22px rgba(0,0,0,.30) !important; }",
 					// company-phone-clear-glass-v1 (the user, 2026-12-04: 「包括那个向下的按钮」): 回到底部 is see-through glass, not grey.
-					"html.cs-phone [class*='_toBottom'] { background: rgba(255,255,255,.08) !important; -webkit-backdrop-filter: blur(18px) saturate(160%) !important; backdrop-filter: blur(18px) saturate(160%) !important; border: .5px solid rgba(255,255,255,.28) !important; box-shadow: 0 6px 18px rgba(0,0,0,.16) !important; }",
+					// Not its slot (company-phone-glass-feel-v1; the user: 「你看到这里有一横了吗」): the slot is a zero-height row across
+					// the page whose class also holds 「_toBottom」, and the glass's border on it drew a line from edge to edge.
+					"html.cs-phone [class*='_toBottom']:not([class*='_toBottomSlot']) { background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.07)) !important; -webkit-backdrop-filter: blur(18px) saturate(160%) !important; backdrop-filter: blur(18px) saturate(160%) !important; border: .5px solid rgba(255,255,255,.28) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.32), 0 6px 18px rgba(0,0,0,.22) !important; }",
 					// The app lays the page under its glass bars and passes their heights; the conversation scrolls beneath them.
 					"html.cs-phone [data-conversation-scroll] { padding-top: var(--tdh-top, 0px) !important; scroll-padding-top: var(--tdh-top, 0px); }",
 					"html.cs-phone [data-composer-seat] { padding-bottom: calc(var(--tdh-bottom, 0px) + 8px) !important; }",
