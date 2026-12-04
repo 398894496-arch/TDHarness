@@ -178,14 +178,34 @@ svg { display: block; flex: none; }
 .tip { position: absolute; z-index: 40; bottom: 150px; left: 70px; width: 260px; padding: 12px 14px; background: var(--panel); border-radius: 8px; box-shadow: var(--shadow); border: 1px solid var(--line); font-size: 12px; line-height: 1.8; color: var(--text-2); }
 .tip b { color: var(--text); font-weight: 600; }
 .veil { position: fixed; inset: 0; z-index: 60; background: light-dark(rgba(15, 17, 21, 0.32), rgba(0, 0, 0, 0.55)); display: grid; place-items: center; }
-.dialog { width: min(420px, calc(100% - 32px)); max-height: calc(100% - 64px); display: flex; flex-direction: column; background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
-.dialog h3 { font-size: 15px; font-weight: 600; padding: 16px 18px 10px; }
+/* company-chat-group-pick-v1 (BIGDAY, 2026-12-04: 「发起群聊的页面很乱」): the dialogs are frosted glass (the user: 浮层用透明毛玻璃),
+ * with a background of their own even where light-dark() is missing; picking people is a plain list of rows with a round
+ * tick at the right, the number picked in the title. */
+.dialog { width: min(420px, calc(100% - 24px)); max-height: calc(100% - 32px); display: flex; flex-direction: column; border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
+	background: rgba(255, 255, 255, 0.95); background: light-dark(rgba(255, 255, 255, 0.9), rgba(36, 36, 40, 0.9));
+	border: 1px solid rgba(255, 255, 255, 0.7); border-color: light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.08));
+	-webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6); }
+.dialog > * { flex-shrink: 0; }
+.dialog > .info { flex-shrink: 1; min-height: 0; }
+.dialog h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 15px; font-weight: 600; padding: 16px 18px 10px; }
+.dialog h3 .cnt { font-size: 12px; font-weight: 400; color: var(--text-2); white-space: nowrap; }
 .dialog .field { margin: 0 18px 10px; height: 32px; border-radius: 6px; border: 1px solid var(--line-2); padding: 0 10px; background: var(--bg); outline: 0; }
 .dialog .field:focus { border-color: var(--text-3); }
-.dialog .pick { flex: 1; overflow-y: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); min-height: 120px; }
-.dialog .pick label { display: flex; align-items: center; gap: 10px; padding: 7px 18px; }
+.dialog .pick { flex: 1 1 auto; min-height: 120px; overflow-y: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px 0; }
+.dialog .pick label { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 18px; cursor: pointer; }
 .dialog .pick label:hover { background: var(--hover); }
-.dialog .pick input { width: 16px; height: 16px; accent-color: var(--brand); }
+.dialog .pick .nm { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dialog .pick input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.dialog .pick .ck { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+	border: 1.5px solid rgba(0, 0, 0, 0.25); border-color: light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.3)); }
+.dialog .pick label.on .ck { background: #2f6fe4; border-color: #2f6fe4; }
+.dialog .pick label.on .ck::after { content: ""; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+.dialog .pick input:focus-visible + .ck { outline: 2px solid #2f6fe4; outline-offset: 2px; }
+.dialog .pick .none { padding: 28px 18px; text-align: center; color: var(--text-3); }
+.dialog .btn:not(.primary):not(.danger) { border-color: transparent; color: #2f6fe4; background: rgba(47, 111, 228, 0.1);
+	color: light-dark(#2f6fe4, #9cc0ff); background: light-dark(rgba(47, 111, 228, 0.1), rgba(121, 166, 255, 0.16)); }
+.dialog .btn.primary { background: #2f6fe4; color: #fff; }
+.dialog .btn.primary[disabled] { opacity: 1; background: #b8cdf5; background: light-dark(#b8cdf5, #2a3d63); color: #fff; color: light-dark(#ffffff, #8ea3c7); }
 .dialog .acts { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; }
 .btn { height: 32px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--line-2); font-size: 13px; }
 .btn:hover { background: var(--hover); }
@@ -284,18 +304,26 @@ svg { display: block; flex: none; }
 @media (prefers-reduced-motion: reduce) { .recbar .rdot { animation: none; } }
 
 /* company-chat-call-v1: the call bar (calling, ringing, in a call, just ended), above everything, as the alert bar. */
-.callbar { position: fixed; z-index: 80; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px);
-	padding: 8px 10px 8px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); font-size: 13px; }
+.callbar { position: fixed; z-index: 80; top: 10px; left: 12px; right: 12px; margin: 0 auto; width: -webkit-fit-content; width: fit-content; max-width: 560px;
+	display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px 8px 12px; border: 1px solid var(--line-2); border-radius: 12px; color: var(--text);
+	box-shadow: var(--shadow); font-size: 13px;
+	background: rgba(255, 255, 255, 0.92); background: light-dark(rgba(255, 255, 255, 0.72), rgba(36, 36, 40, 0.72));
+	-webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); }
+/* company-chat-callbar-fit-v1: the words shrink, the buttons keep together and go under them in a narrow column. */
+.callbar .cb-acts { display: flex; gap: 8px; flex: none; margin-left: auto; }
 .callbar .cb-ic { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 50%; background: light-dark(#e8f5ec, #1d3326); color: light-dark(#1a7f37, #4ac26b); }
-.callbar b { flex: none; max-width: 30%; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.callbar .cb-line { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.callbar b { flex: 0 1 auto; min-width: 0; max-width: 40%; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.callbar .cb-line { flex: 0 1 auto; min-width: 0; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .callbar .cb-tx { min-width: 0; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .callbar button { flex: none; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); border-radius: 6px; padding: 4px 12px; font: inherit; cursor: pointer; }
 .callbar .cb-no { background: var(--red); border-color: var(--red); color: #fff; }
-.callbar .cb-yes { background: light-dark(#1a7f37, #2ea043); border-color: light-dark(#1a7f37, #2ea043); color: #fff; }
-.callbar .cb-mute.on { background: var(--field); }
+.callbar .cb-yes { background: #1a7f37; border-color: #1a7f37; background: light-dark(#1a7f37, #2ea043); border-color: light-dark(#1a7f37, #2ea043); color: #fff; }
+.callbar.ring .cb-acts button { padding: 5px 18px; font-weight: 600; }
+.callbar .cb-mute { border-color: transparent; color: #2f6fe4; background: rgba(47, 111, 228, 0.12);
+	color: light-dark(#2f6fe4, #9cc0ff); background: light-dark(rgba(47, 111, 228, 0.12), rgba(121, 166, 255, 0.18)); }
+.callbar .cb-mute.on { color: #fff; background: #2f6fe4; }
 .callbar.ring { animation: tc-alert 1.1s ease-in-out infinite; }
-.callbar.ended .cb-line { white-space: normal; }
+.callbar.ended .cb-line { white-space: normal; overflow: visible; }
 .note.call { padding: 2px 10px; border-radius: 10px; background: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06)); }
 .ai-link { display: block; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
 .dialog.words { width: min(560px, calc(100% - 32px)); }

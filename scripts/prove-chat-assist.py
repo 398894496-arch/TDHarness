@@ -63,6 +63,14 @@ def gate_units() -> None:
         check(ca.gate(t) == [], "small talk is not looked at: %r -> %r" % (t, ca.gate(t)))
     for t in ("@郭迎 周五前把11月发票开了", "好的，我明天上午发你", "周一上午9点开会", "下午三点前回复客户", "26-11-9 下周二交货", "生产部今天开会"):
         check("task" in ca.gate(t), "a thing to do by a time: %r -> %r" % (t, ca.gate(t)))
+    # company-chat-assist-remind-v1 (BIGDAY, 2026-12-04): the two lines written to try TDH 助手 that day, and others like them.
+    for t in ("bobi 记得明天有一台客人在下午3点到公司 你来见", "今天离开公司的时候记得把等关了 别忘了", "明天下午三点见客户",
+              "周六上午10点接待一对新人", "提醒我今晚8点给客户回电话", "下周一前把合同带过来"):
+        check("task" in ca.gate(t), "a reminder or a meeting by a time: %r -> %r" % (t, ca.gate(t)))
+    for t in ("明天见", "今天天气不错", "记得", "好的明天", "下午好"):
+        check("task" not in ca.gate(t), "no task without both a time and a thing to do: %r -> %r" % (t, ca.gate(t)))
+    check(ca.check({"action": "task", "owner": "bobi", "what": "见客人", "due": ""}, None, None, True, {"Bobi": "bobi"})["owner"] == "bobi",
+          "the owner named in another case is still the chat's member")
     names = {"徐总": "tdh", "梁风禾": "lfh"}
     now = ca.datetime(2026, 11, 21, 10, 0)
     ok = ca.check({"action": "task", "owner": "梁风禾", "what": "开发票", "due": "2026-11-27 18:00", "type": "派活"}, None, None, True, names, now)

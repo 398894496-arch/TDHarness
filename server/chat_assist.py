@@ -64,7 +64,10 @@ TIME = re.compile(r"今天|今晚|明天|明早|明晚|后天|上午|下午|晚�
                   r"下周|这周|本周|月底|月初|月中|\d{1,2}[号日点]|\d{1,2}[:：]\d{2}|\d{1,2}月\d{1,2}|[之以]前|尽快|马上|抓紧|当天")
 ACTION = re.compile(r"发[给你我过到]|发一?下|做[完好出]|改[好完一]|开票|开发票|整理|准备|安排|跟进|催|联系|提交|上传|核对|对账|回复|搞定|弄好|"
                     r"送[到去过]|交货|发货|出货|付款|打款|汇款|报价|下单|采购|盘点|检查|维修|修好|开会|验货|来厂|验厂|拜访|出差|签合同|"
-                    r"签字|确认一?下|处理|落实|完成|交给|把.{1,15}?(?:发|做|改|开|交|送|弄|办|整理|准备|搞)")
+                    r"签字|确认一?下|处理|落实|完成|交给|把.{1,15}?(?:发|做|改|开|交|送|弄|办|整理|准备|搞|关|带|拿|收)|"
+                    # company-chat-assist-remind-v1 (BIGDAY, 2026-12-04: 「明天…下午3点到公司 你来见」「记得把灯关了 别忘了」 never
+                    # reached the model): a reminder, meeting someone, and the small things of a day's work.
+                    r"记得|别忘|不要忘|提醒|[来去]见|见[一个面客]|接待|关[掉上好灯门窗]|带[上去来过]|订[好个一]|买[好个点一]|拿[给到去来过]|约好")
 TASK_TYPES = ("派活", "答应", "约定")
 SHORT = 4                      # fewer characters than this: never looked at
 PREFIX = "【TDH 助手】"
@@ -296,7 +299,8 @@ def check(choice: dict, kind: str | None, data: dict | None, with_task: bool, na
             reason = re.sub(r"^TDH\s*", "", reason)[:100]
             return {"action": "cannot", "text": ("TDH " + reason) if re.match(r"^(还)?(查不到|无法|没有|没法)", reason) else "TDH 还查不到：" + reason}
     if act == "task" and with_task:
-        owner = names.get(re.sub(r"\s+", "", str(choice.get("owner") or "")))
+        said = re.sub(r"\s+", "", str(choice.get("owner") or ""))
+        owner = names.get(said) or {k.lower(): v for k, v in names.items()}.get(said.lower())   # 「bobi」 for Bobi
         what = re.sub(r"\s+", " ", str(choice.get("what") or "")).strip()[:40]
         if owner and what:
             due = 0

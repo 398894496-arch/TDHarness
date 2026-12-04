@@ -23,6 +23,61 @@
 		if (e.source === window.parent && d && d.type === "tdh-theme") setTheme(d.theme); // only the desk page around us
 	});
 
+	// company-chat-old-webkit-v1 (BIGDAY, 2026-12-04: 来电只有「拒绝」没有「接听」；「发起群聊」页面文字叠在一起): every colour in
+	// app.css is light-dark(light, dark), which WebKit has only since Safari 17.5. A Mac whose system WebKit is older
+	// (the desk's window is that WebKit) drops them all: 接听 was white words on nothing, and the dialogs had no
+	// background over the list behind them. There the sheet is read once more and put in the page with each
+	// light-dark() resolved for the theme in force (data-theme, else the system's), and again when that changes.
+	function pickLightDark(css, dark) {
+		let out = "";
+		let i = 0;
+		for (;;) {
+			const at = css.indexOf("light-dark(", i);
+			if (at < 0) return out + css.slice(i);
+			out += css.slice(i, at);
+			let j = at + 11;
+			let depth = 1;
+			let comma = -1;
+			for (; j < css.length && depth; j++) {
+				const ch = css[j];
+				if (ch === "(") depth++;
+				else if (ch === ")") depth--;
+				else if (ch === "," && depth === 1 && comma < 0) comma = j;
+			}
+			if (depth) return out + css.slice(at); // cut short: left as it is
+			if (comma < 0) out += css.slice(at, j); // "light-dark()" in a comment
+			else out += pickLightDark((dark ? css.slice(comma + 1, j - 1) : css.slice(at + 11, comma)).trim(), dark);
+			i = j;
+		}
+	}
+	function lightDarkMissing() {
+		try {
+			return !!(window.CSS && CSS.supports) && !CSS.supports("color", "light-dark(#000, #fff)");
+		} catch (e) {
+			return false;
+		}
+	}
+	(function oldWebKit() {
+		if (!lightDarkMissing()) return;
+		const link = document.querySelector('link[rel="stylesheet"][href*="app.css"]');
+		if (!link || !window.fetch) return;
+		const style = document.createElement("style");
+		style.setAttribute("data-tdh-compat", "light-dark");
+		link.parentNode.insertBefore(style, link.nextSibling);
+		document.documentElement.dataset.compat = "light-dark";
+		const mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+		let src = "";
+		const apply = () => {
+			if (!src) return;
+			const t = document.documentElement.dataset.theme;
+			style.textContent = pickLightDark(src, t ? t === "dark" : !!(mq && mq.matches));
+		};
+		fetch(link.href, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : "")).then((t) => { src = t; apply(); }).catch(() => {});
+		if (mq && mq.addEventListener) mq.addEventListener("change", apply);
+		else if (mq && mq.addListener) mq.addListener(apply);
+		if (window.MutationObserver) new MutationObserver(apply).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+	})();
+
 	// ---- A tiny store: one version, bumped on any change, everything re-renders from Tinode's own caches. --------
 	let ver = 0;
 	let queued = false;
@@ -970,7 +1025,7 @@
 			if (call !== c) return;
 			const s = pc.iceConnectionState;
 			if (s === "connected" || s === "completed") callLive(c);
-			else if (s === "failed") callHangup("没连上：两台电脑互相连不到（对方不在公司网络或 Tailscale 上？）");
+			else if (s === "failed") callHangup("没连上：两边的网络互相连不到，请找管理员看看公司的通话中转");
 			else if (s === "disconnected") {
 				clearTimeout(c.lost);
 				c.lost = setTimeout(() => { if (call === c && pc.iceConnectionState === "disconnected") callHangup("网络断了"); }, 8000);
@@ -1406,10 +1461,11 @@
 				h("div", { className: "top" }, h("div", { className: "name" }, nameOf(c)), h("div", { className: "time" }, listTime(when(c)))),
 				h("div", { className: "bottom" }, h("div", { className: "preview" }, at ? h("b", null, "[有人@我] ") : null, quiet && n > 1 ? "[" + n + "条] " : "", preview || " "), quiet ? ICON.mute() : null)));
 		});
-		// The line that says TDH 助手 reads the chat, under the list (the user, 2026-11-21: not on top).
+		// The line that says TDH 助手 reads the chat, under the list (the user, 2026-11-21: not on top). No trade's words in
+		// it (company-base-neutral-v1): what it looks up depends on the company.
 		return h("div", { className: "rows" },
 			rows.length ? rows : h("div", { className: "empty" }, q ? "没有找到" : "还没有聊天"),
-			h("div", { className: "assist-note" }, "TDH 助手会读公司聊天：问到资金、生产进度、原料行情，它会自动查好发在对话里，由被问的人确认；说到要做的事，它会问一句要不要记成任务卡，到期前提醒；发来的账单、回单、发票、付款计划（图片、PDF 都行），它会认出来存进财务，付款回单还会挂到对应的付款任务卡上。"));
+			h("div", { className: "assist-note" }, "TDH 助手会读公司聊天：同事之间问到公司的数据，它会查好发在对话里，由被问的人确认；说到要做的事（几点见客人、记得做什么），它会问一句要不要记成任务卡，到期前提醒；发来的账单、回单、发票、付款计划（图片、PDF 都行），它会认出来存进财务。"));
 	}
 
 	function Contacts() {
@@ -1781,8 +1837,11 @@
 		if (k.dir === "in" && k.state === "ringing") {
 			return h("div", { className: "callbar ring", role: "alertdialog", "data-call-state": "ringing" }, h("span", { className: "cb-ic" }, ICON.phone(16)),
 				h("b", null, who), h("span", { className: "cb-line" }, "邀请你语音通话"),
-				h("button", { className: "cb-no", onClick: () => callHangup("已拒绝") }, "拒绝"),
-				h("button", { className: "cb-yes", onClick: callAccept }, "接听"));
+				// company-chat-callbar-fit-v1 (BIGDAY, 2026-12-04): in the desk's chat column (300px) the buttons ran past the
+				// bar's right edge and 接听 was cut off; they keep together and go under the words when the column is narrow.
+				h("span", { className: "cb-acts" },
+					h("button", { className: "cb-no", onClick: () => callHangup("已拒绝") }, "拒绝"),
+					h("button", { className: "cb-yes", onClick: callAccept }, "接听")));
 		}
 		const live = k.state === "live";
 		const line = live ? "通话中 " + mmss(Math.floor((Date.now() - k.started) / 1000))
@@ -1790,8 +1849,9 @@
 		return h("div", { className: "callbar" + (live ? " live" : ""), role: "status", "data-call-state": k.state },
 			h("span", { className: "cb-ic" }, ICON.phone(16)), h("b", { onClick: open }, who), h("span", { className: "cb-line" }, line),
 			live && k.tx ? h("span", { className: "cb-tx" }, "本通话将转写，挂断后生成纪要") : null,
-			live ? h("button", { className: "cb-mute" + (k.muted ? " on" : ""), onClick: callMute }, k.muted ? "取消静音" : "静音") : null,
-			h("button", { className: "cb-no", onClick: () => callHangup("") }, "挂断"));
+			h("span", { className: "cb-acts" },
+				live ? h("button", { className: "cb-mute" + (k.muted ? " on" : ""), onClick: callMute }, k.muted ? "取消静音" : "静音") : null,
+				h("button", { className: "cb-no", onClick: () => callHangup("") }, "挂断")));
 	}
 
 	function AlertBar() {
@@ -1843,10 +1903,15 @@
 		const people = contacts().filter((c) => (props.groups ? true : c.isP2PType()) && !exclude.includes(c.name) && nameOf(c).toLowerCase().includes(q.toLowerCase()))
 			.sort((a, b) => nameOf(a).localeCompare(nameOf(b), "zh-Hans-CN"));
 		return h(React.Fragment, null,
-			h("input", { className: "field", placeholder: "搜索", value: q, onChange: (e) => setQ(e.target.value) }),
-			h("div", { className: "pick" }, people.map((c) => h("label", { key: c.name },
-				h("input", { type: "checkbox", checked: props.picked.includes(c.name), onChange: () => props.toggle(c.name) }),
-				h(Avatar, { topic: c, size: "s28" }), h("span", null, nameOf(c))))));
+			h("input", { className: "field", placeholder: props.groups ? "搜索" : "搜索同事", value: q, onChange: (e) => setQ(e.target.value) }),
+			// company-chat-group-pick-v1: one row per person (picture, name, a round tick at the right); the whole row picks.
+			h("div", { className: "pick" }, people.length ? people.map((c) => {
+				const on = props.picked.includes(c.name);
+				return h("label", { key: c.name, className: on ? "on" : "", "data-pick": c.name },
+					h(Avatar, { topic: c, size: "s28" }), h("span", { className: "nm" }, nameOf(c)),
+					h("input", { type: "checkbox", checked: on, onChange: () => props.toggle(c.name) }),
+					h("i", { className: "ck", "aria-hidden": "true" }));
+			}) : h("div", { className: "none" }, q ? "没有找到「" + q + "」" : "还没有可选的人")));
 	}
 	function GroupDialog() {
 		const [title, setTitle] = useState("");
@@ -1855,7 +1920,7 @@
 		const close = () => { S.dialog = null; bump(); };
 		const name = title.trim() || picked.slice(0, 3).map((n) => nameOf(client.getTopic(n))).join("、") + (picked.length > 3 ? "等" : "");
 		return h("div", { className: "veil", onClick: close }, h("div", { className: "dialog", onClick: (e) => e.stopPropagation() },
-			h("h3", null, "发起群聊"),
+			h("h3", null, "发起群聊", picked.length ? h("span", { className: "cnt" }, "已选 " + picked.length + " 人") : null),
 			h("input", { className: "field", placeholder: "群名称（可以不填）", value: title, onChange: (e) => setTitle(e.target.value) }),
 			h(PeoplePicker, { picked, toggle }),
 			h("div", { className: "acts" }, h("button", { className: "btn", onClick: close }, "取消"),
@@ -2058,5 +2123,6 @@
 		act: { sendText, sendFiles, recall, quote, createGroup, togglePin, toggleMute, forwardTo, leaveGroup },
 		// company-chat-client-test-v1: the page's own logic, for scripts/prove-chat-client.js and prove-chat-composer.js (CI)
 		fn: { atDraft, plain, mentionsMe, mentionedUnread, allMessages, contentOf, renderContent, safeUrl, listed, unread, alertOther, otherUnread, alertText, ding, encodeWav, voicePeaks, voiceBars, voiceText, Voice, Composer, Search, Contacts, Menu, Messages, aiOf, aiConfirmation,
-			callStart, callIncoming, callInfo, callAccept, callHangup, callMute, callHear, callPiece, callNote, callWords, CallBar, mmss, call: () => call } }; // for checks in the desk's tests and a person's own debugging
+			callStart, callIncoming, callInfo, callAccept, callHangup, callMute, callHear, callPiece, callNote, callWords, CallBar, mmss, call: () => call,
+			pickLightDark, lightDarkMissing, GroupDialog, PeoplePicker } }; // for checks in the desk's tests and a person's own debugging
 })();
