@@ -292,7 +292,16 @@ try {
 	await nb.until(() => nb.all(".wb-hotel").length === 2, "the admin's hotels");
 	nb.click("新增酒店");
 	await nb.until(() => nb.all(".wb-halls input").length >= 5 && nb.text().includes("能坐几桌"), "新增酒店: the hotel and a table of its halls");
-	console.log("ok   酒店: halls and tables on the cards, a hotel's photos by hall, its showcases; 新增酒店 for an admin");
+	nb.all(".wb-sheet-h button[aria-label=返回]").slice(-1)[0].click();
+	// company-workbench-hotels-v2: many at once from Excel (the toolbar, and the rail's 批量 on 酒店)
+	nb.click("Excel 导入", ".wb-ctool button");
+	await nb.until(() => nb.text().includes("Excel 批量录入酒店") && nb.all("input[type=file][accept^='.xlsx']").length === 1 && nb.text().includes("下载录入表"), "Excel 导入: 下载录入表, 选填好的表");
+	nb.all(".wb-sheet-h button[aria-label=返回]").slice(-1)[0].click();
+	await nb.until(() => !nb.text().includes("Excel 批量录入酒店"), "it closes");
+	nb.all(".wb-crail button").find((b) => b.textContent.includes("批量")).click();
+	await nb.until(() => nb.text().includes("Excel 批量录入酒店"), "the rail's 批量 opens it too");
+	assert.ok(!cases.all(".wb-ctool button").some((b) => b.textContent.includes("Excel")) && cases.all(".wb-crail button[disabled]").some((b) => b.textContent.includes("批量")), "not for an employee");
+	console.log("ok   酒店: halls and tables on the cards, a hotel's photos by hall, its showcases; 新增酒店 and Excel 导入 for an admin");
 } finally {
 	for (const p of pages) p.close();
 	site.stdin.end();
