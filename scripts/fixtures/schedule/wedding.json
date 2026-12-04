@@ -188,7 +188,8 @@
     },
     {
       "id": "sound",
-      "name": "音响"
+      "name": "音响",
+      "outside": true
     },
     {
       "id": "exec",
@@ -760,22 +761,28 @@
           "label": "新人地址"
         },
         {
-          "label": "摄像团队（男家）"
+          "label": "摄像团队（男家）",
+          "outside": true
         },
         {
-          "label": "摄像团队（女家）"
+          "label": "摄像团队（女家）",
+          "outside": true
         },
         {
-          "label": "摄影团队（男家）"
+          "label": "摄影团队（男家）",
+          "outside": true
         },
         {
-          "label": "摄影团队（女家）"
+          "label": "摄影团队（女家）",
+          "outside": true
         },
         {
-          "label": "化妆师"
+          "label": "化妆师",
+          "outside": true
         },
         {
-          "label": "司仪团队"
+          "label": "司仪团队",
+          "outside": true
         },
         {
           "label": "婚礼策划师",

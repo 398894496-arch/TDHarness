@@ -754,6 +754,33 @@ def r_list(ctx, p):
     return out
 
 
+def crew_view(cfg: dict, b: dict, people: dict, dv: dict | None) -> dict:
+    """company-schedule-crew-v1 (BIGDAY, the user, 2026-12-05: 「要区分 外部人员 比如说四大金刚 音响等等都是外部人员」): who
+    works this booking, in two lists. staff: the company's own people, by their role. outside: the people and teams
+    from outside the company, as the site's schedule.json marks them ("outside": true on a role, a field, or a line
+    of the day plan's contacts), each with what is written for it on this booking ("" when nothing is yet)."""
+    by_role: dict = {}
+    for m in b.get("team") or []:
+        by_role.setdefault(str(m.get("role") or ""), []).append(_names(people, m["login"]))
+    known = {r["id"] for r in cfg["roles"]}
+    staff, outside = [], []
+    for r in cfg["roles"]:
+        who = "、".join(by_role.get(r["id"]) or [])
+        if r.get("outside"):
+            outside.append({"what": r["name"], "who": who})
+        elif who:
+            staff.append({"role": r["name"], "who": who})
+    staff += [{"role": k, "who": "、".join(v)} for k, v in by_role.items() if k not in known]
+    for f in cfg["fields"]:
+        if f.get("outside"):
+            outside.append({"what": f["label"], "who": str((b.get("fields") or {}).get(f["key"]) or "")})
+    written = {c["label"]: c["value"] for c in (dv or {}).get("contacts") or []}
+    for c in ((cfg.get("plans") or {}).get("day") or {}).get("contacts") or []:
+        if isinstance(c, dict) and c.get("outside") and str(c.get("label") or ""):
+            outside.append({"what": str(c["label"]), "who": str(written.get(str(c["label"])) or "")})
+    return {"staff": staff, "outside": outside}
+
+
 def r_get(ctx, p):
     cfg, row = ctx["cfg"], ctx["row"]
     with _MU:
@@ -763,6 +790,7 @@ def r_get(ctx, p):
     v["notes"] = [_note_view(ctx["people"], n) for n in b.get("notes") or []]
     v["prep"] = prep_view(cfg, b, _today(ctx), ctx["people"])
     v["day_plan"] = day_view(cfg, b, ctx["people"])
+    v["crew"] = crew_view(cfg, b, ctx["people"], v["day_plan"])
     lines = history(ctx["runtime"], b["id"])[-HISTORY_MAX:]
     v["history"] = [{"at": h.get("at"), "who": _names(ctx["people"], h.get("who") or ""), "do": h.get("do"), "what": h.get("what"),
                      "changes": h.get("changes") or []} for h in reversed(lines)]

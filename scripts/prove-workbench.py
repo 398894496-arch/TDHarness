@@ -383,6 +383,17 @@ def prove_routes(rt: Path, company: Path, people: dict) -> None:
     sst2, ct2, data2 = wa.image("case", imported["name"], "t", rt, {}, we.service_erp(rt), company)
     check(sst == 200 and ct == "image/png" and data == (company / "_cases" / "花园仪式_c10001" / "p2.jpg").read_bytes()
           and sst2 == 200 and ct2 in ("image/jpeg", "image/png"), "a case's picture by its place, full size (the viewer), and the cover's small copy: files from the library")
+    # company-case-pics-v1: the pictures as files on the company drive, for the assistant to show in the conversation.
+    st, cp = call(rt, company, people, "cat", "case_get", {"name": imported["name"], "pics": 3})
+    check(st == 200 and "files" not in cg and len(cp["files"]) == 3 and len(set(cp["files"])) == 3 and cp["pictures"] == {"shown": 3, "all": 4}
+          and all(f.startswith("_cases/") and (company / f).is_file() for f in cp["files"])
+          and all(i["file"] == "" or (company / i["file"]).is_file() for i in cp["images"]),
+          "a case's pictures as files (only when asked: pics), the cover first, each once, each a file there: %s" % cp.get("files"))
+    st, cl = call(rt, company, people, "cat", "case_list", {"names": [imported["name"]], "pics": True})
+    check(st == 200 and cl["rows"][0]["cover_file"] and cl["files"] == [cl["rows"][0]["cover_file"]] and (company / cl["files"][0]).is_file()
+          and "cover_file" not in cn["rows"][0] and "files" not in cn, "the list's covers as files, only when asked: %s" % cl.get("files"))
+    st, cbad = call(rt, company, people, "cat", "case_get", {"name": imported["name"], "pics": "many"})
+    check(st == 400, "pics is a number (%s)" % st)
     bad = wa.library_file(rt, company, "lib:../runtime/roster.json")
     check(bad is None, "a path out of the library is refused")
     fc = cn["facets"]

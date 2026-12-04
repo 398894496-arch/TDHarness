@@ -23,12 +23,12 @@ TDH 里有哪些页面和功能、每一样你（助手）怎么操作、一件�
 | 订单、订单统计、日历 | 工作台 → 订单管理 / 日历 | company-workbench：`/order_*`、`/calendar` | — |
 | 旧数据清理 | 工作台 → 销售设置 | company-workbench：`/cleanup`（管理员，先预览） | — |
 | 仓库物品 | 工作台 → 仓库管理 | company-showroom：`/item_*` | 传物品照片 |
-| 案例 | 顶部案例标签 | company-showroom：`/case_*` | 传图片、全屏翻图 |
+| 案例 | 顶部案例标签 | company-showroom：`/case_*`。回答案例要带图：带 `pics` 取到图片文件，用 `present` 直接显示在对话里（电脑、手机一样） | 传图片、全屏翻图 |
 | 酒店资料 | 案例标签 → 酒店 | company-showroom：`/hotel_*` | 传照片、Excel 批量导入 |
 | 分享给客人 | 打开一个案例 → 分享给客人 | company-showroom：`/case_share_*`（在线链接） | 生成拼图 |
 | 见客（录音、复盘） | 工作台里的「见客」按钮 | company-meet：只能查记录和复盘结果 | 开始录音、按「复盘」 |
 | 素材库 | 顶部「素材库」 | material-library：搜图入库、挑图、点好 / 不好、删、改标签 | 拖文件进来、全屏看图、超分 |
-| 档期（场次卡、今天要做的） | 右栏档期标签 | company-schedule：`/list`、`/get`、`/create`、`/advance`、`/update`、`/assign` | — |
+| 档期（场次卡、今天要做的） | 右栏档期标签 | company-schedule：`/list`、`/get`、`/create`、`/advance`、`/update`、`/assign`。问某一场的情况，`/get` 一次给全：场次、新人信息、特殊备注、人员安排（`crew`：公司同事和外部人员分开） | — |
 | 特殊备注、筹备时间表、当日流程表 | 点开一场的卡片 | company-schedule：`/note`、`/prep`、`/dayplan` | — |
 | 总表、每人工作计划 | 档期标签里 | company-schedule：`/sheet`、`/plan`（管理员） | — |
 | 聊天（私聊、群、语音消息、通话纪要） | 右栏「聊天」 | 只读：`company_ext` 的 `pack: "chat"`，`/list`、`/read`、`/search`。语音消息读出来是「[语音 N秒] 转出来的文字」，通话后的纪要是聊天里的一条消息 | 发消息、打电话、接电话。你只能把要发的话写好，让用户自己发 |
@@ -49,7 +49,7 @@ TDH 里有哪些页面和功能、每一样你（助手）怎么操作、一件�
 2. **跟进**（每次沟通）→ company-workbench：`/opp_follow`，下次哪天联系写进 `next_contact`；每天问「今天要联系谁」用 `/today`。
 3. **客人到店面谈**→ 同事在页面上点「见客」录音，结束点「复盘」。之后 company-meet：`/meet_list`、`/meet_get` 读复盘结果。→ 带走：`result.lead.name`（客资编号，复盘已经建好或更新好，不要再建一遍）、`result.review`（日期、场地、预算、喜好、待确认）、`result.likes`（喜欢的案例）。
 4. **要正式跟**→ company-workbench：客资 `/lead_convert` 生成机会（带走机会的 `name`），`/opp_save` 把日期、场地、预算补上。
-5. **给客人看案例**→ company-showroom：按客人的喜好 `/case_list` 找，或者直接用上一步 `likes` 里的案例；`/case_share_make` 生成链接，或者让用户在页面上生成拼图。
+5. **给客人看案例**→ company-showroom：按客人的喜好 `/case_list` 找（带 `pics`，把封面直接显示在对话里给用户挑），或者直接用上一步 `likes` 里的案例；`/case_share_make` 生成链接，或者让用户在页面上生成拼图。
 6. **选场地**→ company-showroom：`/hotel_list` 按桌数、区域找，`/hotel_get` 看每个厅的尺寸；定了就 `/opp_save` 写进 `venue`、`hall`。
 7. **签单**→ company-workbench：`/opp_convert`（先跟用户确认；要先有日期）。→ 带走：返回的 `booking`，就是档期里这一场的 `id`。这一步之后这台客的事都在档期里做，不要再用 `/create` 另建一场。
 8. **分人**（管理员）→ company-schedule：`/assign`。分之前可以用 company-workbench 的 `/team` 或 company-schedule 的 `/plan` 看每个人手上有几场，尽量分平均。

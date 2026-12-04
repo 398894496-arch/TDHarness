@@ -29,10 +29,15 @@ whenToUse: 仓库, 仓库物品, 物品, 道具, 库存, 还有几个, 有没有
 
 | route | body | 返回 / 说明 |
 |---|---|---|
-| `/case_list` | `{"q": "名字或酒店里的字"}`，可加 `"kind"`、`"tag"`、`"color"`、`"page"`、`"size": 15` | `rows` 每个案例：`name`、`title`、`kind` 类型、`hotel`、`price`、`tags`、`colors`、`has_image`；第一页带 `facets`（有哪些类型、标签、颜色可以筛） |
-| `/case_get` | `{"name": "案例的 name"}` | 一个案例：`record`（`title`、`kind`、`hotel`、`price`、`price_note`、`description` 说明、`venue_note` 场地说明、`tags`、`colors`、`story`、`video`）和 `images`（每张图的序号、说明、宽高） |
+| `/case_list` | `{"q": "名字或酒店里的字", "pics": true}`，可加 `"kind"`、`"tag"`、`"color"`、`"page"`、`"size": 15` | `rows` 每个案例：`name`、`title`、`kind` 类型、`hotel`、`price`、`tags`、`colors`、`has_image`、`cover_file` 封面图在公司盘上的位置；第一页带 `facets`（有哪些类型、标签、颜色可以筛）。`desk_files` 是这些封面在这台电脑上能直接打开的路径，顺序和有封面的 `rows` 一样 |
+| `/case_get` | `{"name": "案例的 name", "pics": 8}` | 一个案例：`record`（`title`、`kind`、`hotel`、`price`、`price_note`、`description` 说明、`venue_note` 场地说明、`tags`、`colors`、`story`、`video`）和 `images`（每张图的序号、说明、宽高）。**带 `pics`（要几张，1–20）**才有图片文件：`desk_files` 是这个案例的图在这台电脑上能直接打开的路径（封面在前），`pictures` 说给了几张、一共几张 |
 | `/case_save` | 新增 `{"fields": {"title": "…", "kind": "…", "hotel": "…", "tags": "…", "colors": "…"}}`；修改 `{"name": "…", "fields": {…}}` | 管理员。图片只能在页面上传 |
 
+- **案例要带图回答（电脑和手机一样）**：用户问到案例——「找几个 X 的案例」「某某酒店做过什么」「给我看看那场」——不要只回文字。
+  - 列出几个案例时：`/case_list` 带 `"pics": true`，每个案例用 `present` 交出它的封面（`desk_files` 里对应的那一条），一次最多 6 个案例；图下面写名称、类型、酒店、标签。
+  - 看某一个案例时：`/case_get` 带 `"pics": 8`，把 `desk_files` 里的图用 `present` 一张张交出来（封面在前，最多 8 张；用户说「再多看几张」就 `pics` 写 20），再写名称、类型、酒店、标签、说明和场地说明。
+  - `present` 只交 `desk_files` 里给的路径，一张图只交一次；`desk_files` 是空的（这个案例的图不在公司盘上）就照实说「这个案例的图只能在案例页里看」，告诉用户到工作台「案例」里打开它。不要去公司盘里搜图。
+  - 用户要「发给客人」：用下面「分享给客人」的在线链接；客人在公司外面打不开链接时，让用户在案例页用「生成拼图」得到一张长图。
 - 用户说「找几个 X 的案例」：先看 `facets` 里有没有对应的标签或颜色，有就用 `tag` / `color` 筛，没有再用 `q` 搜；列出名字、类型、酒店、标签，最多十来个，多了让用户再缩小。
 - **案例的价格是内部的**：给客人看的东西里不要写价格（在线链接页面本身也不带价格）。
 

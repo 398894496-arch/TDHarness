@@ -1673,9 +1673,27 @@ def r_case_list(ctx, p):
     size = int(p.get("size") or 30)
     size = size if size in (15, 20, 30, 50, 100) else 30
     page = max(1, int(p.get("page") or 1))
-    return {"ok": True, "total": len(out), "all": len(cs), "page": page, "size": size, "admin": _admin(ctx["row"]),
-            "facets": case_facets(ctx, cs) if page == 1 else None,
-            "rows": [dict(c, has_image=bool(c.get("cover") or c.get("cover_thumb"))) for c in out[(page - 1) * size: page * size]]}
+    rows = [dict(c, has_image=bool(c.get("cover") or c.get("cover_thumb"))) for c in out[(page - 1) * size: page * size]]
+    res = {"ok": True, "total": len(out), "all": len(cs), "page": page, "size": size, "admin": _admin(ctx["row"]),
+           "facets": case_facets(ctx, cs) if page == 1 else None, "rows": rows}
+    if p.get("pics"):
+        # company-case-pics-v1: each case's cover as a file on the company drive (cover_file, company-relative; files
+        # is the same list for the desk to add the path this computer opens: desk_files, same order).
+        for r in rows:
+            r["cover_file"] = _pic_rel(ctx, r.get("cover_thumb"), r.get("cover"))
+        res["files"] = [r["cover_file"] for r in rows if r["cover_file"]]
+    return res
+
+
+def _pic_rel(ctx, *refs) -> str:
+    """company-case-pics-v1: where a case picture is on the company drive, company-relative ("" when it is not a file
+    there: ERPNext's own attachment, or gone). The first ref that is a file wins (the small copy before the original)."""
+    cfg = load_config(Path(ctx["runtime"])) or {}
+    lib = str(cfg.get("case_library") or "_cases")
+    for ref in refs:
+        if str(ref or "").startswith("lib:") and library_file(ctx["runtime"], ctx.get("company"), ref) is not None:
+            return lib + "/" + str(ref)[4:].replace("\\", "/")
+    return ""
 
 
 def r_case_get(ctx, p):
@@ -1690,8 +1708,29 @@ def r_case_get(ctx, p):
         raise Refused("没有这个案例。", 404)
     images = [{"idx": i, "caption": x.get("caption") or "", "width": int(x.get("width") or 0), "height": int(x.get("height") or 0)}
               for i, x in enumerate(doc.get("images") or [])]
-    return {"ok": True, "record": {k: doc.get(k) for k in ("name", "cover", "creation", "modified") + CASE_KEYS}, "images": images,
-            "admin": _admin(ctx["row"])}
+    out = {"ok": True, "record": {k: doc.get(k) for k in ("name", "cover", "creation", "modified") + CASE_KEYS}, "images": images,
+           "admin": _admin(ctx["row"])}
+    if p.get("pics") is not None:
+        # company-case-pics-v1 (BIGDAY, the user, 2026-12-05: 「助手回复 长图或者在线链接 或者工件都可以怎么方便怎么来」): the
+        # pictures as files on the company drive (the small copies), for the assistant to show in the conversation.
+        # files: company-relative, the desk's company_ext adds the path this computer opens (desk_files), same order.
+        try:
+            want = max(1, min(20, int(p.get("pics") or 8)))
+        except (TypeError, ValueError):
+            raise Refused("pics 要写张数（1 到 20）。") from None
+        files = []
+        cover = _pic_rel(ctx, doc.get("cover_thumb"), doc.get("cover"))
+        if cover:
+            files.append(cover)
+        for i, x in enumerate(doc.get("images") or []):
+            rel = _pic_rel(ctx, x.get("thumb"), x.get("image"))
+            images[i]["file"] = rel
+            # the cover is one of the pictures: not twice (its small copy and the picture's are the same file)
+            if rel and rel not in files and Path(rel).stem != Path(cover).stem and len(files) < want:
+                files.append(rel)
+        out["files"] = files[:want]
+        out["pictures"] = {"shown": len(out["files"]), "all": len(images)}
+    return out
 
 
 def r_case_save(ctx, p):
