@@ -58,6 +58,7 @@ struct HistoryPage: View {
             }
             .closesSwipe($openRow)
             .animation(.spring(response: 0.45, dampingFraction: 0.85), value: rows.map(\.id))
+            .frame(maxWidth: .infinity, maxHeight: .infinity) // company-phone-empty-fill-v1
             .overlay {
                 if !desk.ready {
                     if desk.failed.isEmpty { LavaDots(width: 96, height: 48) }
@@ -212,6 +213,7 @@ struct DocsPage: View {
                 .padding(.horizontal, 16).padding(.bottom, 100)
             }
             .refreshable { await load() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity) // company-phone-empty-fill-v1
             .overlay {
                 if loading && rows.isEmpty {
                     LavaDots(width: 96, height: 48)

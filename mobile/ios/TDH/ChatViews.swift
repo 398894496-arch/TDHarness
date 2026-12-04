@@ -43,6 +43,9 @@ struct ChatListPage: View {
                     ScrollView { searchResults.padding(.bottom, 100) }
                 }
             }
+            // company-phone-empty-fill-v1 (BIGDAY TestFlight, 2026-12-04: a person with no chats yet saw a black page and a
+            // narrow strip): an empty list must still fill the page, so the background and 「还没有聊天」 show.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 if !chat.loaded {
                     if chat.problem.isEmpty { LavaDots(width: 96, height: 48) }
@@ -128,6 +131,7 @@ struct ChatListPage: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 100)
+            .frame(maxWidth: .infinity)
         }
         .closesSwipe($openRow)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: talked.map(\.topic))
