@@ -15594,6 +15594,19 @@ window.__ModuleLoader__.load({
 					// tail, the task list); while it works there is only a typing bubble, then the answer streams in.
 					"html.cs-phone [data-turn-process], html.cs-phone [data-chat-flow] > [data-chat-group-key]:has([data-process-activity]),",
 					"html.cs-phone [data-turn-tail], html.cs-phone [data-testid='todo-panel'], html.cs-phone [data-chat-running] { display: none !important; }",
+					// company-phone-presented-v1 (BIGDAY, 2026-12-05: the assistant showed four cases' covers with present, and the
+					// phone showed none of them): pictures and files handed over with present are drawn in the turn's tail,
+					// which the phone hides whole. The tail stays hidden but for that row; a picture is the picture with its
+					// one line of words under it (no file icon, no file name, no buttons for a computer).
+					"html.cs-phone [data-turn-tail]:has([data-presented-files-row]) { display: block !important; margin: 10px 0 4px !important; }",
+					"html.cs-phone [data-turn-tail]:has([data-presented-files-row]) *:not([data-presented-files-row]):not(:has([data-presented-files-row])):not([data-presented-files-row] *) { display: none !important; }",
+					"html.cs-phone [data-presented-files-row] { display: flex !important; flex-direction: column !important; gap: 16px !important; }",
+					"html.cs-phone [data-company-presented-media] > img, html.cs-phone [data-company-presented-media] > video { order: 1; width: 100% !important; max-width: 100% !important; max-height: none !important; height: auto !important; margin: 0 !important; border-radius: 16px !important; }",
+					"html.cs-phone [data-company-presented-media] > [data-presented-file] { order: 2; height: auto !important; min-height: 0 !important; padding: 6px 2px 0 !important; background: none !important; border: 0 !important; box-shadow: none !important; }",
+					"html.cs-phone [data-company-presented-media] [data-presented-file] [class*='_fileIcon'], html.cs-phone [data-company-presented-media] [data-presented-file] [class*='_fileName'],",
+					"html.cs-phone [data-company-presented-media] [data-presented-file] [class*='_actions'], html.cs-phone [data-company-presented-media] [data-presented-file] [class*='_previewHint'] { display: none !important; }",
+					"html.cs-phone [data-company-presented-media] [data-presented-description] { display: block !important; font-size: 13px !important; line-height: 1.5 !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; opacity: .72; }",
+					"html.cs-phone [data-company-presented-media] [data-presented-description] [class*='_secondaryText'] { display: inline !important; animation: none !important; }",
 					".cs-typing { display: flex; gap: 5px; align-items: center; width: fit-content; margin: 6px 0 14px; padding: 12px 16px; border-radius: 18px;",
 					"  background: rgba(255,255,255,.82); box-shadow: 0 4px 16px rgba(30,50,90,.08); animation: cs-typing-in .45s cubic-bezier(.22,1.2,.36,1) both; }",
 					".cs-typing i { width: 7px; height: 7px; border-radius: 50%; background: #8a93a6; animation: cs-typing-dot 1.2s ease-in-out infinite; }",

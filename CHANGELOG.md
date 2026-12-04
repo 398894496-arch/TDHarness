@@ -4,6 +4,12 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.18
+
+**手机上看得到助手交出来的图片**
+- 真机实测 .16（BIGDAY，内测账号，手机）：问「给我看几个户外婚礼的案例」，助手照技能取了 4 个案例的封面并用 `present` 交了出来（会话记录里有 4 个文件），手机上却一张都没显示。原因在手机样式：助手交出来的图片和文件画在一轮回答的「尾部」，而手机为了不显示过程把整个尾部都藏了。现在尾部仍然藏着，只留交出来的那一排；图片就是图片本身加下面一行说明（不要文件图标、文件名和给电脑用的按钮），宽度铺满（`company-phone-presented-v1`）。电脑上本来就显示，不变。
+- 同一次实测，问「1 月 2 日中山华邑那场什么情况、人员安排」：四块都答了，人员按公司同事 / 外部人员分开，没填的照实写了没填；但它把人员排成三列的表格，手机上右边一列看不全。技能里写明人员安排写成列表，不排表格。
+
 ## 2026.12.04.17
 
 **灯光、花艺、搭建也算外部人员；技能里通用的归通用、行业的归行业**
