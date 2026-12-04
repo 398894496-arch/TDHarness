@@ -340,6 +340,9 @@ def ask_model(runtime: Path, cfg: dict, tax: dict, im: Image.Image, hints: dict)
         ask += "搜这张图时用的是：" + " ".join(x for x in (hints.get("scene"), hints.get("zone"), hints.get("label")) if x) + "（只作参考，按图判断）\n"
     if taste:
         ask += "\n这家公司的审美（taste 按这个打）：\n" + taste
+    # company-library-v2: what the people here added and voted on, so the model learns what they want to see more of.
+    if cfg.get("people_taste"):
+        ask += "\n同事们的实际偏好（taste 也参考这个）：" + str(cfg["people_taste"])[:1200] + "\n"
     body = {"model": model, "temperature": 0, "messages": [{"role": "user", "content": [
         {"type": "text", "text": ask},
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()}}]}]}
@@ -385,12 +388,20 @@ def take(con, runtime: Path, company: Path, cfg: dict, tax: dict, path: str, job
     notes: dict = {"from": os.path.basename(path)}
     ph = phash(im)
     ph_mirror = phash(ImageOps.mirror(im))
-    for (other,) in con.execute("SELECT phash FROM items WHERE phash IS NOT NULL"):
+    for other_id, other in con.execute("SELECT id, phash FROM items WHERE phash IS NOT NULL").fetchall():
         if same_picture(ph, ph_mirror, other):
-            return {"file": path, "result": "duplicate"}
+            # company-library-v2: someone adding a picture the library already has is saying 好 to it.
+            who = str(job.get("added_by") or "")
+            if job.get("source") == "同事分享" and who:
+                r = con.execute("SELECT liked_by, disliked_by FROM items WHERE id=?", (other_id,)).fetchone()
+                good = [x for x in json.loads(r["liked_by"] or "[]") if x != who] + [who]
+                bad = [x for x in json.loads(r["disliked_by"] or "[]") if x != who]
+                con.execute("UPDATE items SET liked_by=?, disliked_by=? WHERE id=?", (json.dumps(good), json.dumps(bad), other_id))
+                con.commit()
+            return {"file": path, "result": "duplicate", "id": other_id}
     # The company's own past work is its standard of taste: smaller pictures are kept (upscaled), and nothing of it is
     # turned away by score (the user, 2026-12-03: their cases are what the library is measured against).
-    own = job.get("source") == "往期案例"
+    own = job.get("source") in lib.OWN_SOURCES  # company-library-v2: what colleagues add counts as the company's own choice
     min_short = int(cfg["min_short_case"] if own else cfg["min_short"])
     if min(sw, sh) < min_short:
         status, reason = "rejected", "太小：短边 %d 像素（至少 %d）" % (min(sw, sh), min_short)
@@ -482,7 +493,7 @@ def retry_pending(con, runtime: Path, company: Path, cfg: dict, tax: dict, lock:
             break  # the model is still away: try again next run
         score = score_of(tags)
         status, reason = "ok", ""
-        if r["source"] != "往期案例":
+        if r["source"] not in lib.OWN_SOURCES:
             if tags.get("render_or_ai") is True:
                 status, reason = "rejected", "像效果图或 AI 图"
             elif tags.get("real_event") is False:
@@ -630,6 +641,12 @@ def run_once(runtime: Path, company: Path, redo: bool = False) -> int:
     lock = Path(runtime) / "library-ingest.lock"
     lock.write_text(str(os.getpid()), encoding="utf-8")
     cfg = lib.config(runtime)
+    try:  # company-library-v2: the people's taste, summed up once a run, goes into the scoring prompt
+        _c = lib.connect(runtime)
+        cfg["people_taste"] = lib.taste(_c, lib.taxonomy(runtime)).get("text", "")
+        _c.close()
+    except Exception as e:  # noqa: BLE001
+        log("TASTE", str(e)[:120])
     tax = lib.taxonomy(runtime)
     con = lib.connect(runtime)
     n = 0

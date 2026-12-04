@@ -737,6 +737,29 @@ window.__ModuleLoader__.load({
 			}
 		}
 
+		// company-library-v2 (bobi: 「我们经常会在这里分享一些我们看到的好东西 … 分享到群里」): 加入素材库 on a picture in a
+		// conversation, a generated one or a preview: it goes to the site's 素材库 as 同事分享 (cleaned, upscaled, tagged).
+		// Only where the site has the 素材库 tab (company-shell puts the site's tabs on window.__tdhSiteTabs).
+		function libraryOn() {
+			const t = String((typeof window !== "undefined" && window.__tdhSiteTabs) || "");
+			return t === "*" || t.split(",").indexOf("library") >= 0;
+		}
+		const libAdded = new WeakMap(); // img -> true once added
+		async function addToLibrary(img) {
+			try {
+				toast("正在加进素材库…", true);
+				const r = await fetch("/company/library/call", { method: "POST", credentials: "same-origin",
+					headers: { "content-type": "application/json", "x-tdh-library": "1" },
+					body: JSON.stringify({ route: "/upload", body: { name: upName(img) + ".jpg", image: await pictureData(img) } }) });
+				const j = await r.json().catch(() => ({ ok: false, error: "TDH 工作台没回答，稍后再试" }));
+				if (!j || !j.ok) throw new Error((j && j.error) || "没加进去");
+				libAdded.set(img, true);
+				toast("加进素材库了：正在去水印、补清晰度、打标签，几分钟后能在「素材库」里看到。");
+			} catch (e) {
+				toast("没加进素材库：" + ((e && e.message) || e));
+			}
+		}
+
 		function restoreImg(img) {
 			const st = upState.get(img);
 			if (!st) return;
@@ -771,10 +794,14 @@ window.__ModuleLoader__.load({
 				x.style.boxShadow = "0 2px 8px rgba(0,0,0,.35)";
 				return x;
 			};
+			const bLib = small(button("加入素材库", false));
+			bLib.style.background = "rgba(20,22,28,.82)";
+			bLib.title = "把这张图加进公司素材库（去水印、补清晰度、打标签）";
 			const bUp = small(button("超分", false));
 			bUp.style.background = "rgba(20,22,28,.82)";
 			const b = small(button("局部修改", true));
 			b.title = "在图上涂出要改的地方，只改那一块";
+			bar.appendChild(bLib);
 			bar.appendChild(bUp);
 			bar.appendChild(b);
 			document.body.appendChild(bar);
@@ -786,6 +813,9 @@ window.__ModuleLoader__.load({
 				bar.style.top = Math.round(r.top + 8) + "px";
 			};
 			const label = (img) => {
+				bLib.style.display = libraryOn() ? "" : "none";
+				bLib.textContent = libAdded.get(img) ? "已加入素材库" : "加入素材库";
+				bLib.disabled = !!libAdded.get(img);
 				if (upState.has(img)) { bUp.textContent = "还原"; bUp.title = "换回超分前的原图"; bUp.disabled = false; bUp.style.display = ""; }
 				else if (upBusy.get(img)) { bUp.textContent = "超分中…"; bUp.title = "公司服务器正在放大这张图"; bUp.disabled = true; bUp.style.display = ""; }
 				else if (canUpscale(img)) { bUp.textContent = "超分"; bUp.title = "用公司服务器的显卡把这张图放大到两倍、补清细节（约 1 分钟）"; bUp.disabled = false; bUp.style.display = ""; }
@@ -815,6 +845,12 @@ window.__ModuleLoader__.load({
 				const img = target;
 				bar.style.display = "none";
 				if (img) openEditor(img);
+			});
+			bLib.addEventListener("click", (ev) => {
+				ev.preventDefault();
+				ev.stopPropagation();
+				const img = target;
+				if (img && !libAdded.get(img)) addToLibrary(img).then(() => label(img));
 			});
 			bUp.addEventListener("click", (ev) => {
 				ev.preventDefault();
