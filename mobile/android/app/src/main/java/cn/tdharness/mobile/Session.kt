@@ -82,7 +82,10 @@ object Session {
     suspend fun sendCode(phone: String): String? = try {
         val l = link ?: throw Offline()
         val r = l.call("POST", "/company/login/sms-code", JSONObject().put("phone", phone))
-        if (r.code == 200 && r.json.optBoolean("ok")) null else r.json.optString("hint").ifEmpty { "验证码没发出去（${r.code}）" }
+        // company-sms-already-sent-v1: a code sent under a minute ago is still good: go on to typing it in.
+        if (r.code == 200 && r.json.optBoolean("ok")) null
+        else if (r.code == 429 && r.json.optString("error") == "wait") null
+        else r.json.optString("hint").ifEmpty { "验证码没发出去（${r.code}）" }
     } catch (e: Offline) {
         e.message
     }

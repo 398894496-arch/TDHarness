@@ -83,6 +83,9 @@ final class Session: ObservableObject {
         do {
             let (code, j) = try await link.postJSON("/company/login/sms-code", ["phone": phone])
             if code == 200 { return nil }
+            // company-sms-already-sent-v1 (BIGDAY TestFlight phone, 2026-12-04: stuck on 「验证码已发送，请稍后再获取」 with no
+            // box to type it in): a code went out under a minute ago and is still good (5 minutes): take the person to it.
+            if code == 429, (j["error"] as? String) == "wait" { return nil }
             if code == 404 { return (j["hint"] as? String) ?? "这个手机号没有登记在公司花名册里，请找管理员登记。" }
             return (j["hint"] as? String) ?? "验证码没发出去（\(code)）"
         } catch {
