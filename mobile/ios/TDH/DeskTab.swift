@@ -977,7 +977,8 @@ struct AIWelcome: View {
                             }
                         }
                         .padding(14)
-                        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+                        // One height for all four (a detail on two lines no longer sets its card lower than its neighbour).
+                        .frame(maxWidth: .infinity, minHeight: 132, maxHeight: 132, alignment: .topLeading)
                         .frosted(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
