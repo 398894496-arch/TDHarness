@@ -15,6 +15,10 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 - Groq 留作退路：`meet.json` 写 `"engine": "groq"` 才用（`runtime/groq.key`，Whisper 自带时间，原来的过滤规则）。
 - 证明：`scripts/prove-meet.py` 用假的百炼服务器验请求格式（Bearer 密钥、模型、WAV data URI、`asr_options` 的 zh 和 ITN）、按静音切段和只送有声段、上下文和被拒后重发、静音一分钟不送、没密钥时的行为、Groq 退路；本机用 `say` 合成中文语音、混入底噪，切段落在两句话之间、静音段不送。
 
+**按人统计里旧系统的名字不再重复算**
+- 2026.12.04.5 的按人统计把对不上花名册的旧名字（`tdh_followers_text`）单独成行，但管理员在页面上改派跟进人时旧名字还留着，同一个客户会在新同事和旧名字两行各算一次。现在改了跟进人（或接待人）就清掉旧名字；只改别的字段不动。
+- 写好 `runtime\workbench-aliases.json` 再跑导入时，能对上账号的旧名字挪进跟进人（加在已有的人后面），客户只算一次；以前只会在跟进人空着时补，旧名字也不清。客资生成机会时旧名字跟着过去。
+
 ## 2026.12.04.5
 
 **档期 v2、ERP 客户跟进一张表、见客模式和案例全屏、聊天能接听、短信方案兜底**
