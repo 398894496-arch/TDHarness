@@ -1,6 +1,8 @@
 // Signing in, the same three ways a desk does (company-login-sms-v1, company-login-remember-v1): a text code, the
 // password, or this phone's remembered sign-in. What the server hands a desk for the company share (smb_*) is never
 // kept here; the gateway token lives in memory only and is asked for again at each start.
+// company-phone-bind-v1: a Session is one company's (one cell): its Link, its remembered sign-in and device id, its
+// saved state. The same phone number in two companies is two accounts, each signed in on its own.
 import Foundation
 import SwiftUI
 
@@ -10,6 +12,8 @@ struct Person {
     let dept: String
     var deptName: String = ""
     let gwToken: String
+    /// The cell this person is signed in to: everything sent with their token goes through it, to that server only.
+    let link: Link
 
     /// What people read (company-phone-profile-v1, the user: 「我的个人信息就应该跟电脑一样 显示 公司 管理员」): the
     /// department's name and the role in words, as the desk shows them.
@@ -35,16 +39,27 @@ final class Session: ObservableObject {
     /// company-chat-avatar-v1: the person's chat card has no picture yet; the app asks for one before anything else.
     @Published var needsAvatar = false
 
-    private var rememberKey: String { "remember.token" }
+    let site: CompanySite
+    let link: Link
+    let vault: CellVault
+    let prefs: CellPrefs
+    private let rememberKey = "remember.token"
+
+    init(site: CompanySite) {
+        self.site = site
+        link = Link.of(site)
+        vault = CellVault(site.id, KeychainStore.shared)
+        prefs = CellPrefs(site.id, UserDefaults.standard)
+    }
 
     func start() async {
         phase = .starting
         note = "正在连接公司服务器…"
-        let base = await Net.findServer()
+        let base = await link.findServer()
         server = base?.host ?? ""
-        if let tok = Keychain.get(rememberKey), !tok.isEmpty {
+        if let tok = vault.get(rememberKey), !tok.isEmpty {
             do {
-                let (code, j) = try await Net.postJSON("/company/login/resume", ["token": tok, "device_id": Keychain.deviceId])
+                let (code, j) = try await link.postJSON("/company/login/resume", ["token": tok, "device_id": vault.deviceId])
                 if code == 200, let p = take(j) {
                     person = p
                     warm(p)
@@ -52,7 +67,7 @@ final class Session: ObservableObject {
                     phase = .signedIn
                     return
                 }
-                if code == 401 || code == 403 || code == 404 { Keychain.delete(rememberKey) }
+                if code == 401 || code == 403 || code == 404 { vault.delete(rememberKey) }
             } catch {
                 note = (error as? LocalizedError)?.errorDescription ?? "连不上公司服务器"
                 phase = .signedOut
@@ -66,7 +81,7 @@ final class Session: ObservableObject {
     /// nil when the code was sent; otherwise what to tell the person.
     func sendCode(phone: String) async -> String? {
         do {
-            let (code, j) = try await Net.postJSON("/company/login/sms-code", ["phone": phone])
+            let (code, j) = try await link.postJSON("/company/login/sms-code", ["phone": phone])
             if code == 200 { return nil }
             if code == 404 { return (j["hint"] as? String) ?? "这个手机号没有登记在公司花名册里，请找管理员登记。" }
             return (j["hint"] as? String) ?? "验证码没发出去（\(code)）"
@@ -85,19 +100,19 @@ final class Session: ObservableObject {
 
     private func finish(_ path: String, _ body: [String: Any], remember: Bool) async -> String? {
         var b = body
-        b["device_id"] = Keychain.deviceId
+        b["device_id"] = vault.deviceId
         if remember { b["remember"] = true }
         do {
-            let (code, j) = try await Net.postJSON(path, b)
+            let (code, j) = try await link.postJSON(path, b)
             guard code == 200, let p = take(j) else {
                 if let h = j["hint"] as? String, !h.isEmpty { return h }
                 return code == 401 || code == 403 ? "账号、密码或验证码不对" : "登录没成功（\(code)）"
             }
-            if remember, let t = j["remember_token"] as? String, !t.isEmpty { Keychain.set(rememberKey, t) }
-            if !remember { Keychain.delete(rememberKey) }
+            if remember, let t = j["remember_token"] as? String, !t.isEmpty { vault.set(rememberKey, t) }
+            if !remember { vault.delete(rememberKey) }
             person = p
             warm(p)
-            server = Net.base?.host ?? ""
+            server = link.base?.host ?? ""
             phase = .signedIn
             return nil
         } catch {
@@ -107,7 +122,7 @@ final class Session: ObservableObject {
 
     /// company-desk-hub-warm-v1: the person's kernel on the server comes up while they look at the screen.
     private func warm(_ p: Person) {
-        Task.detached { _ = try? await Net.getJSON("/desk-hub/_hub/warm", token: p.gwToken, timeout: 20) }
+        Task.detached { _ = try? await p.link.getJSON("/desk-hub/_hub/warm", token: p.gwToken, timeout: 20) }
         Task { await checkAvatar(p) }
     }
 
@@ -120,7 +135,7 @@ final class Session: ObservableObject {
         var st = ChatRelay.AvatarState.unknown
         for wait in [0, 3, 8] as [UInt64] {
             if wait > 0 { try? await Task.sleep(nanoseconds: wait * 1_000_000_000) }
-            st = await ChatRelay.shared.avatarState(login: p.login, gwToken: p.gwToken)
+            st = await ChatRelay.shared.avatarState(p)
             if st != .unknown || person?.login != p.login { break }
         }
         if person?.login == p.login { needsAvatar = st != .has }
@@ -132,16 +147,16 @@ final class Session: ObservableObject {
     /// phone goes to both; one set here before this build is copied to the roster once.
     private func backfillRosterAvatar(_ p: Person) async {
         let key = "tdhRosterAvatar." + p.login
-        guard !UserDefaults.standard.bool(forKey: key),
-              let jpeg = await ChatRelay.shared.myPhoto(login: p.login, gwToken: p.gwToken) else { return }
-        if await putRosterAvatar(jpeg, p) { UserDefaults.standard.set(true, forKey: key) }
+        guard (prefs.object(key) as? Bool) != true,
+              let jpeg = await ChatRelay.shared.myPhoto(p) else { return }
+        if await putRosterAvatar(jpeg, p) { prefs.set(true, key) }
     }
 
     @discardableResult
     private func putRosterAvatar(_ jpeg: Data, _ p: Person) async -> Bool {
         guard let small = Self.rosterJPEG(jpeg) else { return false }
         // /company/ext/chat/avatar, not /company/people: the cloud entry passes only the chat's paths.
-        let r = try? await Net.postJSON("/company/ext/chat/avatar", ["avatar": "data:image/jpeg;base64," + small.base64EncodedString()],
+        let r = try? await p.link.postJSON("/company/ext/chat/avatar", ["avatar": "data:image/jpeg;base64," + small.base64EncodedString()],
                                         token: p.gwToken, timeout: 20)
         return (r?.1["ok"] as? Bool) == true
     }
@@ -163,8 +178,8 @@ final class Session: ObservableObject {
 
     func setAvatar(_ jpeg: Data) async -> Bool {
         guard let p = person else { return false }
-        guard await ChatRelay.shared.setAvatar(jpeg, login: p.login, gwToken: p.gwToken) else { return false }
-        if await putRosterAvatar(jpeg, p) { UserDefaults.standard.set(true, forKey: "tdhRosterAvatar." + p.login) }
+        guard await ChatRelay.shared.setAvatar(jpeg, p) else { return false }
+        if await putRosterAvatar(jpeg, p) { prefs.set(true, "tdhRosterAvatar." + p.login) }
         return true
     }
 
@@ -172,17 +187,43 @@ final class Session: ObservableObject {
         guard (j["ok"] as? Bool) == true, let login = j["login"] as? String, let gw = j["gw_token"] as? String,
               !login.isEmpty, !gw.isEmpty else { return nil }
         return Person(login: login, role: j["role"] as? String ?? "", dept: j["dept"] as? String ?? "",
-                      deptName: j["dept_name"] as? String ?? "", gwToken: gw)
+                      deptName: j["dept_name"] as? String ?? "", gwToken: gw, link: link)
+    }
+
+    /// What the signed-in screen ends when this company leaves the front (its native chat, a call).
+    var onLeave: (() -> Void)?
+
+    /// Another company comes in front (company-phone-bind-v1): this one's chat, notifications and relays end first;
+    /// its sign-in stays remembered, so coming back to it signs in again without a code.
+    func leave() async {
+        onLeave?()
+        onLeave = nil
+        await PushCenter.shared.stop()
+        ChatRelay.shared.stop()
+        DeskRelay.shared.stop()
+        Diag.bind(nil)
+        person = nil
+        needsAvatar = false
+        phase = .starting
+    }
+
+    /// This company's server forgets this phone's remembered sign-in (the company is taken off the phone).
+    func forgetRemote() async {
+        if let tok = vault.get(rememberKey) { _ = try? await link.postJSON("/company/login/forget", ["token": tok]) }
+        vault.delete(rememberKey)
     }
 
     func signOut() async {
+        onLeave?()
+        onLeave = nil
         await PushCenter.shared.stop()
-        if let tok = Keychain.get(rememberKey) {
-            _ = try? await Net.postJSON("/company/login/forget", ["token": tok])
+        if let tok = vault.get(rememberKey) {
+            _ = try? await link.postJSON("/company/login/forget", ["token": tok])
         }
-        Keychain.delete(rememberKey)
+        vault.delete(rememberKey)
         ChatRelay.shared.stop()
         DeskRelay.shared.stop()
+        Diag.bind(nil)
         needsAvatar = false
         person = nil
         phase = .signedOut

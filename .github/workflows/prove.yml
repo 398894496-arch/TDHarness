@@ -191,6 +191,9 @@ jobs:
         run: |
           python3 scripts/prove-login-sms.py
           node scripts/prove-mac-login-sms.js
+      - name: The phone app's bind code — what the server tells a phone, its QR code, pushes saying which company (company-phone-bind-v1)
+        if: runner.os == 'Linux'
+        run: python3 scripts/prove-phone-bind.py
       - name: Prove the company chat (Tinode) logs in with TDH accounts only, and everyone is in everyone's contacts
         if: runner.os == 'Linux'
         run: python3 scripts/prove-chat-auth.py
@@ -304,6 +307,22 @@ jobs:
         run: python3 scripts/prove-tickets.py
       - name: Prove task-card paths map between server and desk (Windows share, Mac)
         run: node scripts/prove-task-card-paths.mjs
+  # company-phone-bind-v1: one phone app, several companies, never mixed up — the iPhone's Cells.swift (swiftc) and
+  # Android's Cells.kt (its JVM test) against real TLS servers: forged codes refused, each company's tokens only ever
+  # reaching its own server, each company's storage its own, the upgrade from the one-company app.
+  phone-cells:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Two companies on one phone (iPhone and Android code, real TLS)
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          openssl version
+          bash scripts/prove-phone-cells.sh
   release-notes:
     runs-on: ubuntu-latest
     steps:

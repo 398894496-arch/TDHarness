@@ -140,14 +140,29 @@ def node_path() -> str:
     return os.environ.get("TDH_NODE") or shutil.which("node") or r"C:\Program Files\nodejs\node.exe"
 
 
+def _stamper(runtime: Path):
+    """company-phone-bind-v1: which company a push is from (the app may hold several): the cell and the name."""
+    try:
+        import sys
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import phone_bind
+        i = phone_bind.info(runtime)
+    except Exception:  # noqa: BLE001 - a push never fails over its stamp
+        return lambda p: p
+    return lambda p: phone_bind.stamp(i, p)
+
+
 def send(runtime: Path, cfg: dict, items: list, node: str | None = None) -> list:
     """Sends `items` ({"login", "payload", "type", "collapse"} — to each of that person's phones); returns the results.
     Tokens Apple says are gone are forgotten."""
     data = devices(runtime)
     out = []
+    stamp = _stamper(runtime)
     for it in items:
+        payload = stamp(it["payload"])
         for d in data.get(it["login"], []):
-            out.append({"token": d["token"], "env": d.get("env", "sandbox"), "payload": it["payload"],
+            out.append({"token": d["token"], "env": d.get("env", "sandbox"), "payload": payload,
                         "type": it.get("type", "alert"), "collapse": it.get("collapse")})
     if not out:
         return []

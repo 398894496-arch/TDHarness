@@ -31,9 +31,12 @@ struct LoginView: View {
         ZStack(alignment: .topLeading) {
             DeskBackground()
             VStack(spacing: 0) {
+                // company-phone-bind-v1: which company this sign-in is for (switch, or add another by its code).
+                CompanyMenu(always: true)
+                    .padding(.top, 14)
                 LavaDots()
                     .scaleEffect(busy ? 1.25 : 1)
-                    .padding(.top, 72)
+                    .padding(.top, 34)
                 BetaBadge().padding(.top, 14)
                 Text(title)
                     .font(.title2.weight(.semibold))

@@ -58,6 +58,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
@@ -193,14 +194,29 @@ fun Root(onSignedIn: () -> Unit) {
         CompositionLocalProvider(LocalPalette provides p) {
             Box(Modifier.fillMaxSize()) {
                 DeskBackground()
-                when (Session.phase) {
-                    Phase.Starting -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LavaDots(96.dp, 48.dp) }
-                    Phase.Offline -> OfflineScreen()
-                    Phase.SignedOut -> Login()
-                    Phase.SignedIn -> Session.person?.let { Main(it, onSignedIn) } ?: Login()
+                // company-phone-bind-v1: no company yet, the code to scan; else the company in front, whose screens are
+                // made anew for it (nothing of another company's carried over).
+                val front = Companies.active
+                // A bind link from outside, taken once: on the first screen when none is bound yet, else over the app.
+                var firstLink by remember { mutableStateOf<String?>(null) }
+                var sheetLink by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(Companies.incoming) {
+                    val l = Companies.incoming ?: return@LaunchedEffect
+                    Companies.incoming = null
+                    if (Companies.active == null) firstLink = l else sheetLink = l
+                }
+                if (front == null) BindScreen(first = true, link = firstLink)
+                else key(front.id) {
+                    when (Session.phase) {
+                        Phase.Starting -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LavaDots(96.dp, 48.dp) }
+                        Phase.Offline -> OfflineScreen()
+                        Phase.SignedOut -> Login()
+                        Phase.SignedIn -> Session.person?.let { Main(it, onSignedIn) } ?: Login()
+                    }
                 }
                 LayerHost()
-                if (Session.phase == Phase.SignedIn) TopOverlays()
+                if (front != null && Session.phase == Phase.SignedIn) TopOverlays()
+                if (front != null) sheetLink?.let { l -> FullScreen({ sheetLink = null }) { BindScreen(first = false, link = l) { sheetLink = null } } }
             }
         }
     }
@@ -215,7 +231,7 @@ private fun OfflineScreen() {
         Spacer(Modifier.height(20.dp))
         Text(Session.problem.ifEmpty { "暂时连不上服务器" }, color = p.ink, fontSize = 16.sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
-        Capsule("重试", prominent = false) { scope.launch { Net.forget(); Session.resume() } }
+        Capsule("重试", prominent = false) { scope.launch { Session.link?.forget(); Session.resume() } }
     }
 }
 
@@ -431,7 +447,7 @@ private fun Main(person: Person, onSignedIn: () -> Unit) {
     LaunchedEffect(person.token) {
         onSignedIn()
         Desk.open(person)
-        Chat.start(person.login, person.token)
+        Chat.start(person)
         Chat.checkAvatar()
         Calls.start(ctx)
     }
@@ -473,21 +489,21 @@ private fun Main(person: Person, onSignedIn: () -> Unit) {
             }
             // The page's own bar.
             when (tab) {
-                Tab.AI -> TopRow(Desk.currentTitle, leading = { GlassCircle(Sf.gear, "设置") { Shell.settings = true } }) {
+                Tab.AI -> TopRow(Desk.currentTitle, leading = { TopLead(compact = true) }) {
                     GlassCircle(Sf.newChat, "新对话") { Desk.newChat() }
                 }
-                Tab.History -> TopRow("History", PageTitle.history, { GlassCircle(Sf.gear, "设置") { Shell.settings = true } }) {
+                Tab.History -> TopRow("History", PageTitle.history, { TopLead() }) {
                     GlassCircle(Sf.newChat, "新对话") { Desk.newChat(); Shell.tab = Tab.AI }
                 }
-                Tab.Docs -> TopRow("Docs", PageTitle.docs, { GlassCircle(Sf.gear, "设置") { Shell.settings = true } })
-                Tab.Chat -> TopRow("Chat", PageTitle.chat, { GlassCircle(Sf.gear, "设置") { Shell.settings = true } }) {
+                Tab.Docs -> TopRow("Docs", PageTitle.docs, { TopLead() })
+                Tab.Chat -> TopRow("Chat", PageTitle.chat, { TopLead() }) {
                     GlassCircle(Sf.menu, "更多") { ChatShell.menu = true }
                 }
             }
             if (tab == Tab.AI && Desk.state == DeskState.Ready) {
                 PhoneComposer(
                     Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = if (ime) 8.dp else (TABS + 4).dp),
-                    attached = Desk.attached, detach = { Desk.detach(it) }, plus = { plus = true }, token = person.token,
+                    attached = Desk.attached, detach = { Desk.detach(it) }, plus = { plus = true }, person = person,
                 ) { text -> send(text) }
             }
             if (!ime) TabBar(Modifier.align(Alignment.BottomCenter))
@@ -508,6 +524,15 @@ private fun Main(person: Person, onSignedIn: () -> Unit) {
     if (Shell.settings) SettingsSheet(person) { Shell.settings = false }
     Shell.viewer?.let { (list, at) -> ArtifactPager(list, at) }
     if (Chat.needsAvatar) FullScreen({}, back = false) { AvatarSetup() }
+}
+
+/** The gear, and the company in front beside it when the phone has several (company-phone-bind-v1). */
+@Composable
+private fun TopLead(compact: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        GlassCircle(Sf.gear, "设置") { Shell.settings = true }
+        CompanyChip(compact = compact)
+    }
 }
 
 /** How far each page with a large title has scrolled (its small title fades in at the top row). */
@@ -654,7 +679,7 @@ private fun AIWelcome(name: String, modifier: Modifier, ask: (String) -> Unit) {
 @Composable
 fun PhoneComposer(
     modifier: Modifier, placeholder: String = "有什么需要我做的?", attached: List<String> = emptyList(), detach: ((String) -> Unit)? = null,
-    plus: () -> Unit, token: String, onVoice: ((Voice.Take) -> Unit)? = null, onSend: (String) -> Unit,
+    plus: () -> Unit, person: Person, onVoice: ((Voice.Take) -> Unit)? = null, onSend: (String) -> Unit,
 ) {
     val p = LocalPalette.current
     val view = LocalView.current
@@ -744,7 +769,7 @@ fun PhoneComposer(
                                     if (onVoice != null) { onVoice(got); return@awaitEachGesture }
                                     reading = true
                                     scope.launch {
-                                        val words = Voice.words(got.wav, token)
+                                        val words = Voice.words(got.wav, person)
                                         reading = false
                                         when {
                                             words == null -> note = "语音没转成文字，请再试或打字"
@@ -1350,6 +1375,8 @@ private fun SettingsSheet(person: Person, close: () -> Unit) {
     var legal by remember { mutableStateOf<String?>(null) }
     var out by remember { mutableStateOf(false) }
     var avatar by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<CompanySite?>(null) }
     val me = Chat.people[Chat.me]
     val name = me?.name?.takeIf { it.isNotEmpty() && it != "我" } ?: person.name.ifEmpty { person.login }
     Sheet(close, "设置", trailing = { SheetX(close) }) {
@@ -1366,6 +1393,28 @@ private fun SettingsSheet(person: Person, close: () -> Unit) {
                 if (person.roleText.isNotEmpty()) { Divider(); LabelRow(Sf.personKey, "角色", person.roleText) }
                 if (person.login.isNotEmpty()) { Divider(); LabelRow(Sf.at, "登录名", person.login) }
             }
+            // company-phone-bind-v1: the companies on this phone (switch, add, take off).
+            Group("公司") {
+                Companies.cells.forEachIndexed { i, c ->
+                    if (i > 0) Divider()
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable {
+                        if (c.id != Companies.active?.id) { close(); AppScope.launch { Companies.switchTo(c.id) } }
+                    }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CompanyMark(c, 28.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(c.name, color = p.ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(c.host, color = p.ink2, fontSize = 12.sp, maxLines = 1)
+                        }
+                        if (c.id == Companies.active?.id) Text("当前", color = p.ink2, fontSize = 13.sp)
+                        else Text("移除", color = p.red, fontSize = 13.sp, modifier = Modifier.clickable { removing = c }.padding(6.dp))
+                    }
+                }
+                Divider()
+                LabelRow(Sf.plus, "添加公司（扫码）", chevron = true) { adding = true }
+            }
+            Text("每家公司的账号各自登录、互不相通；同一个手机号在两家公司是两个账号。切换公司时，上一家的聊天和消息提醒先断开。",
+                color = p.ink2, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             Text("外观", color = p.ink2, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 6.dp))
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(p.ink.copy(alpha = 0.07f)).padding(2.dp)) {
                 Appearance.entries.forEach { a ->
@@ -1377,7 +1426,7 @@ private fun SettingsSheet(person: Person, close: () -> Unit) {
                 }
             }
             Group("通用") {
-                LabelRow(Sf.server, "公司服务器", if (Net.base != null) "已连接" else "未连接")
+                LabelRow(Sf.server, "公司服务器", if (person.link.base != null) "已连接" else "未连接")
                 Divider()
                 LabelRow(Sf.bubbles, "聊天", if (Chat.connected) "已连接" else "正在连接")
                 Divider()
@@ -1399,6 +1448,13 @@ private fun SettingsSheet(person: Person, close: () -> Unit) {
     }
     legal?.let { LegalPage(it) { legal = null } }
     if (avatar) AvatarSetup(again = true) { avatar = false }
+    if (adding) FullScreen({ adding = false }) { BindScreen(first = false) { adding = false; close() } }
+    removing?.let { c ->
+        Confirm("从这台手机移除「${c.name}」？", "这家公司在这台手机上的登录和聊天缓存都会清掉；以后要用再扫码绑定。", "移除", { removing = null }) {
+            removing = null
+            AppScope.launch { Companies.remove(c.id) }
+        }
+    }
     if (out) Confirm("退出登录？", "", "退出登录", { out = false }) {
         out = false
         close()

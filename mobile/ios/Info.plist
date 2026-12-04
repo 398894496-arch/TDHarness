@@ -21,6 +21,20 @@
 		<string>audio</string>
 		<string>remote-notification</string>
 	</array>
+	<!-- company-phone-bind-v1: a company's bind link (tdh://bind?d=…, server/phone_bind.py) opens the app's 「绑定公司」:
+	     the download page's button on a phone, a code read by the camera app. The link is checked like a scanned code
+	     (its fingerprints against the server's certificates) and the person is asked before anything is bound. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>cn.tdharness.mobile.bind</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tdh</string>
+			</array>
+		</dict>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

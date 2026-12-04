@@ -21,14 +21,15 @@ final class Assistant: ObservableObject {
     private let system = "你是 TDHarness，公司里的 AI 助手，现在在员工的手机上。只称自己为 TDHarness，不说自己是哪家公司的哪个模型。" +
         "用简体中文、简短直接地回答；手机屏幕小，少用表格，长内容分点。需要读写公司文件、查 ERP、发邮件这类事时，告诉对方到电脑上的 TDH 里做。"
 
-    func send(_ text: String, token: String) {
+    func send(_ text: String, person: Person?) {
+        guard let person else { return }
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !busy else { return }
         error = ""
         turns.append(Turn(mine: true, text: q))
         turns.append(Turn(mine: false, text: ""))
         busy = true
-        task = Task { await run(token: token) }
+        task = Task { await run(person) }
     }
 
     func stop() {
@@ -42,18 +43,18 @@ final class Assistant: ObservableObject {
         error = ""
     }
 
-    private func pickModel(token: String) async {
+    private func pickModel(_ p: Person) async {
         guard model.isEmpty else { return }
-        if let (code, j) = try? await Net.getJSON("/gw/v1/company-models", token: token), code == 200,
+        if let (code, j) = try? await p.link.getJSON("/gw/v1/company-models", token: p.gwToken), code == 200,
            let d = j["default"] as? [String: Any], let m = d["model"] as? String {
             model = m
             effort = d["effort"] as? String ?? ""
         }
     }
 
-    private func run(token: String) async {
+    private func run(_ p: Person) async {
         defer { busy = false }
-        await pickModel(token: token)
+        await pickModel(p)
         guard !model.isEmpty else {
             error = "没取到公司的模型设置，稍后再试。"
             dropEmptyReply()
@@ -66,14 +67,14 @@ final class Assistant: ObservableObject {
         var body: [String: Any] = ["model": model, "messages": msgs, "stream": true]
         if !effort.isEmpty { body["reasoning_effort"] = effort }
         do {
-            var r = URLRequest(url: try await Net.url("/gw/v1/chat/completions"))
+            var r = URLRequest(url: try await p.link.url("/gw/v1/chat/completions"))
             r.httpMethod = "POST"
             r.timeoutInterval = 300
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            r.setValue("Bearer " + p.gwToken, forHTTPHeaderField: "Authorization")
             r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             r.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (bytes, resp) = try await Net.session.bytes(for: r)
+            let (bytes, resp) = try await p.link.session.bytes(for: r)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200 else {
                 var raw = Data()
@@ -148,7 +149,7 @@ struct AssistantView: View {
                         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
                     Button {
                         if ai.busy { ai.stop() } else {
-                            ai.send(input, token: session.person?.gwToken ?? "")
+                            ai.send(input, person: session.person)
                             input = ""
                         }
                     } label: {
@@ -161,7 +162,7 @@ struct AssistantView: View {
             #if DEBUG
             .task {
                 if let q = UserDefaults.standard.string(forKey: "tdhAsk"), ai.turns.isEmpty {
-                    ai.send(q, token: session.person?.gwToken ?? "")
+                    ai.send(q, person: session.person)
                 }
             }
             #endif

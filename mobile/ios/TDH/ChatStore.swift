@@ -109,6 +109,10 @@ final class ChatStore: ObservableObject {
 
     private var login = ""
     private var gwToken = ""
+    /// The company this chat is of (company-phone-bind-v1): every request goes through its Link, what is kept here
+    /// under its names.
+    private var link: Link?
+    private var prefs: CellPrefs?
     private var apiKey = ""
     private var authToken = ""
     private var at = ""
@@ -121,10 +125,12 @@ final class ChatStore: ObservableObject {
     /// Later states of calls whose own message has not come yet (history comes newest first): topic → seq → (state, ms).
     private var callLater: [String: [Int: (String, Int)]] = [:]
 
-    func start(login: String, gwToken: String) {
-        if running && self.login == login { return }
-        self.login = login
-        self.gwToken = gwToken
+    func start(_ p: Person) {
+        if running && self.login == p.login && link === p.link { return }
+        login = p.login
+        gwToken = p.gwToken
+        link = p.link
+        prefs = CellPrefs(p.link.site.id, UserDefaults.standard)
         running = true
         Task { await connectLoop() }
     }
@@ -148,7 +154,7 @@ final class ChatStore: ObservableObject {
                 await reader?.value
             } else {
                 // It could not connect: the next try looks for the server again (another network).
-                Net.forget()
+                link?.forget()
             }
             at = ""
             connected = false
@@ -216,7 +222,7 @@ final class ChatStore: ObservableObject {
         let p = lg["params"] as? [String: Any] ?? [:]
         authToken = p["token"] as? String ?? ""
         me = p["user"] as? String ?? ""
-        hidden = (UserDefaults.standard.dictionary(forKey: hiddenKey) as? [String: Int]) ?? [:]
+        hidden = (prefs?.object(hiddenKey) as? [String: Int]) ?? [:]
         connected = true
         problem = ""
         await subscribeMe()
@@ -231,11 +237,11 @@ final class ChatStore: ObservableObject {
     /// The chat's WebSocket on the server found (its certificate checked as every request's), answering a ping
     /// within 5 s; nil when it cannot be had.
     private func openSocket() async -> URLSessionWebSocketTask? {
-        guard let u = try? await Net.url("/v0/channels?apikey=" + enc(apiKey)),
+        guard let link, let u = try? await link.url("/v0/channels?apikey=" + enc(apiKey)),
               var parts = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
         parts.scheme = "wss"
         guard let url = parts.url else { return nil }
-        let task = Net.session.webSocketTask(with: url)
+        let task = link.session.webSocketTask(with: url)
         task.maximumMessageSize = 16 * 1024 * 1024
         task.resume()
         let ok: Bool = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
@@ -580,7 +586,7 @@ final class ChatStore: ObservableObject {
             messages[topic] = []
             if let i = topics.firstIndex(where: { $0.topic == topic }) { topics[i].preview = ""; topics[i].read = t.seq }
         }
-        UserDefaults.standard.set(hidden, forKey: hiddenKey)
+        prefs?.set(hidden, hiddenKey)
         if pinned.contains(topic) { _ = await togglePin(topic) }
         return true
     }
@@ -740,7 +746,7 @@ final class ChatStore: ObservableObject {
     }
 
     private func upload(name: String, mime: String, data: Data) async -> String? {
-        guard let u = try? await Net.url("/v0/file/u/") else { return nil }
+        guard let link, let u = try? await link.url("/v0/file/u/") else { return nil }
         let boundary = "tdh-" + UUID().uuidString
         var body = Data()
         let safe = name.replacingOccurrences(of: "\"", with: "'")
@@ -754,7 +760,7 @@ final class ChatStore: ObservableObject {
         r.setValue(apiKey, forHTTPHeaderField: "X-Tinode-APIKey")
         r.setValue("Token " + authToken, forHTTPHeaderField: "X-Tinode-Auth")
         r.httpBody = body
-        guard let (d, _) = try? await Net.session.data(for: r),
+        guard let (d, _) = try? await link.data(for: r),
               let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
               let c = j["ctrl"] as? [String: Any], code(c) < 300,
               let p = c["params"] as? [String: Any], let url = p["url"] as? String else { return nil }
@@ -769,12 +775,12 @@ final class ChatStore: ObservableObject {
     }
 
     func fetchRef(_ ref: String) async -> Data? {
-        guard let u = try? await Net.url(ref) else { return nil }
+        guard let link, let u = try? await link.url(ref) else { return nil }
         var r = URLRequest(url: u)
         r.timeoutInterval = 120
         r.setValue(apiKey, forHTTPHeaderField: "X-Tinode-APIKey")
         r.setValue("Token " + authToken, forHTTPHeaderField: "X-Tinode-Auth")
-        guard let (d, resp) = try? await Net.session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard let (d, resp) = try? await link.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return d
     }
 
@@ -874,21 +880,21 @@ final class ChatStore: ObservableObject {
     private func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
 
     private func rawGet(_ path: String, timeout: TimeInterval = 20) async -> Data? {
-        guard let u = try? await Net.url(path) else { return nil }
+        guard let link, let u = try? await link.url(path) else { return nil }
         var r = URLRequest(url: u)
         r.timeoutInterval = timeout
-        guard let (d, resp) = try? await Net.session.data(for: r), let h = resp as? HTTPURLResponse, h.statusCode < 400 else { return nil }
+        guard let (d, resp) = try? await link.data(for: r), let h = resp as? HTTPURLResponse, h.statusCode < 400 else { return nil }
         return d
     }
 
     private func rawPost(_ path: String, _ body: Data) async -> Data? {
-        guard let u = try? await Net.url(path) else { return nil }
+        guard let link, let u = try? await link.url(path) else { return nil }
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
         r.timeoutInterval = 20
         // Not a form: Tinode reads a form-typed POST as a form and calls the message malformed.
         r.setValue("text/plain", forHTTPHeaderField: "Content-Type")
         r.httpBody = body
-        return try? await Net.session.data(for: r).0
+        return try? await link.data(for: r).0
     }
 }

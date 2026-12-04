@@ -154,6 +154,20 @@ Then `publish-site-update.ps1` (step 2b, `server\tailnet-site.ps1`) puts three f
 
 Proofs: `scripts\prove-tailnet-join.ps1` (CI) checks the join logic offline; workflow `tailnet-e2e` runs `scripts\e2e-remote-setup.ps1` on a fresh Windows runner against a live site with an ephemeral key: join, resolve the site name over the tailnet, install the desk over it, refuse a second join.
 
+## Phones: binding this company in the app (company-phone-bind-v1)
+
+One TDH phone app holds several companies, each in a cell of its own (its own sign-in, storage and certificate check). A phone adds this company by scanning its code: the desk's 「我 → 绑定手机 App」 or the download page. The server answers `GET /company/login/phone-bind` (JSON) and `/company/login/phone-bind.svg` (the code) from the people service, without a sign-in (it holds what every installer carries). The code has no certificate in it, only the SHA-256 fingerprints of the company root and the cloud entry's root; the phone fetches the certificates, checks them against the code and asks again over a connection only those roots pass. `/company/login/` is already passed by Caddy and the phones' cloud entry; nothing to change there.
+
+What it says comes from this server's own files (`server/phone_bind.py`):
+
+- `D:\dsh\site.yml`: `host` (it must be the name in the server's certificate, the same as the old `Site.json` "host") and `login_port`.
+- `D:\dsh\runtime\company-ca.crt` (export-ca.ps1); without it there is no code.
+- `D:\dsh\runtime\entry-ca\entry-ca.crt`, when the site has a cloud entry for phones.
+- `D:\dsh\runtime\phone-bind.json` (optional, admins only): `{"name": "公司简称", "addresses": ["tdharness.local", "100.64.0.2", "203.0.113.7"], "host": "…", "more_ca": ["path", …]}` — the addresses a phone tries (the office name, the tunnel address, the cloud entry's address), the same list `make-site.sh` was given; without it the host only. A different `host` here only when site.yml's is not the certificate's name.
+- The name and logo default to the brand's `label.txt` and `mark.png` (`D:\dsh\runtime\brand\`, ≤ 48 KB).
+
+Pushes to phones carry this company's cell id (`"c"`) and its name as the alert's subtitle, so a phone with several companies shows whose message it is and switches to that company when it is opened. Proofs: `scripts/prove-phone-bind.py`, `scripts/prove-phone-cells.sh`.
+
 ## Extension packs
 
 An industry pack or a site's own tool sits on top of this repository instead of forking it, so `git pull` keeps upgrading the product and the pack upgrades on its own. Two hooks, both kept across setup re-runs:

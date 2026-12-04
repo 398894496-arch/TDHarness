@@ -109,6 +109,13 @@ class MainActivity : ComponentActivity() {
         pendingMic = null
     }
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // company-phone-bind-v1: the company's code, read by ZXing's own camera screen (no Google services needed).
+    private var pendingScan: ((String?) -> Unit)? = null
+    private val scan = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { r ->
+        val done = pendingScan ?: return@registerForActivityResult
+        pendingScan = null
+        done(r.contents)
+    }
     private var pendingMedia: ((Boolean) -> Unit)? = null
     private val askMediaPerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         pendingMedia?.invoke(r.values.any { it } || Media.allowed(this)); pendingMedia = null
@@ -145,7 +152,13 @@ class MainActivity : ComponentActivity() {
         }
         Look.load(this)
         Desk.create(this)
-        Chat.init(this)
+        Scan.start = { done ->
+            pendingScan = done
+            runCatching {
+                scan.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+                    .setPrompt("对准电脑或下载页上的「手机绑定」二维码").setBeepEnabled(false).setOrientationLocked(false))
+            }.onFailure { pendingScan = null; done(null) }
+        }
         Pick.photos = { max, done ->
             pendingPicked = done
             val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -205,8 +218,18 @@ class MainActivity : ComponentActivity() {
         takeTab(intent)
     }
 
-    /** A notification tapped: its chat, or its conversation (as the iPhone's). */
+    /** A notification tapped: its chat, or its conversation (as the iPhone's); a bind link opened from elsewhere. */
     private fun takeTab(i: Intent?) {
+        // company-phone-bind-v1: a company's bind link (the download page on this phone): asked about first.
+        i?.data?.toString()?.takeIf { it.startsWith(BindTicket.PREFIX) }?.let { Companies.incoming = it; return }
+        // Another company's notification: that company in front first (if this phone still has it).
+        val cell = i?.getStringExtra("cell").orEmpty()
+        if (cell.isNotEmpty() && cell != Companies.active?.id) {
+            if (Companies.cells.none { it.id == cell }) return
+            val copy = Intent(i).apply { removeExtra("cell") }
+            lifecycleScope.launch { Companies.switchTo(cell); takeTab(copy) }
+            return
+        }
         val topic = i?.getStringExtra("topic").orEmpty()
         val session = i?.getStringExtra("session").orEmpty()
         when {

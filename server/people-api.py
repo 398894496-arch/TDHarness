@@ -49,6 +49,7 @@ import phone_seen  # noqa: E402
 import schedule_api  # noqa: E402
 import workbench_api  # noqa: E402
 import workbench_erp  # noqa: E402
+import phone_bind  # noqa: E402
 
 ROOT = Path(os.environ.get("TDH_ROOT") or r"D:\dsh")
 ROSTER = Path(os.environ.get("TDH_ROSTER") or str(ROOT / "runtime" / "roster.json"))
@@ -2073,7 +2074,28 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/company/ext/workbench/img/"):
             self._workbench_img(path[len("/company/ext/workbench/img/"):].strip("/"))
             return
+        if path in ("/company/login/phone-bind", "/company/login/phone-bind.svg"):
+            self._phone_bind(path.endswith(".svg"))
+            return
         self._send(*json_bytes({"ok": False, "error": "not-found"}, 404))
+
+    def _phone_bind(self, as_svg: bool) -> None:
+        """company-phone-bind-v1: this company for the phone app's 「扫码绑定」 (server/phone_bind.py). Public: the root
+        and the address are in every installer already; the phone checks the roots against the code's fingerprints."""
+        i = phone_bind.info(TOKEN_STORE.parent, ROOT / "site.yml")
+        if i is None:
+            self._send(*json_bytes({"ok": False, "error": "no-ca", "hint": "这台服务器还没有公司根证书（export-ca.ps1）。"}, 404))
+            return
+        if not as_svg:
+            self._send(*json_bytes(i))
+            return
+        raw = phone_bind.svg(i).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "image/svg+xml")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
     def _workbench_img(self, rest: str) -> None:
         """company-workbench-v1: a thing's or a showcase's picture (item/<name>, case/<name>[~n]; s=t small) from ERPNext."""

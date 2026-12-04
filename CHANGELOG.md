@@ -4,6 +4,20 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.03.9
+
+**手机 App 一个装好就能绑几家公司，登录绝不串（扫码绑定）**：合进 BIGDAY（`feat/mobile-multi-company` 912aef7，原定 2026.12.02.7），给 12-05 说明会用。
+- 用户：「手机端APP 怎么解决多公司用一个app的问题 一定不能登陆混乱」。原来每家公司的服务器（地址、公司根证书、入口证书）打包时写死在安装包里（`Site.json` / `site.json`），一个安装包只能连一家。现在（`company-phone-bind-v1`）App 里每家公司是独立的一格，扫那家的「手机绑定」二维码加进来。
+- **扫码绑定**：服务器新给 `GET /company/login/phone-bind`（JSON）和 `/company/login/phone-bind.svg`（二维码，`server/phone_bind.py`、`server/qr_svg.py`，纯 Python 画码，不用装包）。二维码里只有服务器名、主机名、端口、地址和**公司根证书、入口证书的 SHA-256 指纹**，没有证书本身。App 扫码后去那台服务器取证书，逐个核对指纹（数量也要一样），对不上就拒绝；再用「只认这几张根证书、只认这个主机名」的连接重新问一遍服务器，过了才绑。伪造的二维码：换了指纹的拒绝；指向冒充服务器的拒绝（它拿不出这家根证书签的证书）；冒充者原样转发真服务器回答的，绑上的也是真服务器（地址和证书都是真服务器的），冒充者收不到任何请求。
+- **哪里显示二维码**：电脑版 TDH 的「我 → 绑定手机 App」（`desk/plugins/company-shell`：电脑端只用本机的公司根证书去取，服务器给的根证书和本机不一致就不显示）；公司下载页（手机上打开还有「在这台手机的 TDH App 里绑定」按钮，`tdh://bind?d=…` 链接打开 App，先问再绑）。
+- **每家一格**：记住登录令牌、设备 id、上次手机号、聊天里删掉的会话、历史对话缓存、头像同步标记都按公司 id 分开存（公司 id = `sha256(主机名 + 换行 + 根证书指纹)` 前 24 位，手机两端和服务器算法一致）；网页视图的存储每家独立（iPhone `WKWebsiteDataStore(forIdentifier:)`；安卓有 WebView 多配置就每家一个 Profile，没有就切换时清空）。同一个手机号在两家是两个账号，各自登录。两家都叫 `tdharness.local` 也是两格（根证书不同）。
+- **网络按格锁证书**：每格自己的连接（iPhone `Link`、安卓 `Link`），所有 HTTPS / WebSocket / 工作台中转只认这一格的根证书和主机名（安卓把主机名检查放进信任管理器，任何客户端都绕不过）；请求只能发到这一格自己的地址，消息里写着别的地址的链接不发；令牌和连接绑在一起（`Person` 带着它那格的 `Link`），切换瞬间还在路上的请求也只会去原来那家。
+- **界面**：只绑一家时和原来一样；多家时每页左上角设置旁边显示公司 logo 和名字，点开切换或「添加公司」；登录页顶部显示正在登录哪家；设置里有「公司」一组（切换、添加、移除；移除会让那家服务器忘掉这台手机的记住登录，本机这家的东西全清掉）。**切换时先断开上一家的聊天、推送注册（iPhone 注销、安卓停后台收消息）、工作台中转和通话**，再用那家记住的登录进去。
+- **通知带公司名**：服务器发的推送带 `"c"`（公司 id），通知副标题是公司名（`server/push.py`）；点了别家的通知先切到那家再打开。安卓后台收消息的通知也带公司名。
+- **老用户不掉线**：用过旧版（钥匙串 / `tdh` 偏好里有设备 id、记住登录或手机号）的手机升级后，安装包里原来那份 `Site.json` 自动变成第一格，记住登录、设备 id、聊天状态原样搬进这一格，不用重新登录；只搬一次，移除后不会再出现。**新装的手机不会自动出现安装包里那家**，扫自己公司的码。所以以后上架的版本还要带着原来那家的 `Site.json`，老用户才能平滑升级。
+- 要生效：各家服务器升到这一版（有 `/company/login/phone-bind`）；有云入口的，入口证书放在 `D:\dsh\runtime\entry-ca\entry-ca.crt`（原来就在这）；手机要绕公司网时走的地址写进 `D:\dsh\runtime\phone-bind.json` 的 `addresses`（见 `docs/SERVER.md`）。入口 nginx 不用改（`/company/login/` 本来就放行）。
+- 证明：`scripts/prove-phone-bind.py`（CI，Linux：服务器给的内容、指纹和 openssl 一致、二维码、推送打标、人员服务两条接口不用登录）；`scripts/prove-phone-cells.sh`（CI，新的 macOS 任务：iPhone 的 `Cells.swift` 用 swiftc 编、安卓的 `Cells.kt` 跑 JVM 测试，对着真的 TLS 服务器——两家同名主机、入口证书、冒充者、错主机名证书——各 44 项：伪造码全拒、A 的令牌从没到过 B 和冒充者、反过来也一样、两格存储互不可见、移除只清自己、旧版升级搬一次、新装不带、服务器画的二维码 Core Image 和 ZXing 都读得出）。iPhone Debug/Release、安卓 Debug/Release 都编过；iPhone 模拟器里走过：没绑公司时的首屏、绑 A、绑 B、切换、旧版 `Site.json` + 旧钥匙串升级成第一格并用原令牌续登；安卓模拟器里走过：首屏、`tdh://bind` 链接先问再绑、绑第二家、顶部菜单切换。
+
 ## 2026.12.03.8
 
 **客户端找服务器只走公司局域网和公司云入口，不再用 Tailscale**
