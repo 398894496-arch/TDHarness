@@ -2328,9 +2328,26 @@ export function isVideoSkill(name) {
 // retired here (the company-* ones are in the handbook already). An industry skill (the industry/<trade> branch's own,
 // e.g. wedding-design-intent) is the only place its deliverable is defined, so retired with them the agent never read
 // it and made a deliverable of its own. company-* stay retired; any other skill in the catalog loads.
+// company-skill-pack-load-v1 (BIGDAY, 2026-12-04: 「给TDH写一下技能 方便他能控制每一个界面和功能」): "company-* stay retired"
+// took the function packs' skills with it — company-workbench, company-schedule, company-mail and the ones a site installs
+// (company-erpnext, company-chat-history, …) are named company-* too, and they are the only place their pack's routes
+// and bodies are written, so the agent got "skill-retired" and guessed a route or said it could not. Retired now are
+// only the nine the handbook really covers, by name; every other skill in the catalog loads.
+export const HANDBOOK_SKILLS = new Set([
+	"company-access",
+	"company-dept",
+	"company-docs",
+	"company-handoff",
+	"company-knowledge",
+	"company-memory",
+	"company-ticket",
+	"company-tools",
+	"company-web",
+]);
+
 export function isLoadableSkill(name) {
 	const n = String(name || "").toLowerCase();
-	return isVideoSkill(n) || (!!n && !n.startsWith("company-"));
+	return isVideoSkill(n) || (!!n && !HANDBOOK_SKILLS.has(n));
 }
 
 export function wrapSkillOnce(tools) {
@@ -2347,7 +2364,7 @@ export function wrapSkillOnce(tools) {
 				provider: "company-agents",
 				resourceBase: { kind: "opaque", description: "skill-retired" },
 				content:
-					"skill-retired. company-* is in the handbook already, do not load it. use company_knowledge / web_search / web_fetch / artifact / opencli. Other skills in the catalog (an industry one such as wedding-design-intent, video ones) do load.",
+					"skill-retired. This one is in the handbook already, do not load it. use company_knowledge / web_search / web_fetch / artifact / opencli. Other skills in the catalog do load: a function pack's (company-workbench, company-schedule, company-mail, …), an industry one such as wedding-design-intent, video ones.",
 			};
 		};
 		return definition;
