@@ -2606,6 +2606,20 @@ def chat_read_for(login: str, what: str, payload: dict) -> tuple[int, dict]:
             del q[:-20]
         sys.stderr.write("people-api push ai-done %s sent=%s\n" % (login, out.get("sent")))
         return 200, out
+    if what == "ideas":
+        # company-phone-ideas-v1 (the user, 2026-12-04: 「一通达这个界面可以 但是婚庆公司是不是不应该是这几个选项卡」): the
+        # four things a new AI conversation offers on the phones, this company's own (runtime/phone-ideas.json: a list of
+        # {icon, tint, title, detail, prompt}); none there and the app keeps its own four.
+        try:
+            raw = json.loads((ROOT / "runtime" / "phone-ideas.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            raw = []
+        ideas = []
+        for x in raw if isinstance(raw, list) else []:
+            if not isinstance(x, dict) or not str(x.get("title") or "").strip() or not str(x.get("prompt") or "").strip():
+                continue
+            ideas.append({k: str(x.get(k) or "")[:400 if k == "prompt" else 40] for k in ("icon", "tint", "title", "detail", "prompt")})
+        return 200, {"ok": True, "ideas": ideas[:4]}
     if what == "app-latest":
         # company-phone-update-v1: the latest app for each phone, and what is new in it.
         j = mobile_latest()

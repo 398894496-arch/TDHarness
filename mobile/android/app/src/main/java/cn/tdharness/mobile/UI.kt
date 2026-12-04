@@ -636,6 +636,21 @@ private val ideas by lazy {
     )
 }
 
+/** company-phone-ideas-v1: the company's own four when its server gives them, else the app's. */
+private fun shownIdeas(): List<Idea> {
+    val icons = mapOf("calendar" to Sf.calendar, "doc.richtext" to Sf.docRich, "chart.bar.xaxis" to Sf.chart,
+        "square.and.pencil" to Sf.newChat, "envelope.open" to Sf.envelope, "photo.on.rectangle" to Sf.photos,
+        "book.closed" to Sf.book, "magnifyingglass" to Sf.search)
+    val tints = mapOf("red" to Color(0xFFFF3B30), "green" to Color(0xFF34C759), "purple" to Color(0xFFAF52DE),
+        "orange" to Color(0xFFFF9500), "pink" to Color(0xFFFF2D55), "teal" to Color(0xFF30B0C7))
+    val mine = Desk.ideas.mapNotNull { d ->
+        val t = d["title"].orEmpty(); val pr = d["prompt"].orEmpty()
+        if (t.isEmpty() || pr.isEmpty()) null
+        else Idea(icons[d["icon"]] ?: Sf.newChat, tints[d["tint"]] ?: Color(0xFF0A84FF), t, d["detail"].orEmpty(), pr)
+    }
+    return if (mine.isEmpty()) ideas else mine.take(4)
+}
+
 /** A new conversation: the greeting by the time of day and the person's name, one question, four things to tap. */
 @Composable
 private fun AIWelcome(name: String, modifier: Modifier, ask: (String) -> Unit) {
@@ -650,7 +665,7 @@ private fun AIWelcome(name: String, modifier: Modifier, ask: (String) -> Unit) {
         Text("今天先帮你处理点什么？", Modifier.fillMaxWidth().rise(1), color = p.ink2, fontSize = 17.sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(28.dp))
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ideas.chunked(2).forEachIndexed { r, row ->
+            shownIdeas().chunked(2).forEachIndexed { r, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEachIndexed { c, idea ->
                         Column(Modifier.weight(1f).heightIn(min = 118.dp).rise(2 + r * 2 + c).frosted(p).press({ ask(idea.prompt) }).padding(14.dp)) {

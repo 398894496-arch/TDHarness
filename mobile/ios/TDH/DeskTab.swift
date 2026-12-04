@@ -54,6 +54,14 @@ final class DeskModel: ObservableObject {
         return try await p.link.getJSON(path, token: p.gwToken, timeout: timeout)
     }
 
+    private func loadIdeas() async {
+        guard let (code, j) = try? await post("/company/ext/chat/ideas", [:], timeout: 15), code == 200,
+              let list = j["ideas"] as? [[String: Any]] else { return }
+        let got = list.map { d in Dictionary(uniqueKeysWithValues: ["icon", "tint", "title", "detail", "prompt"].map { ($0, d[$0] as? String ?? "") }) }
+        ideas = got
+        prefs.set(got, "ideas")
+    }
+
     private func post(_ path: String, _ body: [String: Any], timeout: TimeInterval) async throws -> (Int, [String: Any]) {
         guard let p = who else { throw NetError.offline }
         return try await p.link.postJSON(path, body, token: p.gwToken, timeout: timeout)
@@ -78,6 +86,9 @@ final class DeskModel: ObservableObject {
     /// company-phone-notices-v1: the AI page in front (set by the tab bar); conversations answered while it was not,
     /// or while another one was open there (a dot on the AI tab and in History); the latest of them, for the banner.
     var aiVisible = false { didSet { if aiVisible { answered.remove(current) } } }
+    /// company-phone-ideas-v1: this company's four ideas for a new conversation (its server's phone-ideas.json), kept
+    /// under its names so the page has them at once next time; empty: the app's own four.
+    @Published var ideas: [[String: String]] = []
     @Published var answered: Set<String> = []
     @Published var finished: Banner?
     @Published var current = "" { didSet { settleWelcome() } }
@@ -148,6 +159,8 @@ final class DeskModel: ObservableObject {
         failed = ""
         lastError = ""
         who = p
+        if let saved = prefs.object("ideas") as? [[String: String]] { ideas = saved }
+        Task { await loadIdeas() }
         coordinator.onFail = { [weak self] why in Task { @MainActor in self?.problem(why) } }
         DeskRelay.shared.onError = { [weak self] why in Task { @MainActor in self?.problem(why) } }
         do {
@@ -797,7 +810,7 @@ struct DeskTab: View {
                     .overlay {
                         // A new conversation: a greeting, what it can do, and a few things to tap.
                         // Always there, seen or not (desk.welcome): nothing is put in or taken out, so nothing flashes.
-                        AIWelcome(name: chat.people[chat.me]?.name ?? "") { text in
+                        AIWelcome(name: chat.people[chat.me]?.name ?? "", custom: desk.ideas) { text in
                             Task { if !(await desk.send(text)) { desk.say("没发出去，稍后再试") } }
                         }
                         .opacity(desk.welcome ? 1 : 0)
@@ -881,7 +894,30 @@ struct DeskTab: View {
 /// and four things people here ask for, each sent as it is when tapped.
 struct AIWelcome: View {
     let name: String
+    /// company-phone-ideas-v1: the company's own four, when its server gives them.
+    var custom: [[String: String]] = []
     let ask: (String) -> Void
+
+    private static func tint(_ name: String) -> Color {
+        switch name {
+        case "red": return .red
+        case "green": return .green
+        case "purple": return .purple
+        case "orange": return .orange
+        case "pink": return .pink
+        case "teal": return .teal
+        default: return .blue
+        }
+    }
+
+    private var shown: [Idea] {
+        let mine = custom.compactMap { d -> Idea? in
+            guard let t = d["title"], !t.isEmpty, let p = d["prompt"], !p.isEmpty else { return nil }
+            let icon = (d["icon"] ?? "").isEmpty || UIImage(systemName: d["icon"] ?? "") == nil ? "sparkles" : d["icon"]!
+            return Idea(icon: icon, tint: Self.tint(d["tint"] ?? ""), title: t, detail: d["detail"] ?? "", prompt: p)
+        }
+        return mine.isEmpty ? Self.ideas : Array(mine.prefix(4))
+    }
 
     private struct Idea: Identifiable {
         // The card's own name, not a new number each time (the user, 2026-11-26: 「那4个卡片…一直反复跳动」「新窗口闪烁」):
@@ -929,7 +965,7 @@ struct AIWelcome: View {
             }
             .padding(.horizontal, 24)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(Array(Self.ideas.enumerated()), id: \.element.id) { i, idea in
+                ForEach(Array(shown.enumerated()), id: \.element.id) { i, idea in
                     Button { ask(idea.prompt) } label: {
                         VStack(alignment: .leading, spacing: 10) {
                             Image(systemName: idea.icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(idea.tint)

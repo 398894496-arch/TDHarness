@@ -53,6 +53,9 @@ object Desk {
     var chatWeb: WebView? = null
         private set
 
+    /** company-phone-ideas-v1: this company's four ideas for a new conversation (its server's phone-ideas.json); empty:
+     *  the app's own four. */
+    var ideas by mutableStateOf<List<Map<String, String>>>(emptyList())
     var state by mutableStateOf(DeskState.Idle)
     var failed by mutableStateOf("")
     var sessions by mutableStateOf<List<Sess>>(emptyList())
@@ -259,6 +262,14 @@ object Desk {
     fun open(p: Person) {
         if (state == DeskState.Opening) return
         who = p
+        scope.launch {
+            val r = runCatching { p.link.call("POST", "/company/ext/chat/ideas", JSONObject(), token = p.token, timeoutMs = 15000) }.getOrNull()
+            val arr = r?.takeIf { it.code == 200 }?.json?.optJSONArray("ideas") ?: return@launch
+            ideas = (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                listOf("icon", "tint", "title", "detail", "prompt").associateWith { k -> o.optString(k) }
+            }
+        }
         state = DeskState.Opening
         failed = ""
         scope.launch {

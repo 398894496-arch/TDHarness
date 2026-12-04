@@ -4,6 +4,11 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.2
+
+**手机 AI 首页的四张卡片按公司来**
+- 用户：「一通达这个界面可以 但是婚庆公司是不是不应该是这几个选项卡」。原来四张卡片（整理邮件、做报价单、查车间产量、回复客户）写死在 App 里。现在 App 按当前公司向服务器要 `/company/ext/chat/ideas`（`runtime\phone-ideas.json`，最多 4 张：icon、tint、title、detail、prompt），有就用公司自己的，没有就用 App 原来的四张（`company-phone-ideas-v1`，iPhone 和安卓）。BIGDAY 配成：看档期、做报价单、出设计意向、找往期案例。
+
 ## 2026.12.04.1
 
 **手机 App 说明会前修整；没在电脑上登录过的人，手机 AI 也能直接用**
