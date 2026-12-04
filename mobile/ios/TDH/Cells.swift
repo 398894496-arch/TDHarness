@@ -601,12 +601,25 @@ final class CellBook {
         save()
     }
 
+    /// company-legacy-name-v1 (the user, 2026-12-04: 「为什么列表里一个是TDH 一个是BIGDAY 不应该是…一通达吗」): the cell carried
+    /// over from the one-company app keeps the name the installer's Site.json gives now (an earlier one said only "TDH").
+    func renameBundled(_ siteJSON: Data?) {
+        guard let d = siteJSON, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let host = j["host"] as? String, let ca = j["ca"] as? String, !CellID.fingerprint(ca).isEmpty else { return }
+        let name = BindRules.name(j["name"] as? String ?? "")
+        let id = CellID.make(host: host, caFingerprint: CellID.fingerprint(ca))
+        guard !name.isEmpty, let i = state.cells.firstIndex(where: { $0.id == id && $0.legacy == true && $0.name != name }) else { return }
+        state.cells[i].name = name
+        save()
+    }
+
     /// The one-company app's own company (its Site.json) becomes the first cell, once, when this phone used that app
     /// (its sign-in or device id in the Keychain, or its saved state): the remembered sign-in, the device id and the
     /// saved state move to that cell's names, so nobody is signed out by the upgrade. A phone that never used it
     /// (a fresh install of the shared app) gets no cell from the installer: it binds its own company by its code.
     @discardableResult
     func adoptBundled(_ siteJSON: Data?, secrets: SecretStore, prefs: KeyValueStore) -> CompanySite? {
+        renameBundled(siteJSON)
         guard state.bundled.isEmpty else { return nil }
         guard let d = siteJSON, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
               let host = j["host"] as? String, !host.isEmpty, let ca = j["ca"] as? String,
