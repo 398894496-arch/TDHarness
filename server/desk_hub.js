@@ -1071,7 +1071,8 @@ async function warmAll(why) {
   let users = [];
   try { users = JSON.parse(fs.readFileSync(path.join(runtimeDir(), "desk-hub-users.json"), "utf8")); } catch {}
   if (!Array.isArray(users)) return;
-  for (const login of users) await warmOne(login);
+  // company-desk-hub-all-v1: "*" (everyone switched) is not a login: only the names in the list are started early.
+  for (const login of users) if (login !== "*") await warmOne(login);
   log("WARM_ALL", why, users.length);
 }
 function warmTick() {

@@ -4,6 +4,13 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.1
+
+**手机 App 说明会前修整；没在电脑上登录过的人，手机 AI 也能直接用**
+- 用户：「如果电脑端没有登陆过的话 就提示没有工作台 好像无法使用AI这个你要修好」。服务器上的工作台只给 `runtime\desk-hub-users.json` 里的人开，名单原来要在电脑上登录过才加。现在名单里写 `"*"` 就是花名册里在职的人都开（`company-desk-hub-all-v1`，people-api `server_desk_on`）；早上预热只启动名单里写了名字的人。BIGDAY 已写成 `["*", "tdh", "bobi"]`。
+- 手机 App（TestFlight 内部测试，iPhone 2026120402–06，安卓 2026120402）：登录页一眼看到「不是这家公司？扫码添加」，扫码在「添加公司」页里开相机，按钮看得清（`company-login-scan-first-v1`）；验证码一分钟内已发过就直接进输入页（`company-sms-already-sent-v1`）；从单公司版升级来的那一格用安装包里的名字「壹通达」（`company-legacy-name-v1`）；Chat、History、Docs 空的时候也铺满整页，显示「还没有聊天」等（`company-phone-empty-fill-v1`）。
+- 手机版只发 TestFlight 内部测试，不送外部审核（用户 2026-12-04）。
+
 ## 2026.12.03.9
 
 **手机 App 一个装好就能绑几家公司，登录绝不串（扫码绑定）**：合进 BIGDAY（`feat/mobile-multi-company` 912aef7，原定 2026.12.02.7），给 12-05 说明会用。

@@ -932,7 +932,9 @@ def server_desk_on(login: str) -> bool:
         on = json.loads((ROOT / "runtime" / "desk-hub-users.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return isinstance(on, list) and login in on
+    # company-desk-hub-all-v1 (the user, 2026-12-04: 「如果电脑端没有登陆过的话 就提示没有工作台 好像无法使用AI这个你要修好」):
+    # "*" in the list switches every active person in the roster, so a phone works before any computer has signed in.
+    return isinstance(on, list) and (login in on or "*" in on)
 
 
 def _sms_test_sender():
