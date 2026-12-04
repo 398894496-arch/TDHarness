@@ -61,10 +61,11 @@ extension View {
     /// company-phone-clear-glass-v1 (the user, 2026-12-04: 「说话的那个胶囊要是透明毛玻璃 不要灰色底很丑」): frosted and see-through,
     /// no grey fill — the blur of what is under it, a thin bright edge, a soft shadow.
     func seeThrough<S: InsettableShape>(_ shape: S) -> some View {
-        self.background(.ultraThinMaterial.opacity(0.55), in: shape)
-            .background(Color.white.opacity(0.03), in: shape)
-            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.7))
-            .shadow(color: Color.black.opacity(0.12), radius: 12, y: 5)
+        // The material's own fill is grey at night (the user: 「还是灰色底啊」): only a trace of it for the blur, the rest
+        // is the page itself under a thin bright edge.
+        self.background(.ultraThinMaterial.opacity(0.18), in: shape)
+            .background(Color.white.opacity(0.025), in: shape)
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8))
     }
 
     /// A pane of content (cards, bubbles, lists): frosted, a bright edge on top fading down, a soft shadow.
