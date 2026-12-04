@@ -14,7 +14,12 @@ schedule_api.py, library_api.py) and checks:
      neither has wedding-flow (its trade is in its name and its steps, not in a customer's words);
   4. each skill's description fits the catalog (the model sees the description only, 500 characters at most: its
      kernel's catalogDescriptionMaxLength) and a function skill's says when to use it (用户说 … 时先读这个);
-  5. the map (company-map) names every function skill, and each function skill says what to do where the pack is off.
+  5. the map (company-map) names every function skill, and each function skill says what to do where the pack is off;
+  6. the chain (company-ext-chain-v1; the user, 2026-12-04: 「一定一定特别注意链路的健康」, after an assistant that called
+     company_ext went on to glob the share for the same thing, was refused and retried): every function skill says the
+     data comes from its routes only, never from a search of the share, and what to say for each kind of refusal; the
+     same is in the agent's standing instructions (EXT_CHAIN_PROMPT) and in the glob refusal; no two skills that load
+     claim the same words in whenToUse.
 
 Prints SKILLS_MAP_PROVE_OK=1.
 """
@@ -160,6 +165,35 @@ def main() -> None:
     heads = [flow.find("\n### " + h) for h in ("1. 见客复盘", "2. 客资", "3. 签单", "4. 筹备时间表", "5. 设计意向", "6. 出图和报价", "7. 定稿",
                                                 "8. 婚前会议和当日流程表", "9. 布置")]
     check(all(i > 0 for i in heads) and heads == sorted(heads), "wedding-flow: the nine steps in their order")
+    # 6. the chain
+    for name in FUNCTION_SKILLS:
+        s = skill(name)
+        check("## 链路：每次都照这个走" in s and "不要用 glob、grep、read、ls" in s and "不是盘里的文件" in s,
+              "%s does not say: the routes only, never a search of the share" % name)
+        check("## 出错时怎么说" in s and all(w in s for w in ("403", "这个站点没有开", "is the pack installed", "没有这个功能", "502", "停下", "同一个调用不要重复第二次")),
+              "%s does not say what to tell the person for each refusal" % name)
+    for name in ("company-map", "wedding-flow"):
+        check("不要用 glob、grep、read、ls" in skill(name) and "ok: false" in skill(name), "%s: the chain" % name)
+    idx = (ROOT / "desk" / "plugins" / "company-shell" / "lib" / "index.js").read_text(encoding="utf-8")
+    m = re.search(r'export const EXT_CHAIN_PROMPT = (.*?);\n', idx, re.S)
+    check(m and all(w in m.group(1) for w in ("company_ext", "skill 工具", "不要猜 pack 和 route", "glob、grep、read、ls", "SKILL.md", "只有管理员能",
+                                              "这个站点没有开", "is the pack installed", "没有这个功能", "同一个调用不要重复第二次")),
+          "index.js: EXT_CHAIN_PROMPT says the chain")
+    check('name: "company-ext-chain"' in idx and "\taddExtChainSection(ctx);" in idx, "index.js: the chain is one of the agent's standing sections")
+    g = re.search(r'export const SHARE_GLOB_REFUSAL =(.*?);\n', idx, re.S)
+    check(g and "用 company_ext 按技能写的路由取" in g.group(1) and "skill 工具按名字直接加载" in g.group(1), "index.js: the glob refusal sends the agent to the skill and its routes")
+    retired = set(re.findall(r'"(company-[a-z]+)"', re.search(r"export const HANDBOOK_SKILLS = new Set\(\[(.*?)\]\)", idx, re.S).group(1)))
+    check(len(retired) == 9, "index.js: nine handbook skills")
+    words: dict = {}
+    for d in sorted(SKILLS.iterdir()):
+        if not (d / "SKILL.md").is_file() or d.name in retired:
+            continue
+        for w in re.split(r"[,，]", front(skill(d.name)).get("whenToUse", "")):
+            w = w.strip().rstrip(".")
+            if w:
+                words.setdefault(w, []).append(d.name)
+    twice = {w: ns for w, ns in words.items() if len(ns) > 1}
+    check(not twice, "whenToUse: the same words in two skills: %s" % twice)
     print("SKILLS_MAP_CHECKS=%d" % checks)
     print("SKILLS_MAP_PROVE_OK=1")
 
