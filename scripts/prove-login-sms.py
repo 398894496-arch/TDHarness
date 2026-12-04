@@ -68,6 +68,7 @@ def main() -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from urllib.parse import parse_qs
     got = []
+    answers = []  # set to make the next answers say something else
 
     class Sms(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -75,7 +76,7 @@ def main() -> None:
 
         def do_POST(self):
             got.append((self.path, parse_qs(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode())))
-            body = json.dumps({"Code": "OK" if len(got) == 1 else "isv.BUSINESS_LIMIT_CONTROL"}).encode()
+            body = json.dumps({"Code": answers.pop(0) if answers else ("OK" if len(got) == 1 else "isv.BUSINESS_LIMIT_CONTROL")}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -106,6 +107,15 @@ def main() -> None:
     got.clear()
     ls.send_aliyun(dict(ls.sms_config(tmp_rt), host="http://127.0.0.1:%d/" % srv.server_port), "13800138000", "654321")
     check(got[0][1].get("SchemeName") == ["BIGDAY"], "company-sms-scheme-v1: scheme_name goes out as SchemeName, so the bill splits by company")
+    sc = dict(ls.sms_config(tmp_rt), host="http://127.0.0.1:%d/" % srv.server_port)
+    got.clear()
+    answers[:] = ["INVALID_PARAMETERS", "OK"]
+    check(ls.send_aliyun(sc, "13800138000", "654321") and len(got) == 2 and got[0][1].get("SchemeName") == ["BIGDAY"] and "SchemeName" not in got[1][1],
+          "company-sms-scheme-v1: the scheme refused, sent once more under the default scheme")
+    got.clear()
+    answers[:] = ["FREQUENCY_FAIL", "OK"]
+    check(not ls.send_aliyun(sc, "13800138000", "654321") and len(got) == 1, "a refusal about the number is not sent again")
+    answers.clear()
     srv.shutdown()
 
     root = Path(tempfile.mkdtemp(prefix="tdh-login-sms-"))

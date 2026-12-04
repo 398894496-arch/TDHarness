@@ -74,7 +74,7 @@ def prove_webrtc():
     out = ts.webrtc(WEBRTC, ts.ICE_DEFAULT)
     block = out.split('"webrtc": {', 1)[1].split("\n\t}", 1)[0]
     check('"enabled": true' in block and '"ice_servers_file": ""' in block, "webrtc: on, no ICE servers file")
-    check('"ice_servers": [{"urls": ["stun:stun.miwifi.com:3478"]}],' in block and "turn.example.com" not in block and "stun.example.com" not in block,
+    check('"ice_servers": [{"urls": ["stun:stun.chat.bilibili.com:3478", "stun:stun.miwifi.com:3478"]}],' in block and "turn.example.com" not in block and "stun.example.com" not in block,
           "webrtc: the default STUN server only")
     check('"call_establishment_timeout": 30' in block and out.split("// Cluster-mode configuration.", 1)[1] == WEBRTC.split("// Cluster-mode configuration.", 1)[1],
           "webrtc: the rest as it was (the cluster's own \"enabled\" untouched)")

@@ -114,7 +114,25 @@ def signed_query(params: dict, secret: str, method: str = "GET") -> str:
     return "Signature=%s&%s" % (_pct(sig), canon)
 
 
+# A refusal that is about the number, not the request: sending again without the scheme would not help.
+NUMBER_REFUSALS = ("MOBILE_NUMBER_ILLEGAL", "BUSINESS_LIMIT_CONTROL", "FREQUENCY_FAIL", "isv.MOBILE_NUMBER_ILLEGAL", "isv.BUSINESS_LIMIT_CONTROL")
+
+
 def send_aliyun(conf: dict, phone: str, code: str, timeout: float = 15) -> bool:
+    got = _send_once(conf, phone, code, timeout)
+    if got == "OK":
+        return True
+    # company-sms-scheme-v1: Alibaba Cloud does not say whether a 方案 must exist before it is named. If a send under
+    # the company's scheme is refused for anything but the number, send once more under the default scheme: a sign-in
+    # code matters more than which line of the bill it lands on.
+    if conf.get("scheme_name") and conf.get("provider") != "dysms" and got and got not in NUMBER_REFUSALS:
+        sys.stderr.write("login-sms scheme %s refused (%s); sent under the default scheme\n" % (conf["scheme_name"], got[:60]))
+        return _send_once(dict(conf, scheme_name=""), phone, code, timeout) == "OK"
+    return False
+
+
+def _send_once(conf: dict, phone: str, code: str, timeout: float) -> str:
+    """Alibaba Cloud's answer Code ("OK" when sent), or "" when there was no answer to read."""
     params = {
         "AccessKeyId": conf["key_id"], "Format": "JSON", "RegionId": "cn-hangzhou", "SignName": conf["sign_name"],
         "SignatureMethod": "HMAC-SHA1", "SignatureNonce": uuid.uuid4().hex, "SignatureVersion": "1.0",
@@ -143,12 +161,12 @@ def send_aliyun(conf: dict, phone: str, code: str, timeout: float = 15) -> bool:
         except ValueError:
             out = {}
         sys.stderr.write("login-sms send %s %s\n" % (e.code, str(out.get("Code") or "")[:60]))
-        return False
+        return str(out.get("Code") or "")
     except Exception:  # noqa: BLE001 - not sent; the caller says so without the reason
-        return False
+        return ""
     if str(out.get("Code") or "") != "OK":
         sys.stderr.write("login-sms send refused %s\n" % str(out.get("Code") or "")[:60])
-    return str(out.get("Code") or "") == "OK"
+    return str(out.get("Code") or "")
 
 
 # -- codes -------------------------------------------------------------------------------------------------------

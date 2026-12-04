@@ -72,7 +72,7 @@ const rt = path.join(root, "runtime");
 const company = path.join(root, "company");
 fs.mkdirSync(path.join(rt, "caddy"), { recursive: true });
 fs.mkdirSync(company);
-const PEOPLE = [["boss", "admin", "老板"], ["amy", "employee", "阿美"], ["bob", "employee", "阿博"], ["cat", "employee", "小猫"]];
+const PEOPLE = [["boss", "admin", "老板"], ["amy", "employee", "阿美"], ["bob", "employee", "阿博"], ["cat", "employee", "小猫"], ["vic", "employee", "访客"]];
 fs.writeFileSync(path.join(rt, "roster.json"), JSON.stringify({ owner: "t", depts: [{ id: "company", name: "公司" }],
 	people: PEOPLE.map(([l, role, name]) => ({ login: l, role, dept: "company", status: "active", pid: "p-" + l, name, personal: path.join(company, "emp-" + l) })) }));
 fs.writeFileSync(path.join(rt, "caddy", "PASSWORDS.txt"), PEOPLE.map(([l]) => l + ":pw-" + l + "-123\n").join(""));
@@ -197,7 +197,28 @@ try {
 	// company-schedule-card-v2: the card is the whole page; nothing of the list is drawn under it, so nothing to scroll to.
 	assert.ok(amy.all(".cs-sc-row").length === 0 && !amy.w.document.querySelector(".cs-today") && amy.all(".cs-sk-scroll").length === 1
 		&& !amy.text().includes("订单进度") && !amy.text().includes("档期日历"), "an opened card: the list is not drawn under it");
-	assert.ok(amy.all(".cs-sk-card").length === 5 && amy.text().includes("现在到") && amy.text().includes("进度") && amy.text().includes("改到…"), "the card: head, the step, 进度, 资料, 改动记录");
+	assert.ok(amy.all(".cs-sk-card").length === 7 && amy.text().includes("现在到") && amy.text().includes("进度") && amy.text().includes("改到…")
+		&& amy.text().includes("特殊备注") && amy.text().includes("婚礼筹备时间表") && !amy.text().includes("婚礼全天流程安排表"),
+		"the card: head, 特殊备注, the step, 进度, 筹备时间表, 资料, 改动记录 (the day's plan only from 婚前会议)");
+	// company-schedule-v2: a special note, then changed; who wrote it and who changed it on the card.
+	const setText = (p, el, v) => { Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, "value").set.call(el, v); el.dispatchEvent(new p.w.Event("input", { bubbles: true })); };
+	setText(amy, amy.w.document.querySelector(".cs-sk-nadd textarea"), "新娘对花粉过敏");
+	await amy.until(() => !amy.w.document.querySelector(".cs-sk-nadd button").disabled, "添加 on");
+	amy.click("添加", ".cs-sk-nadd button");
+	await amy.until(() => amy.all(".cs-sk-note").some((e) => e.textContent.includes("新娘对花粉过敏") && e.textContent.includes("阿美") && e.textContent.includes("写")), "amy's note, by amy");
+	amy.click("改", ".cs-sk-nmeta button");
+	await amy.until(() => amy.w.document.querySelector(".cs-sk-note textarea"), "changing it");
+	setText(amy, amy.w.document.querySelector(".cs-sk-note textarea"), "新娘对百合过敏");
+	await amy.until(() => !amy.w.document.querySelector(".cs-sk-note .cs-sk-btn.is-main").disabled, "保存 on");
+	amy.w.document.querySelector(".cs-sk-note .cs-sk-btn.is-main").click();
+	await amy.until(() => amy.all(".cs-sk-note").some((e) => e.textContent.includes("新娘对百合过敏") && e.textContent.includes("改过")), "changed: who changed it");
+	// 筹备时间表: counted back from the day; an item ticked with who.
+	amy.click("展开", ".cs-sk-prep .cs-sk-link");
+	await amy.until(() => amy.all(".cs-sk-psec").length === 11, "the table's sections");
+	amy.all(".cs-sk-pitem input")[0].click();
+	await amy.until(() => /（\d+\/\d+ 阿美）/.test(amy.w.document.querySelector(".cs-sk-pitem").textContent), "ticked, with who");
+	assert.ok(amy.all(".cs-sk-psec .cs-sk-ptitle span").some((e) => /\d+\/\d+–\d+\/\d+/.test(e.textContent)), "each section with its days");
+	console.log("ok   特殊备注 written and changed (who wrote, who changed); 筹备时间表 counted back, ticked with who");
 	amy.all('[aria-label="打开文件夹"]')[0].click();
 	await amy.until(() => amy.seen.some((x) => x.u === "/_tdh/reveal" && /\/_schedule\/.+测试甲&测试乙$/.test(x.body.path)), "打开文件夹 asks the relay for the booking's folder");
 	amy.click("做完了，进入「确认方向」");
@@ -285,6 +306,79 @@ try {
 	assert.ok(row2.length && row2.every((e) => !e.querySelector(".cs-sc-pill.is-rush")), "W2 no longer 加急");
 	assert.ok(!bob.all(".cs-sc-row").some((e) => e.textContent.includes(W2) && e.textContent.includes("出图&报价")), "its passed steps are not due any more");
 	console.log("ok   改到某一步: bob put W2 at 布置 in one go; 加急 and its passed steps are gone");
+	// 当日流程表: from 婚前会议 on (W2 is at 布置 now); the contacts filled from the booking; a time changed and kept.
+	bob.click(W2, ".cs-sc-row");
+	await bob.until(() => bob.text().includes("婚礼全天流程安排表"), "the day's plan on W2's card");
+	bob.click("展开", ".cs-sk-day .cs-sk-link");
+	await bob.until(() => bob.all(".cs-sk-dtab").length === 3 && bob.all(".cs-sk-drow").length > 10, "its timelines");
+	assert.ok(bob.w.document.querySelector(".cs-sk-dcontacts").textContent.includes("测试丙") && bob.w.document.querySelector(".cs-sk-dcontacts").textContent.includes("草坪"),
+		"the contacts filled from the booking");
+	bob.click("具体仪式流程", ".cs-sk-dtab");
+	await bob.until(() => bob.all(".cs-sk-drow").some((e) => e.textContent.includes("交换戒指")), "the ceremony tab");
+	bob.click("编辑", ".cs-sk-day .cs-sk-btn");
+	await bob.until(() => bob.all(".cs-sk-drow.is-edit").length > 5, "editing");
+	const t0in = bob.w.document.querySelector(".cs-sk-drow.is-edit input");
+	Object.getOwnPropertyDescriptor(bob.w.HTMLInputElement.prototype, "value").set.call(t0in, "15:00-15:20");
+	t0in.dispatchEvent(new bob.w.Event("input", { bubbles: true }));
+	await bob.until(() => bob.w.document.querySelector(".cs-sk-drow.is-edit input").value === "15:00-15:20", "the new time typed");
+	bob.click("保存", ".cs-sk-day .cs-sk-btn");
+	await bob.until(() => bob.text().includes("改过 · 阿博") && bob.all(".cs-sk-dtime b").some((e) => e.textContent === "15:00-15:20"), "saved: changed by bob");
+	bob.click("返回", ".cs-sk-back");
+	await bob.until(() => !bob.text().includes("改动记录"), "the card closes");
+	console.log("ok   当日流程表 from 婚前会议: filled from the booking, a time changed and kept on it");
+
+	// 总表: the whole window, the site's columns and header tones; the admin sees every booking under way; a row opens it.
+	boss.click("总表", ".cs-sc-btn");
+	await boss.until(() => boss.w.document.querySelector(".cs-st tbody tr"), "the admin's 总表");
+	const ths = Array.from(boss.w.document.querySelectorAll(".cs-st th")).map((e) => e.textContent);
+	assert.deepEqual(ths.slice(0, 10), ["日期", "新娘", "新郎", "人数", "场地", "风格", "收款状况", "设计方向", "设计方案", "状态"], "总表's columns as the team's sheet");
+	assert.ok(boss.w.document.querySelector(".cs-st th.is-grey").textContent === "收款状况" && boss.all(".cs-st th.is-blue").length >= 4, "the grey and blue headers");
+	assert.ok(boss.w.document.body.textContent.includes(W1) || boss.w.document.querySelector(".cs-st tbody").textContent.includes("测试甲"), "a row per booking");
+	assert.ok(boss.all(".cs-st td.is-gap").length > 0, "what is not yet arranged shows");
+	Array.from(boss.w.document.querySelectorAll(".cs-st tbody tr")).find((tr) => tr.textContent.includes("测试丙")).click();
+	await boss.until(() => !boss.w.document.querySelector(".cs-st") && boss.text().includes("改动记录") && boss.text().includes(W2), "a row opens its booking");
+	boss.click("返回", ".cs-sk-back");
+	await boss.until(() => boss.text().includes("每人工作计划"), "back");
+	await bob.until(() => bob.all(".cs-sc-btn").some((e) => e.textContent === "总表"), "bob has 总表");
+	bob.click("总表", ".cs-sc-btn");
+	await bob.until(() => bob.w.document.querySelector(".cs-st tbody tr"), "bob's 总表");
+	const bobRows = Array.from(bob.w.document.querySelectorAll(".cs-st tbody tr")).map((tr) => tr.textContent);
+	assert.ok(bobRows.length === 2 && bobRows.some((t) => t.includes("测试甲")) && bobRows.some((t) => t.includes("测试丙")), "bob's 总表: his two bookings only");
+	bob.click("关闭", ".cs-st-close");
+	await bob.until(() => !bob.w.document.querySelector(".cs-st"), "closed");
+	await amy.until(() => !amy.all(".cs-sc-btn").some((e) => e.textContent === "总表"), "amy (on none now) has no 总表");
+	console.log("ok   总表: the whole window, the team's columns and header tones, gaps shown; a row opens its booking; each sees their own");
+	// 每人工作计划 (the admin): who has how many in hand; open one to see their steps and bookings.
+	assert.ok(!bob.text().includes("每人工作计划"), "not for an employee");
+	const bobPlan = boss.all(".cs-sp-p .cs-sc-row").find((e) => e.textContent.includes("阿博"));
+	assert.ok(bobPlan && bobPlan.textContent.includes("在手 2 场"), "bob: 2 in hand");
+	bobPlan.click();
+	await boss.until(() => boss.all(".cs-sp-detail .cs-sp-line").some((e) => e.textContent.includes("测试甲")), "bob's bookings");
+	console.log("ok   每人工作计划 for the admin: how many each has in hand, their steps and bookings");
+	// 新建一场 with its people (one per role, 搭建 and 音响 among them) and a note.
+	boss.click("＋ 新建", ".cs-sc-btn");
+	await boss.until(() => boss.all(".cs-sc-newteam select").length >= 7, "the new booking's people");
+	const form = boss.w.document.querySelector(".cs-sc-sheet");
+	const ins = form.querySelectorAll(".cs-sc-kv input");
+	const setIn = (el, v) => { Object.getOwnPropertyDescriptor(boss.w.HTMLInputElement.prototype, "value").set.call(el, v); el.dispatchEvent(new boss.w.Event("input", { bubbles: true })); };
+	setIn(ins[0], day(60));
+	setIn(ins[1], "测试新");
+	const pick = (label, login) => { const sel = form.querySelector('select[aria-label="' + label + '"]'); Object.getOwnPropertyDescriptor(boss.w.HTMLSelectElement.prototype, "value").set.call(sel, login); sel.dispatchEvent(new boss.w.Event("change", { bubbles: true })); };
+	pick("搭建", "cat");
+	pick("音响", "bob");
+	setText(boss, form.querySelector(".cs-sc-newnote"), "要两个签到台");
+	await boss.until(() => form.querySelector('select[aria-label="音响"]').value === "bob" && !Array.from(form.querySelectorAll(".cs-sc-btn")).find((e) => e.textContent === "建卡").disabled, "filled");
+	boss.click("建卡", ".cs-sc-sheet .cs-sc-btn");
+	await boss.until(() => boss.all(".cs-sk-who").some((e) => e.textContent.includes("小猫") && e.textContent.includes("搭建")) && boss.all(".cs-sk-who").some((e) => e.textContent.includes("阿博") && e.textContent.includes("音响"))
+		&& boss.text().includes("要两个签到台"), "the new booking: its people and its note");
+	boss.click("返回", ".cs-sk-back");
+	console.log("ok   新建一场 with its people (搭建, 音响) and a note");
+	// A visitor (an employee on no booking): nothing of the bookings at all.
+	const vic = page("vic");
+	await vic.until(() => vic.text().includes("今天要做的"), "the visitor's page");
+	assert.ok(!vic.text().includes("测试") && vic.all(".cs-sc-row").length === 0 && !vic.all(".cs-sc-btn").some((e) => e.textContent === "总表") && !vic.text().includes("每人工作计划"),
+		"the visitor: no booking, no 总表, no one's plan");
+	console.log("ok   a visitor on no booking sees nothing of them");
 
 	// No names yet: the place stands in, with a link straight to filling them in.
 	const imp = await api1("boss", "import", { csv: "日期,新娘,新郎,场地,策划,顾问\n" + day(30) + ",,,峰景,小猫,小猫\n" });

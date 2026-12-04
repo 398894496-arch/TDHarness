@@ -49,6 +49,7 @@ import phone_seen  # noqa: E402
 import schedule_api  # noqa: E402
 import workbench_api  # noqa: E402
 import workbench_erp  # noqa: E402
+import meet_api  # noqa: E402
 import phone_bind  # noqa: E402
 
 ROOT = Path(os.environ.get("TDH_ROOT") or r"D:\dsh")
@@ -2076,6 +2077,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/company/ext/workbench/img/"):
             self._workbench_img(path[len("/company/ext/workbench/img/"):].strip("/"))
             return
+        if path.startswith("/share/case/"):
+            self._case_share(path[len("/share/case/"):])
+            return
         if path in ("/company/login/phone-bind", "/company/login/phone-bind.svg"):
             self._phone_bind(path.endswith(".svg"))
             return
@@ -2123,6 +2127,35 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _case_share(self, rest: str) -> None:
+        """company-meet-v1 (server/meet_api.py): a guest's page of one case, and its pictures, by the link's token. No
+        sign-in: the token is the key; an unknown, stopped or expired one is 404 like a made-up one."""
+        runtime = TOKEN_STORE.parent
+        tok, _, sub = rest.partition("/")
+        erp = workbench_erp.service_erp(runtime)
+        if not sub:
+            st, ctype, data = meet_api.share_page(runtime, ROOT / "company", erp, tok)
+            cache = "no-store"
+        elif sub.startswith("img/"):
+            size = (parse_qs(urlparse(self.path).query).get("s") or ["t"])[0]
+            st, ctype, data = meet_api.share_img(runtime, ROOT / "company", erp, tok, sub[4:], size)
+            cache = "private, max-age=3600"
+        else:
+            st, ctype, data = 404, "text/plain", b""
+        if st != 200:
+            ctype, cache = ("text/html; charset=utf-8" if ctype.startswith("text/html") else "text/plain"), "no-store"
+        self.send_response(st)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Robots-Tag", "noindex")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def _library_img(self, item_id: str) -> None:
         """company-library-v1: one 素材库 picture (s=t small, f the cleaned full one, o as it came in) for a signed-in person."""

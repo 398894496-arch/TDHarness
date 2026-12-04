@@ -2364,6 +2364,12 @@ ROUTES = {
 }
 
 
+def _more_routes() -> dict:
+    """company-meet-v1: 见客 and 案例分享 (server/meet_api.py), the same door and the same person."""
+    import meet_api
+    return meet_api.ROUTES
+
+
 def handle(route: str, payload: dict, row: dict, people: dict, runtime: Path, company: Path | str | None = None,
            erp=None, now: datetime | None = None) -> tuple:
     """(status, body, ctx). erp: the pack's ERPNext (workbench_erp.service_erp), None when not set up. ctx["folders_changed"]:
@@ -2375,7 +2381,7 @@ def handle(route: str, payload: dict, row: dict, people: dict, runtime: Path, co
         return 404, {"ok": False, "error": "这个站点没有开工作台（runtime/workbench.json）。", "code": "workbench-off"}, ctx
     ctx["cfg"] = cfg
     ctx["scfg"] = schedule_api.load_config(runtime)
-    fn = ROUTES.get(str(route or "").strip("/"))
+    fn = ROUTES.get(str(route or "").strip("/")) or _more_routes().get(str(route or "").strip("/"))
     if fn is None:
         return 404, {"ok": False, "error": "没有这个功能：%s" % str(route)[:40]}, ctx
     p = payload if isinstance(payload, dict) else {}
