@@ -418,6 +418,7 @@ window.__ModuleLoader__.load({
 			"body[data-ds-dark-theme] .cs-sk-btn.is-main, body[data-ds-dark-theme] .cs-st-close, body[data-ds-dark-theme] .tl-btn.main, html body[data-ds-dark-theme] .tm-btn.is-main,",
 			"body[data-ds-dark-theme] .tl-btn.main:hover, html body[data-ds-dark-theme] .tm-btn.is-main:hover:not(:disabled) { background: #4073f2; color: #fff; border-color: transparent; }",
 			"body[data-ds-dark-theme] .wb-root { --brand: #4073f2; --brand-ink: #fff; }",
+			"body[data-ds-dark-theme] .wb-root input[type=checkbox], body[data-ds-dark-theme] .wb-root input[type=radio], body[data-ds-dark-theme] .tl-root input[type=checkbox] { color-scheme: dark; }",
 			"body[data-ds-dark-theme] { --look-page: #161618; --look-glass: rgba(40,40,44,.6); --look-glass-line: rgba(255,255,255,.08); --look-card: #232326;",
 			"  --look-ink: #f2f2f4; --look-ink2: #a1a1a8; --look-ink3: #6c6c72; --look-soft: rgba(255,255,255,.07); --look-thumb: rgba(255,255,255,.14);",
 			"  --look-sky: #1f3a5e; --look-mist: #223349; --look-peach: #4a3626; --look-accent: #79a6ff; --look-red: #ff6961; --look-green: #5fd38a; --look-orange: #ffb340;",
@@ -4443,7 +4444,7 @@ window.__ModuleLoader__.load({
 					.then(function (r) { return r.ok ? r.json() : null; }, function () { return null; })
 					.then(function (j) {
 						if (!j || !j.ok) { orig.call(window, u, target, features); return; }
-						if (!j.chrome) csToast("这台电脑还没有 Chrome，先用默认浏览器打开了；正在为你安装 Chrome，见「今天」");
+						if (!j.chrome) csToast("这台电脑还没有 Chrome，先用默认浏览器打开了；正在为你安装 Chrome，见" + schedTabName() + "");
 					});
 				return null;
 			};
@@ -4689,6 +4690,7 @@ window.__ModuleLoader__.load({
 			".cs-st { position: fixed; inset: 0; z-index: 2147482000; display: flex; flex-direction: column; background: var(--look-page); color: var(--look-ink); font-family: " + FONT + "; }",
 			".cs-st-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--look-soft); }",
 			".cs-st-bar b { font-size: 17px; } .cs-st-bar span { font-size: 13px; color: var(--look-ink2); } .cs-st-sp { flex: 1; }",
+			".cs-st-link { height: 32px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--look-ink2); font: 13px " + FONT + "; cursor: pointer; } .cs-st-link:hover { background: var(--look-soft); color: var(--look-ink); }",
 			".cs-st-close { height: 32px; padding: 0 16px; border-radius: 10px; border: 0; background: var(--look-ink); color: var(--look-card); font: 500 13.5px " + FONT + "; cursor: pointer; }",
 			".cs-st-wrap { flex: 1; min-height: 0; overflow: auto; padding: 0 20px 24px; }",
 			".cs-st-t { border-collapse: separate; border-spacing: 0; font-size: 13px; background: var(--look-card); }",
@@ -4799,6 +4801,9 @@ window.__ModuleLoader__.load({
 		// company-schedule-tab-v1 (the user, 2026-12-03: 今天 may be called by the site's own word): with 档期 on, the column's 今天 tab carries the
 		// site's own word (schedule.json "tab"); a site without 档期, or without the word, keeps 今天. It only listens: the
 		// asking every few seconds stays with 今天's page; the site's config is asked once if nothing has asked it yet.
+		// The right column's first page as this site calls it (「档期」 where the site names it so, else 「今天」), for the
+		// words elsewhere that send people there (company-skin-through-v1's review, 2026-12-04: they still said 「今天」).
+		function schedTabName() { return "「" + (sched.on && sched.cfg && sched.cfg.tab ? String(sched.cfg.tab) : "今天") + "」"; }
 		function SchedTabLabel() {
 			const hook = React.useState(0);
 			React.useEffect(function () {
@@ -5496,6 +5501,8 @@ window.__ModuleLoader__.load({
 					React.createElement("b", null, (j && j.title) || "总表"),
 					React.createElement("span", null, j ? (j.ok === false ? (j.error || "打不开") : rows.length + " 场进行中 · " + schedLongDay(j.day)) : "正在读…"),
 					React.createElement("span", { className: "cs-st-sp" }),
+					props.admin && props.sheet ? React.createElement("button", { type: "button", className: "cs-st-link", onClick: function () { props.sheet("import"); } }, "导入") : null,
+					props.admin && props.sheet ? React.createElement("button", { type: "button", className: "cs-st-link", onClick: function () { props.sheet("settings"); } }, "时限") : null,
 					React.createElement("button", { type: "button", className: "cs-st-close", onClick: props.close }, "关闭")),
 				React.createElement("div", { className: "cs-st-wrap" },
 					React.createElement("table", { className: "cs-st-t" },
@@ -5631,8 +5638,6 @@ window.__ModuleLoader__.load({
 				React.createElement("div", { className: "cs-sc-top" },
 					React.createElement("input", { className: "cs-sc-q", type: "search", placeholder: "找客户（名字、场地…）", value: qHook[0], onChange: function (e) { qHook[1](e.target.value); } }),
 					React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { sheetHook[1]("new"); } }, "＋ 新建"),
-					data.admin ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { sheetHook[1]("import"); } }, "导入") : null,
-					data.admin ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { sheetHook[1]("settings"); } }, "时限") : null,
 					data.admin || list.length ? React.createElement("button", { type: "button", className: "cs-sc-btn", onClick: function () { tableHook[1](true); } }, "总表") : null),
 				s.err ? React.createElement("p", { className: "cs-sc-err" }, s.err) : null,
 				React.createElement.apply(null, [React.Fragment, null].concat(body)),
@@ -5640,7 +5645,10 @@ window.__ModuleLoader__.load({
 				sheetHook[0] === "new" ? React.createElement(SchedForm, { cfg: cfg, close: function (id) { sheetHook[1](""); if (id) open(id); } }) : null,
 				sheetHook[0] === "import" ? React.createElement(SchedImport, { close: function () { sheetHook[1](""); } }) : null,
 				sheetHook[0] === "settings" ? React.createElement(SchedSettings, { close: function () { sheetHook[1](""); } }) : null,
-				tableHook[0] ? React.createElement(SchedTable, { close: function () { tableHook[1](false); }, open: function (id) { tableHook[1](false); open(id); } }) : null);
+				// company-schedule-bar-v1 (the user, 2026-12-04: 「导入和时限 都多余了 撤销 现在搜索框都看不清了」): the bar is the
+				// search, 新建 and 总表; an admin's 导入 and 时限 (used a few times a year) are in 总表's own bar.
+				tableHook[0] ? React.createElement(SchedTable, { close: function () { tableHook[1](false); }, open: function (id) { tableHook[1](false); open(id); },
+					admin: !!data.admin, sheet: function (what) { tableHook[1](false); sheetHook[1](what); } }) : null);
 		}
 		// 今天, the chat column's first page: what is due today or late, and what waits for my verdict.
 		function TodayPane() {
@@ -10898,8 +10906,16 @@ window.__ModuleLoader__.load({
 			"  background: transparent; color: var(--ink); font: 13px/1.5 " + FONT + "; container-type: inline-size; container-name: wbpane; position: relative; padding: 2px 2px 10px; gap: 10px; }",
 			/* the user (2026-12-03: 「背景色要求跟皮肤颜色统一！」): no white sheet; the wash shows through, the parts sit on the look's glass and cards */
 			".wb-glass { background: var(--look-glass); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }",
-			".wb-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; border-radius: 22px; background: var(--look-card); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow); }",
-			".wb-panel.is-home { background: transparent; border: 0; box-shadow: none; overflow: visible; }",
+			".wb-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; border-radius: 22px; background: var(--look-glass); border: 1px solid var(--look-glass-line); box-shadow: var(--look-shadow);",
+			"  -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }",
+			// company-skin-through-v1 (the user, 2026-12-04: 「无论是案例 erp还是素材库 都用皮肤颜色背景 不要再给我纯黑或者纯白背景了
+			// 看起来太割裂了」): the panel was the card's flat colour (white, or near black) between two columns of the skin;
+			// it is the look's glass now, as the left column is. A sheet over it is glass too, and what is under an open
+			// sheet is not drawn (so it does not show through); a header that stays while rows scroll blurs them.
+			".wb-panel:has(.wb-sheet) > * { visibility: hidden; } .wb-panel .wb-sheet { visibility: visible; } .wb-sheet:has(~ .wb-sheet) { visibility: hidden; }",
+			// where what is under it is not drawn, a sheet needs no glass of its own: it is the panel's
+			"@supports selector(:has(a)) { .wb-panel .wb-sheet { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; } }",
+			".wb-panel.is-home { background: transparent; border: 0; box-shadow: none; overflow: visible; -webkit-backdrop-filter: none; backdrop-filter: none; }",
 			".wb-panel.is-home > .wb-scroll { border-radius: 22px; }",
 			"body[data-ds-dark-theme] .wb-root { --red: #ff6961; --orange: #ffb340; --green: #5fd38a; --brand-ink: #1c1c1e; }",
 			".wb-root *, .wb-root *::before, .wb-root *::after { box-sizing: border-box; }",
@@ -10989,7 +11005,7 @@ window.__ModuleLoader__.load({
 			".wb-result { flex: none; padding: 7px 14px; color: var(--ink3); font-size: 12px; } .wb-result b { color: var(--ink); font-weight: 500; }",
 			".wb-tbl { flex: 1; min-height: 0; overflow: auto; padding: 0 8px; }",
 			".wb-tbl table { width: 100%; border-collapse: collapse; font-size: 12.5px; }",
-			".wb-tbl th { position: sticky; top: 0; z-index: 1; background: var(--base); font-weight: 500; color: var(--ink3); text-align: left; font-size: 11.5px; padding: 7px 5px; border-bottom: .5px solid var(--b1); white-space: nowrap; }",
+			".wb-tbl th { position: sticky; top: 0; z-index: 1; background: var(--look-soft); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); font-weight: 500; color: var(--ink3); text-align: left; font-size: 11.5px; padding: 7px 5px; border-bottom: .5px solid var(--b1); white-space: nowrap; }",
 			".wb-tbl td { padding: 7px 5px; border-bottom: .5px solid var(--b1); white-space: nowrap; vertical-align: middle; line-height: 1.35; }",
 			".wb-tbl tbody tr { cursor: pointer; } .wb-tbl tbody tr:hover td { background: var(--soft); }",
 			".wb-tbl td .sub { color: var(--ink3); font-size: 11px; } .wb-tbl td.idx { color: var(--ink3); }",
@@ -11007,7 +11023,7 @@ window.__ModuleLoader__.load({
 			".wb-pop { position: absolute; right: 0; top: 32px; z-index: 30; width: 260px; max-height: 340px; overflow: auto; background: var(--base); border: .5px solid var(--b2); border-radius: 10px;",
 			"  padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.12); font-size: 12.5px; } .wb-pop h4 { margin: 4px 0 6px; font-size: 12px; color: var(--ink2); font-weight: 500; }",
 			".wb-pop label { display: flex; align-items: center; gap: 8px; padding: 3px 0; } .wb-pop .row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: .5px solid var(--b1); }",
-			".wb-group { padding: 6px 6px 2px; font-size: 12px; color: var(--ink2); font-weight: 600; position: sticky; top: 0; background: var(--base); }",
+			".wb-group { padding: 6px 6px 2px; font-size: 12px; color: var(--ink2); font-weight: 600; position: sticky; top: 0; background: var(--look-soft); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); border-radius: 8px; }",
 			/* 订单 */
 			".wb-flow { flex: none; display: flex; gap: 6px; padding: 10px 14px; overflow-x: auto; border-bottom: .5px solid var(--b1); scrollbar-width: thin; }",
 			".wb-flow > button { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; border-radius: 8px; background: var(--soft); min-width: 74px; text-align: left; position: relative; }",
@@ -11017,7 +11033,7 @@ window.__ModuleLoader__.load({
 			".wb-cells { display: flex; gap: 2px; margin-top: 3px; } .wb-cells i { width: 8px; height: 4px; border-radius: 2px; background: var(--thumb); }",
 			".wb-cells i.d { background: var(--green); } .wb-cells i.n { background: var(--accent); } .wb-cells i.l { background: var(--red); }",
 			/* 详情 / 表单 */
-			".wb-sheet { position: absolute; inset: 0; z-index: 20; background: var(--base); display: flex; flex-direction: column; border-radius: 22px; overflow: hidden; border: 1px solid var(--look-glass-line); }",
+			".wb-sheet { position: absolute; inset: 0; z-index: 20; background: var(--look-glass); -webkit-backdrop-filter: blur(40px) saturate(1.6); backdrop-filter: blur(40px) saturate(1.6); display: flex; flex-direction: column; border-radius: 22px; overflow: hidden; border: 1px solid var(--look-glass-line); }",
 			".wb-sheet-h { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: .5px solid var(--b1); }",
 			".wb-sheet-h .t { font-size: 14px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
 			".wb-sheet-b { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 14px; }",
@@ -11622,7 +11638,7 @@ window.__ModuleLoader__.load({
 			const chip = function (label, v, color, go) {
 				return h("button", { type: "button", className: "wb-chip", onClick: go }, h("i", { className: "wb-dot", style: { background: color } }), label, " ", h("i", null, n(v)));
 			};
-			const idleNote = "旧系统和这里都还没有出入库记录，所以每个物品都算闲置";
+			const idleNote = "还没有出入库记录，所以每个物品都算闲置";
 			const g = (goods && goods.rows) || [];
 			return h("div", { className: "wb-scroll" },
 				h("div", { className: "wb-home" },
@@ -11647,7 +11663,7 @@ window.__ModuleLoader__.load({
 							screen === 1 ? h("button", { type: "button", className: "wb-btn main", onClick: function () { props.go("orders", { tab: "exec", exec: "late" }); } }, "去处理")
 								: h(React.Fragment, null,
 									h("button", { type: "button", className: "wb-btn main", onClick: function () { props.go("calendar"); } }, "全部日历安排"),
-									h("span", { className: "wb-btn", title: "旧系统小程序的访问量，这里还没有接入" }, "今日访问量 ", h("span", { className: "wb-num wb-muted" }, "—"))),
+									h("span", { className: "wb-btn", title: "小程序的访问量还没有接入" }, "今日访问量 ", h("span", { className: "wb-num wb-muted" }, "—"))),
 							h("div", { className: "wb-pdots" },
 								[1, 2].map(function (k) { return h("button", { key: k, type: "button", className: screen === k ? "on" : "", "aria-label": "第" + k + "屏", onClick: function () { setScreen(k); }, onMouseEnter: function () { setScreen(k); } }); })))),
 					h("div", { className: "wb-box wb-brief" },
@@ -11672,7 +11688,7 @@ window.__ModuleLoader__.load({
 									h("button", { type: "button", className: "wb-btn", onClick: function () { setCustom(null); } }, "取消"),
 									h("button", { type: "button", className: "wb-btn main", disabled: !custom.from, onClick: function () { setPeriod({ from: custom.from, to: custom.to }); setCustom(null); } }, "确认"))) : null),
 						h("div", { className: "wb-kv" },
-							h("div", { title: "旧系统小程序的访问量，这里还没有接入" }, h("span", null, "访问量/人"), h("b", { className: "wb-num na" }, n(pd.visits))),
+							h("div", { title: "小程序的访问量还没有接入" }, h("span", null, "访问量/人"), h("b", { className: "wb-num na" }, n(pd.visits))),
 							h("div", null, h("span", null, "签单量/个"), h("b", { className: "wb-num" }, n(pd.signed))),
 							h("div", null, h("span", null, "接待量/个"), h("b", { className: "wb-num" }, n(pd.received))),
 							h("div", { title: "还没有合同金额（财务未开通）" }, h("span", null, "签单额/元"), h("b", { className: "wb-num na" }, n(pd.amount)))),
@@ -11779,7 +11795,7 @@ window.__ModuleLoader__.load({
 			if (m === "clean") body = h(WbCleanup, null);
 			else if (m === "perm") body = h("div", { className: "wb-sec" }, h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "谁能看哪些客户，跟 TDH 花名册走：管理员看全部、能分配跟进人和确认流失；其他人看自己跟进、接待或添加的。"),
 				h("div", { className: "wb-fields" }, h("div", { className: "wide" }, h("span", null, "销售负责人"), h("b", null, (cfg.people || []).length ? "花名册里的管理员" : "—"))));
-			else if (m === "limit") body = h("div", { className: "wb-muted", style: { fontSize: 12.5, lineHeight: 1.8 } }, "跟进节奏：新客户当天第一次联系；第一次之后 2 天、第二次之后 3 天（第 5 天）、之后每 7 天，写沟通记录时没填下次跟进就按这个排好。过了下次跟进时间还没跟就算「超期未跟进」；建了两周还没签的机会，管理员的「今天」里会列出来。订单各步的时限在「今天」页的「时限」里改。");
+			else if (m === "limit") body = h("div", { className: "wb-muted", style: { fontSize: 12.5, lineHeight: 1.8 } }, "跟进节奏：新客户当天第一次联系；第一次之后 2 天、第二次之后 3 天（第 5 天）、之后每 7 天，写沟通记录时没填下次跟进就按这个排好。过了下次跟进时间还没跟就算「超期未跟进」；建了两周还没签的机会，管理员的" + schedTabName() + "里会列出来。订单各步的时限在" + schedTabName() + "页的「总表」里点「时限」改。");
 			else if (m === "lost") body = h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "员工标流失会先进「流失待审核」，管理员确认后才算「已流失」；管理员看得到全部已流失的机会。");
 			else if (m === "tag") body = h("div", { className: "wb-sec" }, h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "分类看板的列："), h("div", { className: "wb-types" }, ["未分类机会", "已生成订单", "已流失", cfg.visited || "已到店"].map(function (t) { return h("button", { key: t, type: "button" }, t); })));
 			else body = h(WbEmpty, { icon: "people", title: m === "sea" ? "公海没有开通" : "客资自动分配没有开通", note: "需要的话再开。" });
@@ -11960,7 +11976,7 @@ window.__ModuleLoader__.load({
 										h("button", { type: "button", className: view === "class" ? "on" : "", onClick: function () { setView("class"); } }, "分类")) : null,
 									h("button", { type: "button", className: "wb-ibtn", "aria-label": "列设置", title: "列设置", onClick: function () { setPop(pop === "cols" ? "" : "cols"); } }, wbI("gear")),
 									h("button", { type: "button", className: "wb-btn", onClick: function () { setSum(true); } }, wbI("chart", 13), "结果统计"),
-									kind === "lead" ? h(WbDropdown, { label: "自动获取客资设置", items: [{ label: "小程序访客留电话后自动成为客资（旧系统的，没有接入）", disabled: true }, { label: "小红书线索推送：还没有绑定", disabled: true }] }) : null,
+									kind === "lead" ? h(WbDropdown, { label: "自动获取客资设置", items: [{ label: "小程序访客留电话后自动成为客资（还没有接入）", disabled: true }, { label: "小红书线索推送：还没有绑定", disabled: true }] }) : null,
 									kind === "lead" ? h(WbDropdown, { label: "批量导入", items: [{ label: "上传 Excel 一键导入（管理员用导入脚本）", disabled: true }, { label: "下载 Excel 模板", disabled: true }] }) : null,
 									newBtn,
 									pop === "cols" ? h("div", { className: "wb-pop" }, h("h4", null, "自定义" + (kind === "opp" ? "机会" : "客资") + "列表（启用中 " + cols.length + "）"),
@@ -12111,7 +12127,7 @@ window.__ModuleLoader__.load({
 				isLost && admin ? h("button", { type: "button", className: "wb-btn", onClick: function () { act("back", kind + "_lose", { name: r.name, back: true }); } }, "改回跟进") : null,
 				kind === "lead" && admin ? h("button", { type: "button", className: "wb-btn", onClick: function () { setEdit(true); } }, "分配") : null,
 				kind === "opp" && !r.booking && !isLost ? h("button", { type: "button", className: "wb-btn main", disabled: !!busy, onClick: function () {
-					act("convert", "opp_convert", { name: r.name }, function (x) { wbToast("已生成订单，在「订单管理」和「今天」里都能看到"); if (props.go) props.go("orders", { open: x.booking }); });
+					act("convert", "opp_convert", { name: r.name }, function (x) { wbToast("已生成订单，在「订单管理」和" + schedTabName() + "里都能看到"); if (props.go) props.go("orders", { open: x.booking }); });
 				} }, busy === "convert" ? "正在生成…" : "生成订单") : null,
 				kind === "opp" && r.booking ? h("button", { type: "button", className: "wb-btn", onClick: function () { if (props.go) props.go("orders", { open: r.booking }); } }, "查看订单") : null,
 				kind === "lead" && !r.opportunity && !isLost ? h("button", { type: "button", className: "wb-btn main", disabled: !!busy, onClick: function () { act("convert", "lead_convert", { name: r.name }, function () { wbToast("已生成机会"); }); } }, "生成机会") : null);
@@ -12313,7 +12329,7 @@ window.__ModuleLoader__.load({
 						const bar = h("span", { className: "wb-team-bar", title: p.customers_n + " " + wbL(cfg, "crm.unit", "个客户") + " + " + p.orders_n + " 场" },
 							h("i", { className: "c", style: { width: Math.round(p.customers_n * 100 / max) + "%" } }), h("i", { className: "o", style: { width: Math.round(p.orders_n * 100 / max) + "%" } }));
 						const main = h("tr", { key: p.login, className: on ? "on" : "", onClick: function () { setOpenP(on ? "" : p.login); } },
-							h("td", null, h("b", null, p.name), p.off_roster ? h("div", { className: "sub", title: "旧系统里记的跟进人，现在不在花名册：这些客户没有在职的同事跟，点开改派给现在的同事" },
+							h("td", null, h("b", null, p.name), p.off_roster ? h("div", { className: "sub", title: "以前记的跟进人，现在不在花名册：这些客户没有在职的同事跟，点开改派给现在的同事" },
 								(p.names || []).map(function (x) { return x.name + " " + x.open; }).join(" · ") || "待改派") : null),
 							h("td", { className: "wb-num" }, String(p.customers_n)),
 							h("td", { className: "wb-num" }, String(p.by_stage.todo || 0)), h("td", { className: "wb-num" }, String(p.by_stage.doing || 0)), h("td", { className: "wb-num" }, String(p.by_stage.visited || 0)),
@@ -12674,7 +12690,7 @@ window.__ModuleLoader__.load({
 						h("thead", null, h("tr", null, ["序号", "订单日期", "酒店", "客户姓名", "宴会类型", "来源", "预算/资金", "跟进人", "添加时间", "添加人"].map(function (c) { return h("th", { key: c }, c); }))),
 						h("tbody", null, j.new_rows.map(function (r, i) { return h("tr", { key: r.name }, h("td", { className: "idx" }, String(i + 1)), h("td", { className: "wb-num" }, r.date || "—"), h("td", null, h("div", { className: "wb-ell" }, r.venue || "—")), h("td", null, r.customer || "—"), h("td", null, r.kind || "—"), h("td", null, r.source || "—"), h("td", null, r.budget || "—"), h("td", null, h("div", { className: "wb-ell2" }, r.followers || "—")), h("td", { className: "wb-num" }, String(r.added_at || "").slice(0, 16)), h("td", null, r.added_by || "—")); }))))
 						: h(WbEmpty, { icon: "chart", title: "暂无数据" }));
-				else body = h(WbEmpty, { icon: "chart", title: "暂无数据", note: tab === "visit" ? "小程序访问量来自旧系统的小程序，还没有接进来。" : "还没有定销售目标。" });
+				else body = h(WbEmpty, { icon: "chart", title: "暂无数据", note: tab === "visit" ? "小程序的访问量还没有接进来。" : "还没有定销售目标。" });
 			}
 			return h("div", { className: "wb-scroll" }, h("div", { style: { padding: "12px 16px", display: "flex", flexDirection: "column", gap: 12 } },
 				h("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
@@ -12698,7 +12714,7 @@ window.__ModuleLoader__.load({
 				h("div", { className: "wb-tbl" }, !j ? h("div", { className: "wb-empty" }, "正在读取…") : !j.ok ? h("div", { className: "wb-err" }, j.error)
 					: h(React.Fragment, null, h("table", null, h("thead", null, h("tr", null, cols.map(function (c) { return h("th", { key: c }, c); }))),
 						h("tbody", null, j.rows.map(function (r) { return h("tr", { key: r.name }, h("td", null, r.customer_name || r.name), h("td", null, "—"), h("td", null, "—"), h("td", null, "—"), h("td", null, "—"), h("td", null, "—"), h("td", null, r.customer_group || "—"), h("td", { className: "wb-num" }, String(r.creation || "").slice(0, 10)), h("td", null, "")); }))),
-						!j.total ? h(WbEmpty, { icon: "people", title: "暂无数据", note: "成单的客人会在这里留档：服务次数、累计金额、订单名称。旧系统里这一页也是空的。" }) : null)),
+						!j.total ? h(WbEmpty, { icon: "people", title: "暂无数据", note: "成单的客人会在这里留档：服务次数、累计金额、订单名称。" }) : null)),
 				h(WbPager, { total: (j && j.total) || 0, page: 1, size: 20, go: function () {} }));
 		}
 		// ---- 订单管理 (the bookings) ----
@@ -12718,7 +12734,7 @@ window.__ModuleLoader__.load({
 			else body = h(WbExecBoard, { cfg: cfg, open: setOpen, want: props.want });
 			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" } },
 				h("div", { className: "wb-stabs", role: "tablist" }, tabs.map(function (t) { return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]); }),
-					h("span", { className: "end" }, h("span", { title: "订单各步和时限在「今天」页的「时限」里改" }, "订单设置"), h("span", null, "帮助"))),
+					h("span", { className: "end" }, h("span", { title: "订单各步和时限在" + schedTabName() + "页的「总表」里点「时限」改" }, "订单设置"), h("span", null, "帮助"))),
 				body,
 				newOne ? h(WbOrderForm, { cfg: cfg, kind: newOne.kind, close: function (id) { setNewOne(null); if (id) { setRound(round + 1); setOpen(id); } } }) : null,
 				open ? h(WbOrder, { cfg: cfg, id: open, close: function () { setOpen(null); }, changed: function () { setRound(round + 1); } }) : null);
@@ -12746,7 +12762,7 @@ window.__ModuleLoader__.load({
 				wbCall("order_list", { service: service, stage: stage, exec: exec, mine: !!props.mine, q: q, from: from, to: to, date_by: dateBy, page: page, size: size }).then(function (j) { if (live) setData(j); });
 				return function () { live = false; };
 			}, [service, stage, exec, q, from, to, dateBy, page, size]);
-			if (data && !data.ok && data.code === "schedule-off") return h(WbEmpty, { icon: "doc", title: "订单就是档期里的场次", note: "这个站点还没有开档期，所以没有订单。开了档期以后，这里和「今天」用的是同一份场次。" });
+			if (data && !data.ok && data.code === "schedule-off") return h(WbEmpty, { icon: "doc", title: "订单就是档期里的场次", note: "这个站点还没有开档期，所以没有订单。开了档期以后，这里和" + schedTabName() + "用的是同一份场次。" });
 			const counts = (data && data.counts) || {};
 			const stagesAll = (data && data.stages) || [];
 			const shown = expand ? stagesAll : stagesAll.slice(0, 10);
@@ -12817,7 +12833,7 @@ window.__ModuleLoader__.load({
 					h("button", { type: "button", className: "lead" + (!stage ? " on" : ""), onClick: function () { setStage(""); setPage(1); } }, "默认(" + String(service === "lost" ? counts.lost || 0 : counts.on || 0) + ")："),
 					shown.map(function (s) { return h("button", { key: s.id, type: "button", className: stage === s.id ? "on" : "", onClick: function () { setStage(stage === s.id ? "" : s.id); setPage(1); } }, s.name, h("b", { className: "wb-num" }, String(s.count))); }),
 					stagesAll.length > 10 ? h("button", { type: "button", style: { color: "var(--accent)" }, onClick: function () { setExpand(!expand); } }, expand ? "收起 ▴" : "展开 ▾") : null) : null,
-				h("div", { className: "wb-result" }, "共 ", h("span", { className: "wb-num" }, data && data.ok ? String(data.total) : "—"), " 场", h("span", { className: "wb-muted", style: { marginLeft: 8 } }, "订单就是「今天」里的场次，推进一步两边都变"),
+				h("div", { className: "wb-result" }, "共 ", h("span", { className: "wb-num" }, data && data.ok ? String(data.total) : "—"), " 场", h("span", { className: "wb-muted", style: { marginLeft: 8 } }, "订单就是" + schedTabName() + "里的场次，推进一步两边都变"),
 					view === "money" ? h("span", { className: "wb-muted", style: { marginLeft: 8 } }, "· 财务没开通，金额都是空的") : null),
 				h("div", { className: "wb-tbl" }, !data ? h("div", { className: "wb-empty" }, "正在读取…") : !data.ok ? h("div", { className: "wb-err" }, data.error)
 					: !rows.length ? h(WbEmpty, { icon: "doc", title: "暂无数据" }) : table),
@@ -12894,7 +12910,7 @@ window.__ModuleLoader__.load({
 			return h(React.Fragment, null,
 				h("div", { className: "wb-filters" }, h("div", { className: "r1" },
 					h("span", { className: "wb-seg" }, [["board", "分类"], ["list", "列表"], ["gantt", "甘特图"], ["count", "统计"]].map(function (x) { return h("button", { key: x[0], type: "button", className: view === x[0] ? "on" : "", onClick: function () { setView(x[0]); } }, x[1]); })),
-					h("span", { className: "end wb-muted", style: { fontSize: 12 } }, "每一步的截止日按「今天」页的时限算"))),
+					h("span", { className: "end wb-muted", style: { fontSize: 12 } }, "每一步的截止日按" + schedTabName() + "页的时限算"))),
 				body);
 		}
 		function WbOrderForm(props) {
@@ -12921,7 +12937,7 @@ window.__ModuleLoader__.load({
 				if (miss.length) { setErr("请填写：" + miss.map(function (k) { return lab(k).replace(" *", ""); }).join("、")); return; }
 				if (!v.groom && !v.bride && !v.venue) { setErr("至少写上新人称呼或场地。"); return; }
 				setBusy(true);
-				wbCall("order_create", { fields: v }).then(function (j) { setBusy(false); if (!j.ok) { setErr(j.error || "没建成"); return; } wbToast("已建好，「今天」里也能看到"); props.close(j.order.id); });
+				wbCall("order_create", { fields: v }).then(function (j) { setBusy(false); if (!j.ok) { setErr(j.error || "没建成"); return; } wbToast("已建好，" + schedTabName() + "里也能看到"); props.close(j.order.id); });
 			};
 			return h(WbSheet, { title: "新增" + (v.kind || "") + "订单", close: function () { props.close(null); }, tools: h("button", { type: "button", className: "wb-btn main", disabled: busy, onClick: save }, busy ? "正在建…" : "确定") },
 				err ? h("div", { className: "wb-err", style: { margin: 0 } }, err) : null,
@@ -13008,8 +13024,8 @@ window.__ModuleLoader__.load({
 				const roles = cfg.roles || [];
 				body = h("div", { className: "wb-sec" }, h("div", { className: "hd" }, "内部人员 " + (o.team || []).length + "人"),
 					(o.team || []).length ? h("div", { className: "wb-types" }, o.team.map(function (m) { return h("button", { key: m.login + m.role, type: "button" }, m.name + " · " + (m.role_name || (roles.find(function (r) { return r.id === m.role; }) || {}).name || "")); }))
-						: h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "还没分人。管理员在「今天」页这一场的详情里分配。"),
-					e.posts ? h("div", { className: "wb-muted", style: { fontSize: 12 } }, "旧系统的岗位人员：" + e.posts) : null,
+						: h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "还没分人。管理员在" + schedTabName() + "页这一场的详情里分配。"),
+					e.posts ? h("div", { className: "wb-muted", style: { fontSize: 12 } }, "以前记的岗位人员：" + e.posts) : null,
 					h("div", { className: "hd" }, "兼职 0人"), h("div", { className: "hd" }, "供应商 0人"), h("div", { className: "hd" }, "金刚资源 0人"));
 			} else if (tab === "q") body = h(WbEmpty, { icon: "doc", title: "暂无内容", note: "新郎、新娘意向表还没有发给客人填写。" });
 			else body = (o.history || []).length ? h("div", { className: "wb-tl" }, o.history.slice(0, 60).map(function (x, i) {
@@ -13090,7 +13106,7 @@ window.__ModuleLoader__.load({
 							return h("button", { key: k, type: "button", style: { display: "flex", gap: 12, textAlign: "left", width: "100%", padding: "6px 0", borderBottom: ".5px solid var(--b1)" }, onClick: function () { setDay(k); } },
 								h("span", { className: "wb-num", style: { width: 96, flex: "none", color: k === todayKey ? "var(--accent)" : "var(--ink2)" } }, d.getDate() + " " + lunarDay(d) + "·星期" + "日一二三四五六".charAt(d.getDay())),
 								h("span", { style: { display: "flex", gap: 6, flexWrap: "wrap" } }, KINDS.map(function (kk) { const c = evs.filter(function (e) { return e.kind === kk[0]; }); return c.length ? h("span", { key: kk[0], className: "wb-pill grey" }, kk[1] + c.length) : null; })));
-						})) : h(WbEmpty, { icon: "people", title: "按人员", note: "按人员看每天的工作：订单各步的负责人在「今天」页看自己的。" }),
+						})) : h(WbEmpty, { icon: "people", title: "按人员", note: "按人员看每天的工作：订单各步的负责人在" + schedTabName() + "页看自己的。" }),
 					h("div", { className: "wb-dayd" },
 						h("div", { className: "hd" }, (dd0.getMonth() + 1) + "月" + String(dd0.getDate()).padStart(2, "0") + "日", h("small", null, "/星期" + "日一二三四五六".charAt(dd0.getDay()))),
 						dd.length ? KINDS.map(function (kk) {
@@ -13121,7 +13137,7 @@ window.__ModuleLoader__.load({
 								evs.length > 3 ? h("span", { className: "wb-muted", style: { fontSize: 11 } }, "还有 " + (evs.length - 3) + " 条") : null);
 						})) : ov === "count" ? h("div", { className: "wb-stat4", style: { gridTemplateColumns: "repeat(2, minmax(0,1fr))" } }, h("div", null, h("span", null, "本月订单"), h("b", { className: "wb-num" }, String(cnt))), h("div", null, h("span", null, "本月订单金额"), h("b", { className: "wb-num", style: { color: "var(--ink3)" } }, "—")))
 							: h(WbEmpty, { icon: "cal", title: (todayKey.slice(0, 4)) + " 年", note: "快速看近期的订单：在「按月」里翻月份。" }));
-			} else body = h(WbEmpty, { icon: "cal", title: tab === "room" ? "房间安排" : "任务视图", note: tab === "room" ? "还没有房间资料。" : "还没有任务（ERPNext 的任务是空的）。订单各步的截止日在「今天」页。" });
+			} else body = h(WbEmpty, { icon: "cal", title: tab === "room" ? "房间安排" : "任务视图", note: tab === "room" ? "还没有房间资料。" : "还没有任务（ERPNext 的任务是空的）。订单各步的截止日在" + schedTabName() + "页。" });
 			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } },
 				h("div", { className: "wb-stabs", role: "tablist" }, [["work", "每日工作"], ["orders", "订单视图"], ["room", "房间安排"], ["task", "任务视图"]].map(function (t) {
 					return h("button", { key: t[0], type: "button", className: tab === t[0] ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]);
@@ -13224,7 +13240,7 @@ window.__ModuleLoader__.load({
 				h("div", { className: "wb-stabs", role: "tablist", style: { overflow: "visible" } }, listTabs.slice(0, 7).map(function (t) { return h("button", { key: t[0], type: "button", className: tabOn(t) ? "on" : "", onClick: function () { setTab(t[0]); } }, t[1]); }),
 					h(WbDropdown, { className: "wb-stabmore" + (tailOn ? " on" : ""), label: (tailOn ? tailOn[1] : "更多") + " ▾", left: true, items: tail.map(function (t) { return { label: t[1], pick: function () { setTab(t[0]); } }; }) })),
 				tab === "goods" || tab === "manage" ? goods : h(WbEmpty, { icon: "box", title: tab === "schedule" ? "查询物品使用档期" : "暂无数据",
-					note: tab === "info" ? "仓库的联系人、联系方式、地址还没有填。" : tab === "shop" ? "小程序商店还没有接入。" : tab === "schedule" ? "还没有出入库记录，查不到物品哪天被哪一场占用。" : "还没有记录。旧系统里这一页也是空的（没有在系统里做出入库）。" }));
+					note: tab === "info" ? "仓库的联系人、联系方式、地址还没有填。" : tab === "shop" ? "小程序商店还没有接入。" : tab === "schedule" ? "还没有出入库记录，查不到物品哪天被哪一场占用。" : "还没有记录。做过出入库以后会出现在这里。" }));
 			}
 			// 新增物品 is the one that does something here; 新增采购 and 申请出库 (not open yet), 仓库设置 and 帮助 go under ⋯.
 			return h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" } },
@@ -13347,7 +13363,7 @@ window.__ModuleLoader__.load({
 					h("label", { className: "wb-muted", style: { fontSize: 12, display: "inline-flex", gap: 4, alignItems: "center" } }, h("input", { type: "checkbox" }), "临时"),
 					h("span", { className: "end" }, h("span", { className: "wb-muted", style: { fontSize: 12 } }, "任务设置"), h("button", { type: "button", className: "wb-btn main", disabled: true, title: "任务在 ERPNext 里建" }, wbI("plus", 13), "临时任务")))),
 				!j ? h("div", { className: "wb-empty" }, "正在读取…") : !j.ok ? h("div", { className: "wb-err" }, j.error)
-					: !j.total ? h(WbEmpty, { icon: "doc", title: "暂无数据", note: "旧系统里 456 个订单的任务数都是 0。订单各步的待办在「今天」页。" })
+					: !j.total ? h(WbEmpty, { icon: "doc", title: "暂无数据", note: "还没有任务。订单各步的待办在" + schedTabName() + "页。" })
 						: h("div", { className: "wb-tbl" }, h("table", null, h("thead", null, h("tr", null, ["任务标题", "关联订单", "执行人员", "完成状态", "任务期限", "任务类型"].map(function (c) { return h("th", { key: c }, c); }))),
 							h("tbody", null, j.rows.map(function (t) { return h("tr", { key: t.name }, h("td", null, t.subject), h("td", null, "—"), h("td", null, "—"), h("td", null, t.status), h("td", { className: "wb-num" }, t.exp_end_date || "—"), h("td", null, "—")); })))));
 		}
@@ -13372,14 +13388,14 @@ window.__ModuleLoader__.load({
 						return h("div", { key: sec[0], className: "wb-secs" }, h("div", { className: "ttl" }, sec[0]), h("div", { className: "row" }, sec[1].map(function (c) { return card(c[0], c[1]); })));
 					})),
 				h("div", { className: "over" }, h("div", { className: "lockc" }, wbI("lock")), h("b", null, props.title + "未开通"),
-					h("small", null, "报销、借款、还款、回款、收支记录都在这里。旧系统里这个模块没有开通，订单的合同金额和回款也都是空的；要开的话，ERPNext 自带会计和收款，可以接上。")));
+					h("small", null, "报销、借款、还款、回款、收支记录都在这里。这个模块还没有开通，要用请联系管理员。")));
 		}
 		function WbPay() {
 			const h = React.createElement;
 			const salary = function () {
 				return h("div", { className: "wb-scroll" }, h("div", { style: { padding: "20px 16px", display: "flex", flexDirection: "column", gap: 14, alignItems: "center", textAlign: "center" } },
 					h("b", { style: { fontSize: 17 } }, "你尚未解锁薪酬功能模块"),
-					h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "薪酬涉及个人信息，旧系统的数据没有迁过来。要用的话，ERPNext 另装 HRMS。"),
+					h("div", { className: "wb-muted", style: { fontSize: 12.5 } }, "薪酬涉及个人信息，这个模块还没有开通，要用请联系管理员。"),
 					h("div", { className: "wb-feat", style: { width: "100%", textAlign: "left" } },
 						[["系统自动核算员工提成", "按订单和岗位算提成"], ["员工线上核对工资", "员工能看自己当月的工资构成和提成明细"], ["提成自动生成报销", "预设好固定薪资结构和提成"]].map(function (x) { return h("div", { key: x[0] }, h("b", null, x[0]), x[1]); }))));
 			};
@@ -13543,7 +13559,7 @@ window.__ModuleLoader__.load({
 			if (!cfg.erp) grid = h(WbEmpty, { icon: "lock", title: "ERPNext 还没接好", note: "案例存在 ERPNext 里；工作台的 ERPNext 账号建好以后就能看。" });
 			else if (!j) grid = h("div", { className: "wb-empty" }, "正在读取…");
 			else if (!j.ok) grid = h("div", { className: "wb-err" }, j.error);
-			else if (!rows.length) grid = h(WbEmpty, { icon: "tiles", title: j.all ? "没有符合条件的案例" : "还没有案例", note: j.all ? "换一个类型、标签或颜色看看。" : "旧系统的案例在它的前台，导出后会出现在这里。" + (admin ? "也可以点右边的「上传」先加一个。" : "") });
+			else if (!rows.length) grid = h(WbEmpty, { icon: "tiles", title: j.all ? "没有符合条件的案例" : "还没有案例", note: j.all ? "换一个类型、标签或颜色看看。" : "还没有案例。" + (admin ? "也可以点右边的「上传」先加一个。" : "") });
 			else grid = h("div", { className: "wb-cgrid" }, rows.map(function (c) {
 				const fav = favs.indexOf(c.name) >= 0;
 				return h("div", { key: c.name, className: "wb-case" },
@@ -13569,7 +13585,7 @@ window.__ModuleLoader__.load({
 					j && j.ok && rows.length < j.total ? h("div", { className: "wb-muted", style: { textAlign: "center", fontSize: 12, padding: "4px 0 16px" } }, "已显示 " + rows.length + " / " + j.total + " 个，往下滚接着加载") : null))
 				// company-workbench-hotels-v1: 酒店 is the hotels' own records (looks, halls, tables), not showcases
 				: tab === "hotels" ? h(WbHotels, { cfg: cfg, admin: admin, add: hotelAdd, bulk: hotelBulk })
-					: h("div", { className: "wb-cmain" }, h(WbEmpty, { icon: "tiles", title: "还没有" + ((tabs.find(function (t) { return t.id === tab; }) || {}).label || ""), note: "旧系统前台的这一栏还没有导出。" }));
+					: h("div", { className: "wb-cmain" }, h(WbEmpty, { icon: "tiles", title: "还没有" + ((tabs.find(function (t) { return t.id === tab; }) || {}).label || ""), note: "这一栏还没有内容。" }));
 			return h("div", { className: "wb-root", "data-company-cases": tab, "data-tdh-no-media-bar": "1" },
 				h("div", { className: "wb-stabs wb-glass", role: "tablist", style: { borderRadius: 16, borderBottom: "1px solid var(--look-glass-line)" } },
 					tabs.map(function (t) { return h("button", { key: t.id, type: "button", className: tab === t.id ? "on" : "", onClick: function () { setTab(t.id); } }, t.label); }),

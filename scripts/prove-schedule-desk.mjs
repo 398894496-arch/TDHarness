@@ -170,10 +170,17 @@ try {
 	const bt = boss.text();
 	const order = ["最近的婚礼", "今天要做的", "待分配", "订单进度", "档期日历"].map((x) => bt.indexOf(x));
 	assert.ok(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), "the admin's blocks in order " + order);
-	assert.ok(bt.includes(W1) && bt.includes(W2) && bt.includes(W3) && bt.includes("导入"), "the admin sees every booking, and 导入");
+	// company-schedule-bar-v1: the bar is the search, 新建 and 总表; the admin's 导入 and 时限 are in 总表's own bar
+	assert.ok(bt.includes(W1) && bt.includes(W2) && bt.includes(W3), "the admin sees every booking");
+	assert.deepEqual(boss.all(".cs-sc-top .cs-sc-btn, .cs-sc-btn").filter((e) => ["＋ 新建", "导入", "时限", "总表"].includes(e.textContent)).map((e) => e.textContent), ["＋ 新建", "总表"], "the bar: 新建 and 总表, no 导入, no 时限");
+	boss.click("总表", ".cs-sc-btn");
+	await boss.until(() => boss.w.document.querySelector(".cs-st-bar"), "总表 opens");
+	assert.deepEqual(Array.from(boss.w.document.querySelectorAll(".cs-st-bar .cs-st-link")).map((e) => e.textContent), ["导入", "时限"], "the admin's 导入 and 时限 in 总表's bar");
+	boss.w.document.querySelector(".cs-st-close").click();
+	await boss.until(() => !boss.w.document.querySelector(".cs-st"), "总表 closes");
 	assert.ok(boss.all(".cs-sc-row.is-warn").some((e) => e.textContent.includes(W2)), "five days away, not at 定制: yellow");
 	assert.ok(boss.all(".cs-sc-dots i").length >= 1 && boss.all(".cs-sc-dots i.is-tent").length >= 1, "the calendar dots, a tentative one orange");
-	console.log("ok   the admin: four blocks in order, 待分配, 导入, yellow, calendar dots");
+	console.log("ok   the admin: four blocks in order, 待分配, 导入 and 时限 in 总表, yellow, calendar dots");
 	for (const p of [boss, amy]) await p.until(() => p.tab() === "档期", "the 今天 tab carries the site's word");
 	console.log("ok   with 档期 on, the column's 今天 tab is called 档期 (schedule.json \"tab\")");
 	assert.ok(amy.text().includes(W1) && !amy.text().includes(W2) && !amy.text().includes(W3), "amy sees her booking only");
@@ -237,8 +244,10 @@ try {
 	console.log("ok   an opened card is the whole page (the list not drawn under it); 返回 puts the list back where it was");
 
 	// The admin changes a time limit on the page (时限).
-	boss.click("时限");
-	await boss.until(() => boss.text().includes("时限设置") && boss.text().includes("从婚礼当天算：前 3 天还没做完算超期"), "the settings sheet");
+	boss.click("总表", ".cs-sc-btn");
+	await boss.until(() => boss.w.document.querySelector(".cs-st-bar .cs-st-link"), "总表, for 时限");
+	Array.from(boss.w.document.querySelectorAll(".cs-st-bar .cs-st-link")).find((e) => e.textContent === "时限").click();
+	await boss.until(() => !boss.w.document.querySelector(".cs-st") && boss.text().includes("时限设置") && boss.text().includes("从婚礼当天算：前 3 天还没做完算超期"), "the settings sheet");
 	const row = boss.all(".cs-sc-set").find((e) => e.textContent.startsWith("婚前会议"));
 	const nums = Array.from(row.querySelectorAll("input[type=number]"));
 	Object.getOwnPropertyDescriptor(boss.w.HTMLInputElement.prototype, "value").set.call(nums[1], "-5");

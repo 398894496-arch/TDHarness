@@ -51,13 +51,21 @@ internal static class DeskPrereq
         var file = Path.Combine(Path.GetTempPath(), "tdh-webview2-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
         try
         {
-            var req = (HttpWebRequest)WebRequest.Create(url);
-            req.Timeout = 60000;
-            req.ReadWriteTimeout = 120000;
-            using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var src = resp.GetResponseStream())
-            using (var dst = File.Create(file))
-                src.CopyTo(dst);
+            // company-setup-offline-v1: a path on this computer (the installer's own folder) is copied, not fetched
+            if (url != null && url.IndexOf("://", StringComparison.Ordinal) < 0 && File.Exists(url))
+            {
+                File.Copy(url, file, true);
+            }
+            else
+            {
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Timeout = 60000;
+                req.ReadWriteTimeout = 120000;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var src = resp.GetResponseStream())
+                using (var dst = File.Create(file))
+                    src.CopyTo(dst);
+            }
             string signer = "";
             try
             {

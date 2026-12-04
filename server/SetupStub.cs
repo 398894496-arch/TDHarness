@@ -138,16 +138,32 @@ internal static class Setup
             StopOldApp(dest);
             RetireOldCd();
             ClearDest(dest);
-            EnsureRemoteNet();
+            // company-setup-offline-v1 (2026-12-05, a showing away from the office: the guests' computers reach neither
+            // the office LAN nor its download page): with the pack beside this installer (CompanyDesk-win.zip in the
+            // same folder) it is installed from there, nothing fetched. The installed desk then signs in through the
+            // company's cloud entry (AppHost.ViaEntry). Without the file, as before: the office LAN, the download.
+            var localPack = LocalPack();
             var tmpZip = Path.Combine(Path.GetTempPath(), "dsh-p.zip");
-            try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { }
-            DownloadVerified(tmpZip);
-            Log("zip " + new FileInfo(tmpZip).Length);
-            Phase = "unpack";
-            SetStatus("正在展开文件…");
-            UnpackZip(tmpZip, dest);
-            Phase = "done";
-            try { File.Delete(tmpZip); } catch { }
+            if (localPack != null)
+            {
+                Log("offline-pack " + new FileInfo(localPack).Length);
+                Phase = "unpack";
+                SetStatus("正在展开文件…");
+                UnpackZip(localPack, dest);
+                Phase = "done";
+            }
+            else
+            {
+                EnsureRemoteNet();
+                try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { }
+                DownloadVerified(tmpZip);
+                Log("zip " + new FileInfo(tmpZip).Length);
+                Phase = "unpack";
+                SetStatus("正在展开文件…");
+                UnpackZip(tmpZip, dest);
+                Phase = "done";
+                try { File.Delete(tmpZip); } catch { }
+            }
             var root = ResolveRoot(dest);
             if (root == null) throw new Exception("unpack-missing-app");
             Log("root " + root);
@@ -164,7 +180,9 @@ internal static class Setup
             if (DeskPrereq.WebView2Version().Length == 0)
             {
                 SetStatus("正在安装微软 WebView2 组件（第一次需要，约一两分钟）…");
-                var ok = DeskPrereq.InstallWebView2(DeskPrereq.WebView2InstallerUrl(Site.ZipUrl), Log, 600000);
+                // beside this installer first (the offline folder carries Microsoft's own installer), else the site's
+                var besideWv = Beside("MicrosoftEdgeWebview2Setup.exe");
+                var ok = DeskPrereq.InstallWebView2(besideWv != null ? besideWv : DeskPrereq.WebView2InstallerUrl(Site.ZipUrl), Log, 600000);
                 Log("webview2 " + (ok ? DeskPrereq.WebView2Version() : "missing"));
             }
             else Log("webview2 " + DeskPrereq.WebView2Version());
@@ -270,10 +288,28 @@ internal static class Setup
     // company-entry-only-v1 (the user, 2026-12-04: 「以后再也不要Tailscale了 也别提」): the installer needs the office LAN
     // (it fetches the pack from the server); no Tailscale join. Away from the office the installed desk signs in through
     // the company's cloud entry.
+    private static string Beside(string name)
+    {
+        try
+        {
+            var f = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath) ?? "", name);
+            return File.Exists(f) ? f : null;
+        }
+        catch { return null; }
+    }
+
+    // The pack beside the installer, when it is one (a whole pack is hundreds of MB; a stray small file is not taken).
+    private static string LocalPack()
+    {
+        var f = Beside("CompanyDesk-win.zip");
+        try { return f != null && new FileInfo(f).Length > 50L * 1024 * 1024 ? f : null; }
+        catch { return null; }
+    }
+
     private static void EnsureRemoteNet()
     {
         if (TailnetJoin.SiteReachable(Site.Host, 8443, 2500)) return;
-        throw new Exception("连不上公司服务器 " + Site.Host + "：第一次安装请在公司连公司 Wi-Fi；装好以后在外面也能用");
+        throw new Exception("连不上公司服务器 " + Site.Host + "：第一次安装请在公司连公司 Wi-Fi，或者把程序包 CompanyDesk-win.zip 放在这个安装程序旁边再装；装好以后在外面也能用");
     }
 
     // company-setup-verify-v1：下载完先和服务器的 version.json 对 sha256，对上了才展开。服务器正在发版时，
