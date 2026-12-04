@@ -12065,7 +12065,6 @@ window.__ModuleLoader__.load({
 			const [find, setFind] = React.useState("");
 			const [busy, setBusy] = React.useState("");
 			const [lose, setLose] = React.useState(null);
-			const [loseResult, setLoseResult] = React.useState("");
 			const load = function () { return wbCall(kind + "_get", { name: props.name }).then(setJ); };
 			React.useEffect(function () { load(); }, [props.name]);
 			const act = function (what, route, body, after) {
@@ -12103,18 +12102,14 @@ window.__ModuleLoader__.load({
 				} }, busy === "convert" ? "正在生成…" : "生成订单") : null,
 				kind === "opp" && r.booking ? h("button", { type: "button", className: "wb-btn", onClick: function () { if (props.go) props.go("orders", { open: r.booking }); } }, "查看订单") : null,
 				kind === "lead" && !r.opportunity && !isLost ? h("button", { type: "button", className: "wb-btn main", disabled: !!busy, onClick: function () { act("convert", "lead_convert", { name: r.name }, function () { wbToast("已生成机会"); }); } }, "生成机会") : null);
-			// company-workbench-crm-v1 (BIGDAY, 2026-12-04: 「流失的结果 比如它嫌太贵 流失的原因 … 方便我们后续再看怎么去改进」): where the customer
-			// went, and why (pick one or write it), for looking back later.
-			const loseBox = lose != null ? h("div", { className: "wb-adv", style: { flexWrap: "wrap" } }, "流失结果",
-				h("select", { className: "wb-sel", value: loseResult, "aria-label": "流失结果", onChange: function (e) { setLoseResult(e.target.value); } },
-					[h("option", { key: "", value: "" }, "选一个")].concat((cfg.lost_results || ["签了别家", "取消了", "改期", "联系不上", "其他"]).map(function (x) { return h("option", { key: x, value: x }, x); }))),
-				"原因",
-				h("input", { className: "wb-sel", style: { minWidth: 180, backgroundImage: "none" }, value: lose, list: "wb-lost-reasons", placeholder: "比如：嫌太贵", "aria-label": "流失原因", onChange: function (e) { setLose(e.target.value); } }),
-				h("datalist", { id: "wb-lost-reasons" }, (cfg.lost_reasons || []).map(function (x) { return h("option", { key: x, value: x }); })),
-				h("button", { type: "button", className: "wb-btn main", disabled: !lose.trim(), onClick: function () { act("lose", kind + "_lose", { name: r.name, reason: lose.trim(), result: loseResult }).then(function () { setLose(null); setLoseResult(""); }); } }, admin ? "确认流失" : "提交审核"),
+			// company-workbench-crm-v1 (BIGDAY, 2026-12-04: 「流失的结果 比如它嫌太贵 流失的原因 … 方便我们后续再看怎么去改进」), then
+			// (BIGDAY, 2026-12-04: 「流失的选项其实就不用写了，直接写流失原因，然后大家打字上去就好」): one box, typed, no choices.
+			const loseBox = lose != null ? h("div", { className: "wb-adv", style: { flexWrap: "wrap" } }, "流失原因",
+				h("input", { className: "wb-sel", style: { minWidth: 260, flex: "1 1 260px", backgroundImage: "none" }, value: lose, placeholder: "比如：嫌太贵，签了别家", "aria-label": "流失原因", onChange: function (e) { setLose(e.target.value); } }),
+				h("button", { type: "button", className: "wb-btn main", disabled: !lose.trim(), onClick: function () { act("lose", kind + "_lose", { name: r.name, reason: lose.trim() }).then(function () { setLose(null); }); } }, admin ? "确认流失" : "提交审核"),
 				h("button", { type: "button", className: "wb-btn", onClick: function () { setLose(null); } }, "取消")) : null;
 			const lostInfo = isLost && (r.lost_result || r.lost_reason) ? h("div", { className: "wb-infobar", style: { color: "var(--red)" } },
-				h("span", null, "流失结果：", h("b", null, r.lost_result || "—")), h("span", null, "原因：", h("b", null, r.lost_reason || "—"))) : null;
+				h("span", null, "流失原因：", h("b", null, [r.lost_result, r.lost_reason].filter(Boolean).join(" · ") || "—"))) : null;
 			const notes = (j.notes || []).filter(function (n) { return !find || (n.text + (n.who_name || "")).indexOf(find) >= 0; });
 			const addForm = adding ? h("div", { className: "wb-sec", style: { border: ".5px solid var(--b2)", borderRadius: 10, padding: 12 } },
 				h("div", { className: "wb-form", style: { gridTemplateColumns: "1fr" } }, h("label", null, "新增记录", h("textarea", { value: note, placeholder: "请输入沟通内容", onChange: function (e) { setNote(e.target.value); } }))),

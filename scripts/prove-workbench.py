@@ -510,8 +510,8 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     wa._CACHE.clear()
     leads, opps = wa.rows({"erp": erp_}, "lead"), wa.rows({"erp": erp_}, "opp")
     st, c = call(rt, company, people, "boss", "config")
-    check(c.get("lost_results", [""])[0] == "签了别家" and c.get("hotel_coops") and c["sales_tabs"][0]["id"] == "follow" and c["sales_tabs"][1]["id"] == "team",
-          "config: 流失结果's choices, the hotels' 合作情况, 客户跟进 and 按人统计 first")
+    check("lost_results" not in c and c.get("hotel_coops") and c["sales_tabs"][0]["id"] == "follow" and c["sales_tabs"][1]["id"] == "team",
+          "config: no 流失结果 choices (BIGDAY 12-04: just the reason, typed), the hotels' 合作情况, 客户跟进 and 按人统计 first")
     # one table
     st, al = call(rt, company, people, "boss", "crm_list", {"view": "all", "all": True})
     made = {r["name"] for r in leads if r.get("opportunity")}

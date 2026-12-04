@@ -156,6 +156,10 @@ try {
 	await boss.until(() => boss.all(".wb-crm tbody tr").length === 5, "back to 在跟");
 	boss.all(".wb-crm tbody tr").find((tr) => tr.textContent.includes("甲&乙")).click();
 	await boss.until(() => boss.text().includes("主要信息") && boss.text().includes("群名"), "a row opens the record (群名 there)");
+	boss.click("流失/删除", ".wb-sheet button");
+	await boss.until(() => boss.all("input[aria-label=流失原因]").length === 1, "流失: the reason box");
+	assert.ok(!boss.all("select[aria-label=流失结果]").length && !boss.all("datalist").length, "流失: one box typed in, no choices (BIGDAY 12-04)");
+	boss.click("取消", ".wb-adv button");
 	boss.all(".wb-sheet-h button[aria-label=返回]")[0].click();
 	boss.click("按人统计", ".wb-stabs button");
 	await boss.until(() => boss.all(".wb-team tbody tr").length >= 4, "按人统计: a person a row");
