@@ -42,6 +42,14 @@ $DeltaPy = Join-Path $Server 'pack-delta.py'
 $bak = 'D:\dsh\client-dist-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
 Copy-Item -LiteralPath $Dist -Destination $bak -Recurse
 Write-Output ('BACKUP=' + $bak)
+# company-desk-hub-prune-v1 (the user, 2026-12-05: keep five releases, delete the older ones): each publish left this
+# whole copy of the download folder behind (1.6 GB; 54 of them after three days). The newest five stay.
+try {
+  $old = @(Get-ChildItem -LiteralPath (Split-Path -Parent $bak) -Directory -Filter 'client-dist-backup-*' |
+           Where-Object { $_.Name -match '^client-dist-backup-\d{8}-\d{6}$' } | Sort-Object Name -Descending | Select-Object -Skip 5)
+  foreach ($o in $old) { Remove-Item -LiteralPath $o.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+  if ($old.Count) { Write-Output ('BACKUPS_PRUNED=' + $old.Count) }
+} catch { Write-Output ('BACKUPS_PRUNE_SKIPPED=' + $_.Exception.Message) }
 & $py $DeltaPy remember --dist $Dist --history $History
 if ($LASTEXITCODE -ne 0) { throw 'delta-remember-failed' }
 

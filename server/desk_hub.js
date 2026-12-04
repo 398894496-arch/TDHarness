@@ -53,6 +53,7 @@ const CFG = {
   startTimeoutMs: 180000,
   idleMs: 12 * 3600 * 1000,
   newPackIdleMs: 10 * 60 * 1000, // company-desk-hub-new-pack-v1: nobody connected this long, a desk on an older pack restarts
+  keepPacks: 5, // company-desk-hub-prune-v1: this many unpacked releases are kept, older ones are deleted
   // company-desk-hub-warm-v1 (the user, 2026-11-25: 「手机APP启动的时候就缓存热进程」「电脑端打开APP进程也都保持热进程」):
   // the kernels of everyone switched over are started before the working day and kept through it; a kernel is only
   // stopped outside these hours, 12 h after its last window went. A first answer then costs the model's own time only.
@@ -317,9 +318,41 @@ function ensurePack() {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.renameSync(tmp, dir);
     log("PACK_UNPACKED", mark);
+    prunePacks().catch(() => {});
   }
   CFG.pack = pack;
   return pack;
+}
+
+// company-desk-hub-prune-v1 (BIGDAY, the user, 2026-12-05: 「以后每一次发版 保留5个版本 其他更老的版本直接删除」): every
+// release left its unpacked pack behind (a gigabyte each; 44 of them after three days). Once a new one is unpacked, the
+// newest CFG.keepPacks stay and the older ones are deleted, never the published one and never one a desk still runs on.
+// Half-unpacked folders of another run go too. Returns the names deleted.
+async function prunePacks() {
+  let names = [];
+  try { names = fs.readdirSync(CFG.runtimeRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; }
+  const live = new Set([publishedMark()]);
+  for (const d of desks.values()) if (d.state !== "down" && d.packMark) live.add(String(d.packMark).toLowerCase());
+  const packs = [];
+  const gone = [];
+  for (const n of names) {
+    if (/^[0-9a-f]{8,64}$/.test(n)) {
+      let at = 0;
+      try { at = fs.statSync(path.join(CFG.runtimeRoot, n)).mtimeMs; } catch {}
+      packs.push({ n, at });
+    } else if (/^[0-9a-f]{8,64}\.unpacking-\d+$/.test(n) && !n.endsWith("-" + process.pid)) gone.push(n);
+  }
+  packs.sort((a, b) => b.at - a.at);
+  packs.slice(Math.max(1, CFG.keepPacks)).forEach((p) => { if (!live.has(p.n)) gone.push(p.n); });
+  const done = [];
+  for (const n of gone) {
+    try {
+      await fs.promises.rm(path.join(CFG.runtimeRoot, n), { recursive: true, force: true, maxRetries: 2 });
+      done.push(n);
+    } catch (e) { log("PACK_PRUNE_FAILED", n, e && e.code ? e.code : "error"); }
+  }
+  if (done.length) log("PACK_PRUNED", done.length, "kept=" + (names.length - done.length));
+  return done;
 }
 
 // The site's models and default as the gateway gives them to this person (the computers' model sync does the same).
@@ -1231,6 +1264,35 @@ async function selftest() {
     assert.strictEqual(d.state, "down", "older pack, nobody on it: stopped");
     Object.assign(d, was, { state: "up" });
     Object.assign(CFG, { dist: saved.dist, newPackIdleMs: saved.ms });
+  }
+  // company-desk-hub-prune-v1: the newest five unpacked releases stay; older ones go, but not the published one and
+  // not one a desk still runs on; another run's half-unpacked folder goes.
+  {
+    const rr = path.join(tmp, "desk-runtime-prune");
+    const dist = path.join(tmp, "dist-prune");
+    fs.mkdirSync(dist, { recursive: true });
+    const mk = (ch) => ch.repeat(32);
+    const all = ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(mk);          // 1 the oldest … 9 the newest
+    all.forEach((n, i) => {
+      fs.mkdirSync(path.join(rr, n, "CompanyDesk"), { recursive: true });
+      fs.writeFileSync(path.join(rr, n, "CompanyDesk", "x.txt"), "x");
+      const t = new Date(Date.now() - (all.length - i) * 3600000);
+      fs.utimesSync(path.join(rr, n), t, t);
+    });
+    fs.mkdirSync(path.join(rr, mk("a") + ".unpacking-1"), { recursive: true });
+    fs.mkdirSync(path.join(rr, "not-a-pack"), { recursive: true });
+    fs.writeFileSync(path.join(dist, "version.json"), JSON.stringify({ win: { mark: mk("2") } }));
+    const saved = { dist: CFG.dist, runtimeRoot: CFG.runtimeRoot };
+    Object.assign(CFG, { dist, runtimeRoot: rr });
+    const d = desks.get("alice");
+    const was = d.packMark;
+    d.packMark = mk("1");
+    const gone = await prunePacks();
+    assert.deepStrictEqual(gone.slice().sort(), [mk("3"), mk("4"), mk("a") + ".unpacking-1"].sort(), "older than the newest five go, a stale half-unpacked folder goes");
+    assert.deepStrictEqual(fs.readdirSync(rr).sort(), [mk("1"), mk("2"), mk("5"), mk("6"), mk("7"), mk("8"), mk("9"), "not-a-pack"].sort(),
+      "kept: the newest five, the one a desk runs on, the published one, and what is not a pack");
+    d.packMark = was;
+    Object.assign(CFG, saved);
   }
   // company-opencli-local-v1: an OpenCLI call of alice's kernel runs on alice's computer (her relay), and only there.
   {

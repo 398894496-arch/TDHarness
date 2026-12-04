@@ -4,6 +4,13 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.19
+
+**每次发版只留最新 5 个版本的程序目录，更老的自动删**
+- 用户（2026-12-05）：「以后每一次发版 保留5个版本 其他更老的版本直接删除」。服务器上每发一版，办公桌用的程序包会解开成一个目录（约 1 GB），以前从来不删：BIGDAY 三天攒了 44 个。现在新的一版解开以后，只留最新的 5 个，更老的直接删；正在发布的那一版和还有办公桌在用的那一版不删，上一次没解完的半成品目录一并清掉（`company-desk-hub-prune-v1`）。BIGDAY 这次先手工清到 5 个。
+- 同一条规矩也用在发版时对下载目录做的整份备份上（`client-dist-backup-*`，每份 1.6 GB，BIGDAY 攒了 54 份）：发版脚本做完新备份后只留最新 5 份。
+- 证明：`desk_hub.js selftest` 多了一段——9 个目录里最老的一个有办公桌在用、第二老的是正在发布的：删掉的是第 3、4 老的和半成品目录，其余都在。
+
 ## 2026.12.04.18
 
 **手机上看得到助手交出来的图片**
