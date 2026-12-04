@@ -9,7 +9,7 @@
 //   (pic_open, its number), closing them notes that; with no meeting nothing is noted;
 //   the picture large is full screen: html[data-cs-view-full] while open (the desk's columns hidden), no side column,
 //   its buttons on the bar over it; gone when closed;
-//   分享给客人: the card with 生成拼图 and 在线链接; with no public address the link says so and points to the collage.
+//   分享给客人: the card with 生成拼图 and 在线链接; with no site address the link says so and points to the collage.
 //   the whole way, the microphone and the audio stood in for: 见客 with a name, the bar at the top while recording, a case
 //   and a picture, 复盘: the enquiry made, the recording (16 kHz) and the marks in the meeting's folder on the server.
 // Prints MEET_DESK_PROVE_OK=1.
@@ -138,14 +138,14 @@ try {
 	await until(() => all("[data-wb-share]").length === 1 && text().includes("生成拼图") && text().includes("在线链接"), "the share card");
 	assert.ok(st.marks.some((m) => m.k === "share" && m.title === "花园仪式"), "sharing during a meeting is noted");
 	all("[data-wb-share] button").find((b) => b.textContent === "在线链接").click();
-	await until(() => text().includes("在线链接还没开") && text().includes("生成拼图"), "no public address: says so, points to the collage");
+	await until(() => text().includes("在线链接没开") && text().includes("生成拼图"), "no site address: says so, points to the collage");
 	all("[data-wb-share] button").find((b) => b.textContent === "关闭").click();
 	all(".wb-sheet-h button[aria-label=返回]")[0].click();
 	await until(() => st.marks.some((m) => m.k === "case_close"), "case_close noted");
 	Object.assign(st, { on: false, phase: "", marks: [], t0: 0 });
 	st.subs.slice().forEach((f) => f());
 	await until(() => all("button.wb-meet-go").length === 1, "the 见客 button back");
-	console.log("ok   分享给客人: 生成拼图 and 在线链接 (off until the entry is open)");
+	console.log("ok   分享给客人: 生成拼图 and 在线链接 (off without the site's address)");
 
 	// The whole way, the microphone and the audio stood in for: 见客 → a case and a picture → 复盘 → the enquiry made.
 	let node = null;

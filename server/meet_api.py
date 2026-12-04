@@ -26,8 +26,10 @@ and the likes the words alone show; the enquiry gets that.
 案例分享 (the site, 2026-12-04: 「把案例发给客人看 … 最好是一个在线链接」): case_share_make gives a link to one case,
 for a number of days; the guest opens it without signing in. GET /share/case/<token> is a page with that case's words
 and pictures (never its price), /share/case/<token>/img/<n> its pictures; a token that is unknown, stopped or past its
-day is 404, the same as a made-up one. The link's address is runtime/case-share.json "base" (the cloud entry's public
-port); without it there is no link (the desk offers the collage picture instead).
+day is 404, the same as a made-up one. The link is on the site's own address (site.yml host and login_port, e.g.
+https://<site>.local:8443): it opens inside the company network, on devices that trust the company's certificate; for
+a guest outside it the desk makes the collage picture (the site, 2026-12-04: 「不用 就用本地域名就可以」; the cloud entry
+is not opened for it). runtime/case-share.json may set another "base", "days", "max_days", or {"on": false}.
 
 Routes (POST /company/ext/workbench/<route>, the person's desk token; workbench_api.handle hands them here):
   meet_start {lead?, guest?}          a meeting: its id and folder (the folder is closed before this answers)
@@ -864,9 +866,23 @@ def r_meet_drop(ctx, p):
 
 # ---------- 案例分享 ----------
 
+def site_base(runtime: Path) -> str:
+    """The site's own address (site.yml: host, login_port), as the desks and phones reach it."""
+    try:
+        import phone_bind
+        site = phone_bind.load_site(Path(runtime).parent / "site.yml")
+        host = str(site.get("host") or "").strip().lower()
+        port = int(site.get("login_port") or 8443)
+    except Exception:  # noqa: BLE001 - no site.yml: no address
+        return ""
+    if not re.match(r"^[a-z0-9.-]+$", host):
+        return ""
+    return "https://%s%s" % (host, "" if port == 443 else ":%d" % port)
+
+
 def share_conf(runtime: Path) -> dict:
     c = _load(Path(runtime) / SHARE_CONF, {})
-    base = str(c.get("base") or "").rstrip("/")
+    base = "" if c.get("on") is False else str(c.get("base") or site_base(runtime)).rstrip("/")
     try:
         days, most = int(c.get("days") or 7), int(c.get("max_days") or 90)
     except (TypeError, ValueError):
@@ -878,7 +894,7 @@ def r_case_share_make(ctx, p):
     rt, row = _rt(ctx), ctx["row"]
     sc = share_conf(rt)
     if not sc["base"]:
-        raise wa.Refused("在线链接还没开（公司的云入口还没放出分享地址）。先用「生成拼图」发给客人。", 409, code="share-off")
+        raise wa.Refused("在线链接没开。发给客人请用「生成拼图」。", 409, code="share-off")
     name = str(p.get("name") or "")
     try:
         doc = wa._erp(ctx).get(we.CASE_DOCTYPE, name) if name else None

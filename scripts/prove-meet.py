@@ -16,7 +16,8 @@ replaced in process. Proved:
      alone show; without a transcription key the recording and the marks are kept all the same;
   3  who: another employee neither sees nor sends pieces to someone else's meeting; an admin sees it; a dropped
      meeting is gone; a meeting reviewed cannot be dropped;
-  4  案例分享: no link until runtime/case-share.json has the public address (the desk offers the collage); a link to one
+  4  案例分享: the link on the site's own address (site.yml; none without it, none with case-share.json off: the desk
+     offers the collage); a link to one
      case: its page without signing in (title, words, pictures, never the price, no other case), its pictures by
      number only, 404 for an unknown, made-up, stopped or expired token and for a picture it does not have; only the
      maker or an admin stops it;
@@ -266,12 +267,16 @@ def prove_share(root: Path, rt: Path, company: Path, people: dict) -> None:
     wa.handle("case_save", {"name": garden, "fields": {"price": "68000", "price_note": "含花艺 秘密价"}}, dict(people["boss"], login="boss"), people, rt, company,
               erp=we.service_erp(rt))
     st, b, _ = call(rt, company, people, "amy", "case_share_make", {"name": garden})
-    check(st == 409 and b.get("code") == "share-off", "no public address yet: no link, the desk offers the collage (%s)" % st)
-    (rt / "case-share.json").write_text(json.dumps({"base": "https://120.0.0.1:8444", "days": 7}), encoding="utf-8")
+    check(st == 409 and b.get("code") == "share-off", "no site address (no site.yml): no link, the desk offers the collage (%s)" % st)
+    (root / "site.yml").write_text("host: tdh-example.local\nlogin_port: 8443\n", encoding="utf-8")
     st, b, _ = call(rt, company, people, "amy", "case_share_make", {"name": garden, "days": 3})
     tok = b.get("token", "")
-    check(st == 200 and re.match(r"^[A-Za-z0-9_-]{24}$", tok) and b["url"] == "https://120.0.0.1:8444/share/case/" + tok and b["days"] == 3,
-          "a link to one case: 24 characters of randomness, 3 days")
+    check(st == 200 and re.match(r"^[A-Za-z0-9_-]{24}$", tok) and b["url"] == "https://tdh-example.local:8443/share/case/" + tok and b["days"] == 3,
+          "a link to one case on the site's own address (site.yml): 24 characters of randomness, 3 days")
+    (rt / "case-share.json").write_text(json.dumps({"on": False}), encoding="utf-8")
+    st, b2, _ = call(rt, company, people, "amy", "case_share_make", {"name": garden})
+    check(st == 409 and b2.get("code") == "share-off", "case-share.json {on: false}: no links (%s)" % st)
+    (rt / "case-share.json").unlink()
     st, b2, _ = call(rt, company, people, "amy", "case_share_make", {"name": "NOPE"})
     check(st == 404, "no link to a case that is not there (%s)" % st)
     st, other, _ = call(rt, company, people, "cat", "case_share_make", {"name": cases["城市晚宴"]})
