@@ -4,6 +4,13 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.11
+
+**Windows 安装程序可以离线装：程序包放在旁边就不用连公司网**
+- 说明会在公司外面办，来宾的电脑既连不到公司内网，也到不了下载页；安装程序原来一定要在公司网里下载程序包，连不上就报「第一次安装请在公司连公司 Wi-Fi」。现在安装程序所在的文件夹里放着 `CompanyDesk-win.zip`（整包，几百 MB）时，直接从它安装，不联网；旁边有 `MicrosoftEdgeWebview2Setup.exe` 时，缺 WebView2 的电脑也从旁边这份装（`company-setup-offline-v1`）。没有这两个文件时和以前一样。装好以后在公司外走云入口登录（原有的 `company-employee-entry-v1`）。
+- 做法：把 `TDHarness-Setup.exe`、`CompanyDesk-win.zip`、`MicrosoftEdgeWebview2Setup.exe` 放进同一个文件夹发给对方，双击 Setup。
+- 验证到哪：在服务器上用同样的参数编译通过；离线这条路没有在真的 Windows 电脑上装过一遍，Windows 在公司外经云入口登录也还没有真机实测。
+
 ## 2026.12.04.10
 
 **工作台和案例的面板透出皮肤背景；档期栏去掉「导入」「时限」；手机左滑归档按得中**
