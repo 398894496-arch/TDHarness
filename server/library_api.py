@@ -19,12 +19,21 @@ POST /company/ext/library/<route> with the person's desk token:
   facets   {}                                       the tags, counts, who may do what
   list     {scene?, zone?, materials?, colors?, status?, sort?, offset?, limit?}
   item     {id}
-  feedback {id, action: like | unlike | reject | restore}
+  feedback {id, action: good | bad | clear | delete | restore}   (like / unlike / reject still work: good / clear / delete)
+  upload   {image: data URL or base64, name?, note?}  a picture someone adds (group-chat finds): 同事分享, same cleaning
+  taste    {}                                       what people like and do not (their added and voted pictures)
   tag      {id, scene?, zone?, materials?, label?}  a person's correction of the tags
   ingest   {files: [...], source, source_url?, author?, likes?, scene?, zone?, label?}   pictures on the server to take in
   used     {ids: [...]}                             these went into a 设计意向
   status   {}                                       the queue and the last runs
 GET /company/ext/library/img/<id>?s=t|f            the picture (t: small, f: the cleaned full one)
+
+company-library-v2 (BIGDAY, 2026-12-04, bobi: 「素材库有两件事情要做 … 人来评分这个好还是不好 … 人可以人为删除不好的东西 …
+人为可以有添加的入口 … 结合我们之后分享的东西 他也会知道我们越来越想看什么」): each person says 好 or 不好 (one vote each,
+changeable), anyone deletes (turned away with their name; an admin brings it back); the default order counts the votes;
+pictures people add go through the same cleaning as source 同事分享 and, like the company's own past work, are not
+turned away by the model's score; what people add and like (and vote down) is summed up (taste) and given to the model
+that scores new pictures, and to the assistant when it searches.
 """
 from __future__ import annotations
 
@@ -37,13 +46,21 @@ import subprocess
 import sys
 import time
 import uuid
+import base64
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import upscale_sr  # noqa: E402  (a picture's type and size from its header: the people service has no Pillow)
 
 LIB_DIR = "_素材库"
 SUBDIRS = {"f": "图", "t": "缩略图", "o": "原图"}
 ID_RE = re.compile(r"^[0-9a-f]{16}$")
-SOURCES = ("小红书", "Pinterest", "Instagram", "往期案例", "其他")
-SORTS = ("score", "new", "used", "likes")
+SOURCES = ("小红书", "Pinterest", "Instagram", "往期案例", "同事分享", "其他")
+# Pictures people chose themselves: the company's own work and what colleagues add. Smaller ones are kept (upscaled) and
+# the model's score never turns them away.
+OWN_SOURCES = ("往期案例", "同事分享")
+SORTS = ("score", "new", "used", "likes", "people")
+UPLOAD_MAX = 16 * 1024 * 1024
 ADMIN_ROLES = ("admin", "director")
 
 DEFAULT_TAXONOMY = {
@@ -111,6 +128,9 @@ def connect(runtime: Path) -> sqlite3.Connection:
         source TEXT, source_url TEXT, author TEXT, likes INTEGER,
         notes TEXT, added_at INTEGER, added_by TEXT, used INTEGER DEFAULT 0, liked_by TEXT DEFAULT '[]',
         edited_by TEXT, updated_at INTEGER)""")
+    cols = {r[1] for r in con.execute("PRAGMA table_info(items)")}
+    if "disliked_by" not in cols:  # company-library-v2: 不好 votes (a library made before keeps working)
+        con.execute("ALTER TABLE items ADD COLUMN disliked_by TEXT DEFAULT '[]'")
     con.execute("CREATE INDEX IF NOT EXISTS items_status ON items(status)")
     con.execute("CREATE INDEX IF NOT EXISTS items_scene_zone ON items(scene, zone)")
     return con
@@ -154,17 +174,25 @@ def swatch_shares(colors: list, swatches: list) -> dict:
 
 
 # ---- reading -------------------------------------------------------------------------------------------------------
+def _votes(r: sqlite3.Row) -> tuple[list, list]:
+    try:
+        bad = json.loads(r["disliked_by"] or "[]")
+    except (IndexError, KeyError):
+        bad = []
+    return json.loads(r["liked_by"] or "[]"), bad
+
+
 def _row(r: sqlite3.Row, login: str = "", full: bool = False) -> dict:
+    good, bad = _votes(r)
     d = {"id": r["id"], "status": r["status"], "scene": r["scene"] or "", "zone": r["zone"] or "",
          "materials": json.loads(r["materials"] or "[]"), "colors": [c.get("hex") for c in json.loads(r["colors"] or "[]")],
          "label": r["label"] or "", "score": r["score"] or 0, "w": r["w"], "h": r["h"], "source": r["source"] or "",
-         "likes": len(json.loads(r["liked_by"] or "[]")), "used": r["used"] or 0}
+         "likes": len(good), "dislikes": len(bad), "liked": login in good, "disliked": login in bad, "used": r["used"] or 0}
     if full:
         d.update({"reason": r["reason"] or "", "sub": json.loads(r["sub"] or "{}"), "color_shares": json.loads(r["colors"] or "[]"),
                   "src_w": r["src_w"], "src_h": r["src_h"], "source_url": r["source_url"] or "", "author": r["author"] or "",
                   "source_likes": r["likes"], "notes": json.loads(r["notes"] or "{}"), "added_at": r["added_at"],
-                  "added_by": r["added_by"] or "", "edited_by": r["edited_by"] or "",
-                  "liked": login in json.loads(r["liked_by"] or "[]")})
+                  "added_by": r["added_by"] or "", "edited_by": r["edited_by"] or ""})
     return d
 
 
@@ -202,8 +230,10 @@ def list_items(con: sqlite3.Connection, tax: dict, p: dict, login: str, role: st
         where.append("source=?")
         args.append(str(p["source"]))
     sort = str(p.get("sort") or "score")
-    order = {"score": "score DESC, added_at DESC", "new": "added_at DESC", "used": "used DESC, score DESC",
-             "likes": "json_array_length(liked_by) DESC, score DESC"}.get(sort, "score DESC")
+    # company-library-v2: the default order is the model's score with each person's 好 / 不好 counting 10 points.
+    net = "(json_array_length(liked_by) - json_array_length(COALESCE(disliked_by, '[]')))"
+    order = {"score": "(score + 10 * " + net + ") DESC, added_at DESC", "new": "added_at DESC", "used": "used DESC, score DESC",
+             "likes": "json_array_length(liked_by) DESC, score DESC", "people": net + " DESC, score DESC"}.get(sort, "score DESC")
     rows = con.execute("SELECT * FROM items WHERE " + " AND ".join(where) + " ORDER BY " + order, args).fetchall()
     mats = [str(m) for m in (p.get("materials") or []) if m]
     if mats:
@@ -292,26 +322,104 @@ def feedback(con: sqlite3.Connection, p: dict, login: str, role: str) -> dict:
     r = con.execute("SELECT * FROM items WHERE id=?", (str(p.get("id") or ""),)).fetchone()
     if not r:
         return {"ok": False, "error": "没有这张图"}
-    act = str(p.get("action") or "")
-    liked = json.loads(r["liked_by"] or "[]")
+    act = {"like": "good", "unlike": "clear", "reject": "delete"}.get(str(p.get("action") or ""), str(p.get("action") or ""))
+    good, bad = _votes(r)
     now = int(time.time())
-    if act in ("like", "unlike"):
-        if act == "like" and login not in liked:
-            liked.append(login)
-        if act == "unlike" and login in liked:
-            liked.remove(login)
-        con.execute("UPDATE items SET liked_by=?, updated_at=? WHERE id=?", (json.dumps(liked), now, r["id"]))
-    elif act == "reject":
+    if act in ("good", "bad", "clear"):
+        # One vote a person: 好 or 不好, changed by pressing the other, taken back by pressing the same again (clear).
+        good = [x for x in good if x != login]
+        bad = [x for x in bad if x != login]
+        if act == "good":
+            good.append(login)
+        elif act == "bad":
+            bad.append(login)
+        con.execute("UPDATE items SET liked_by=?, disliked_by=?, updated_at=? WHERE id=?", (json.dumps(good), json.dumps(bad), now, r["id"]))
+    elif act == "delete":
         con.execute("UPDATE items SET status='rejected', reason=?, edited_by=?, updated_at=? WHERE id=?",
-                    ("淘汰：" + login, login, now, r["id"]))
+                    ("删除：" + login, login, now, r["id"]))
     elif act == "restore":
         if role not in ADMIN_ROLES:
             return {"ok": False, "error": "只有管理员能把淘汰的图放回来"}
         con.execute("UPDATE items SET status='ok', reason='', edited_by=?, updated_at=? WHERE id=?", (login, now, r["id"]))
     else:
-        return {"ok": False, "error": "action 是 like / unlike / reject / restore"}
+        return {"ok": False, "error": "action 是 good / bad / clear / delete / restore"}
     con.commit()
     return {"ok": True, "item": _row(con.execute("SELECT * FROM items WHERE id=?", (r["id"],)).fetchone(), login, True)}
+
+
+def upload(runtime: Path, company: Path, p: dict, login: str) -> dict:
+    """A picture someone adds (a find from the group chat): kept in 收件/<date>/同事分享 and taken in like any other."""
+    s = str(p.get("image") or "")
+    if s.startswith("data:"):
+        s = s.split(",", 1)[-1]
+    try:
+        raw = base64.b64decode(s, validate=False)
+    except (ValueError, TypeError):
+        raw = b""
+    if not raw:
+        return {"ok": False, "error": "没收到图片"}
+    if len(raw) > UPLOAD_MAX:
+        return {"ok": False, "error": "图片太大（16 MB 以内）"}
+    got = upscale_sr.image_size(raw)
+    if not got or min(got[1], got[2]) < 1:
+        return {"ok": False, "error": "这不是图片（只收 JPG、PNG、WebP、BMP）"}
+    ext = got[0]
+    stem = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", Path(str(p.get("name") or "picture")).stem)[:40] or "picture"
+    who = re.sub(r"[^\w-]+", "_", login)[:24] or "someone"
+    d = lib_root(company) / "收件" / time.strftime("%Y-%m-%d") / "同事分享"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / ("%s-%s-%s-%s%s" % (who, time.strftime("%H%M%S"), uuid.uuid4().hex[:4], stem, ext))
+    f.write_bytes(raw)
+    note = str(p.get("note") or "")[:40]
+    out = enqueue(runtime, company, {"files": [str(f)], "source": "同事分享", "label": note}, login)
+    if out.get("ok"):
+        out["file"] = f.relative_to(Path(company)).as_posix()
+        out["size"] = [got[1], got[2]]
+    return out
+
+
+def _top(counter: dict, n: int) -> list:
+    return [[k, v] for k, v in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0])) if k][:n]
+
+
+def taste(con: sqlite3.Connection, tax: dict) -> dict:
+    """What people like: the pictures they added (同事分享) and the ones they said 好 to; and what they do not: 不好 votes
+    and deletions. Areas, materials, colours (by swatch) and the labels, counted; a short text for the model and the
+    assistant. Measured things only, as the library's tags (no style words are made up)."""
+    pos = {"zone": {}, "material": {}, "color": {}, "label": {}}
+    neg = {"zone": {}, "material": {}, "color": {}, "label": {}}
+    n_pos = n_neg = 0
+    swatches = tax.get("colors", [])
+    for r in con.execute("SELECT * FROM items"):
+        good, bad = _votes(r)
+        w_pos = (1 if r["source"] == "同事分享" else 0) + len(good)
+        w_neg = len(bad) + (1 if str(r["reason"] or "").startswith("删除：") else 0)
+        for w, acc in ((w_pos, pos), (w_neg, neg)):
+            if w <= 0:
+                continue
+            z = ((r["scene"] or "") + " " + (r["zone"] or "")).strip()
+            acc["zone"][z] = acc["zone"].get(z, 0) + w
+            for m in json.loads(r["materials"] or "[]"):
+                acc["material"][m] = acc["material"].get(m, 0) + w
+            for name, share in swatch_shares(json.loads(r["colors"] or "[]"), swatches).items():
+                if share >= 0.2:
+                    acc["color"][name] = acc["color"].get(name, 0) + w
+            if r["label"]:
+                acc["label"][r["label"]] = acc["label"].get(r["label"], 0) + w
+        n_pos += 1 if w_pos > 0 else 0
+        n_neg += 1 if w_neg > 0 else 0
+    liked = {k: _top(v, 8 if k != "label" else 12) for k, v in pos.items()}
+    disliked = {k: _top(v, 6) for k, v in neg.items()}
+    parts = []
+    if n_pos:
+        parts.append("同事们亲手加进来、点了「好」的图（%d 张）多是：区域 %s；材质 %s；颜色 %s；例如：%s。" % (
+            n_pos, "、".join(x[0] for x in liked["zone"][:5]) or "—", "、".join(x[0] for x in liked["material"][:5]) or "—",
+            "、".join(x[0] for x in liked["color"][:5]) or "—", "、".join(x[0] for x in liked["label"][:8]) or "—"))
+    if n_neg:
+        parts.append("点了「不好」或删掉的（%d 张）多是：区域 %s；材质 %s；例如：%s。" % (
+            n_neg, "、".join(x[0] for x in disliked["zone"][:4]) or "—", "、".join(x[0] for x in disliked["material"][:4]) or "—",
+            "、".join(x[0] for x in disliked["label"][:5]) or "—"))
+    return {"ok": True, "liked": liked, "disliked": disliked, "n_liked": n_pos, "n_disliked": n_neg, "text": "".join(parts)}
 
 
 def retag(con: sqlite3.Connection, tax: dict, p: dict, login: str) -> dict:
@@ -378,6 +486,11 @@ def handle(route: str, payload: dict, row: dict, runtime: Path, company: Path) -
             return (200 if out.get("ok") else 400), out
         if route == "used":
             return 200, mark_used(con, p)
+        if route == "upload":
+            out = upload(runtime, company, p, login)
+            return (200 if out.get("ok") else 400), out
+        if route == "taste":
+            return 200, taste(con, tax)
         if route == "status":
             return 200, status(con, runtime)
         return 404, {"ok": False, "error": "没有这个功能：" + route}

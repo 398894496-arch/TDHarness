@@ -103,6 +103,7 @@ window.__ModuleLoader__.load({
 		// The middle tabs this site shows besides 助手 (site patch patch_site_brand.py, runtime\brand\tabs.txt): "*" all,
 		// otherwise a comma list of erp / mail / library ("" = 助手 only). @@SITE_TABS
 		const SITE_TABS = "*";
+		try { window.__tdhSiteTabs = SITE_TABS; } catch (err) {} // company-library-v2: 加入素材库 on pictures only where the tab is on
 		// 1: draw the site's images in their own colours (a coloured logo), not as a mask in the chrome's ink.
 		const SITE_BRAND_COLOR = 0;
 
@@ -10792,21 +10793,37 @@ window.__ModuleLoader__.load({
 			st.textContent = WB_CSS;
 			document.head.appendChild(st);
 		}
-		function wbCall(route, body) {
-			return fetch("/company/workbench/call", {
+		// company-library-v2 (BIGDAY B2 / B3, 2026-12-04: 「切到素材库白屏」「显示这台电脑连不上公司的服务器」): a release restarts the
+		// server desk (and the hub the Mac's relay goes through) for about a minute; meanwhile a page's call gets no answer or
+		// the relay's plain-text 「连不上公司服务器（ECONNRESET）」, never the route. Such a call is tried again (1.5 s, 3 s, 6 s)
+		// and then reported as transient, so a page keeps what it shows and reconnects instead of emptying itself.
+		function deskPost(url, hdr, route, body, tries) {
+			const n = tries || 0;
+			const again = function (fail) {
+				if (n >= 3) return fail;
+				return new Promise(function (r) { setTimeout(r, 1500 * Math.pow(2, n)); }).then(function () { return deskPost(url, hdr, route, body, n + 1); });
+			};
+			return fetch(url, {
 				method: "POST",
 				credentials: "same-origin",
-				headers: { "Accept": "application/json", "Content-Type": "application/json", "X-TDH-Workbench": "1" },
+				headers: Object.assign({ "Accept": "application/json", "Content-Type": "application/json" }, hdr),
 				body: JSON.stringify({ route: "/" + route, body: body || {} })
 			}).then(function (res) {
-				return res.json().catch(function () { return { ok: false, error: "这台电脑连不上公司服务器。" }; }).then(function (j) {
-					j = j || { ok: false, error: "没有回答" };
-					if (j.error === "bad-token") j.error = "TDH 的登录过期了，请重新打开 TDH。";
-					if (j.error === "header") j.error = "这个页面不能打开工作台。";
-					j.httpStatus = res.status;
-					return j;
+				return res.text().then(function (t) {
+					let j = null;
+					try { j = JSON.parse(t); } catch (err) { j = null; }
+					if (j && typeof j === "object") { j.httpStatus = res.status; return j; }
+					return again({ ok: false, transient: true, httpStatus: res.status, error: "TDH 工作台正在重启或重连（发新版时会这样，一般一分钟内好），会自动再试。" });
 				});
-			}, function () { return { ok: false, error: "这台电脑连不上公司服务器。", httpStatus: 0 }; });
+			}, function () { return again({ ok: false, transient: true, httpStatus: 0, error: "连不上本机的 TDH 工作台，正在重连…" }); });
+		}
+		function wbCall(route, body) {
+			return deskPost("/company/workbench/call", { "X-TDH-Workbench": "1" }, route, body).then(function (j) {
+				j = j || { ok: false, error: "没有回答" };
+				if (j.error === "bad-token") j.error = "TDH 的登录过期了，请重新打开 TDH。";
+				if (j.error === "header") j.error = "这个页面不能打开工作台。";
+				return j;
+			});
 		}
 		function wbImg(kind, name, size) { return "/company/workbench/img?k=" + kind + "&n=" + encodeURIComponent(name) + "&s=" + (size === "f" ? "f" : "t"); }
 		const WB_ICONS = {
@@ -12832,20 +12849,21 @@ window.__ModuleLoader__.load({
 		// line in the assistant: it searches in this person's own Chrome and sends what it keeps through the same cleaning.
 		const LIB_PANEL = "company-library";
 		let libAskFn = null;
-		let libGiveFn = null; // company-library-viewer-v1: 交给助手 (a new chat with the picture in its input box)
+		let libGiveFn = null;
+		let libUseFn = null; // company-library-v2: 用到设计意向 (the picture and the ask into the conversation being worked in) // company-library-viewer-v1: 交给助手 (a new chat with the picture in its input box)
 		function libCall(route, body) {
-			return fetch("/company/library/call", {
-				method: "POST",
-				credentials: "same-origin",
-				headers: { "Accept": "application/json", "Content-Type": "application/json", "X-TDH-Library": "1" },
-				body: JSON.stringify({ route: "/" + route, body: body || {} })
-			}).then(function (res) {
-				return res.json().catch(function () { return { ok: false, error: "这台电脑连不上公司服务器。" }; }).then(function (j) {
-					if (j && j.error === "bad-token") j.error = "TDH 的登录过期了，请重新打开 TDH。";
-					if (j && j.error === "header") j.error = "这个页面不能打开素材库。";
-					return j || { ok: false, error: "没有回答" };
-				});
-			}, function () { return { ok: false, error: "这台电脑连不上公司服务器。" }; });
+			return deskPost("/company/library/call", { "X-TDH-Library": "1" }, route, body).then(function (j) {
+				j = j || { ok: false, error: "没有回答" };
+				if (j.error === "bad-token") j.error = "TDH 的登录过期了，请重新打开 TDH。";
+				if (j.error === "header") j.error = "这个页面不能打开素材库。";
+				// The desk answered but could not reach the site (LAN and the cloud entry both down): also worth retrying.
+				// Or the desk's own proxy to the site failed (company-proxy ECONNREFUSED / socket hang up / a timeout).
+				if (j.error === "这台电脑连不上公司服务器。" || /^company-proxy |ECONNREFUSED|ECONNRESET|socket hang up|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/.test(String(j.error || ""))) {
+					j.error = "这台电脑连不上公司服务器（局域网和云入口都没通），会自动再试。";
+					j.transient = true;
+				}
+				return j;
+			});
 		}
 		// company-library-grid-v1: the grid pictures were made again as 3:4 (480x640); the version mark keeps a desk from
 		// showing the old ones it kept for a day.
@@ -12896,7 +12914,19 @@ window.__ModuleLoader__.load({
 			".tl-btn:hover { background: var(--look-card); } .tl-side .tl-btn { background: var(--look-soft); }",
 			".tl-btn.main { background: var(--look-ink); color: var(--look-page); border-color: transparent; font-weight: 600; }",
 			".tl-btn.main:hover { background: var(--look-ink); transform: translateY(-1px); }",
-			".tl-note { font-size: 12px; color: var(--look-ink2); line-height: 1.6; }"
+			".tl-note { font-size: 12px; color: var(--look-ink2); line-height: 1.6; }",
+			// company-library-v2: 好 / 不好 / 删除 on a card (shown on hover, and always once voted), the drop area, reconnecting.
+			".tl-qa { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }",
+			".tl-card:hover .tl-qa, .tl-qa.has { opacity: 1; }",
+			".tl-qa button { border: 1px solid var(--look-glass-line); background: var(--look-glass); color: var(--look-ink); border-radius: 999px; padding: 3px 9px; font-size: 11.5px; cursor: pointer; font-family: inherit;",
+			"  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: var(--look-shadow); }",
+			".tl-qa button.on { background: var(--look-ink); color: var(--look-page); border-color: transparent; }",
+			".tl-qa button.warn { background: #d9473f; color: #fff; border-color: transparent; }",
+			".tl-drop { position: absolute; inset: 10px; z-index: 5; border: 2px dashed var(--look-ink2); border-radius: 22px; display: flex; align-items: center; justify-content: center;",
+			"  background: var(--look-glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); font-size: 15px; color: var(--look-ink); pointer-events: none; }",
+			".tl-offline { font-size: 12px; color: var(--look-ink); background: var(--look-soft); border-radius: 10px; padding: 6px 10px; }",
+			".tl-oops { margin: 40px auto; max-width: 420px; padding: 18px 20px; border-radius: 22px; background: var(--look-glass); border: 1px solid var(--look-glass-line); color: var(--look-ink);",
+			"  box-shadow: var(--look-shadow); font-family: " + FONT + "; font-size: 13px; line-height: 1.7; }"
 		].join("\n");
 		function LibGlyph(props) {
 			const size = (props && props.size) || 16;
@@ -13022,13 +13052,21 @@ window.__ModuleLoader__.load({
 			React.useEffect(function () { setOrig(false); }, [sel && sel.id]);
 			const [queue, setQueue] = React.useState(null);
 			const seq = React.useRef(0);
+			// company-library-v2: reconnecting after a failed call (the pictures already shown stay), pictures being added,
+			// a file dragged over the page, the card whose 删除 waits for a second press.
+			const [offline, setOffline] = React.useState(false);
+			const [tick, setTick] = React.useState(0);
+			const [adding, setAdding] = React.useState(0);
+			const [dragOn, setDragOn] = React.useState(false);
+			const [confirmDel, setConfirmDel] = React.useState("");
+			const fileIn = React.useRef(null);
 			const tax = (facets && facets.taxonomy) || { scenes: [], zones: {}, materials: [], colors: [] };
 			const counts = (facets && facets.counts) || { scene: {}, zone: {}, material: {} };
 			const admin = !!(facets && facets.admin);
 			function loadFacets() {
 				return libCall("facets", {}).then(function (j) {
-					if (!j || !j.ok) { setErr((j && j.error) || "素材库没打开"); return; }
-					setErr(""); setFacets(j);
+					if (!j || !j.ok) { setErr((j && j.error) || "素材库没打开"); setOffline(!!(j && j.transient)); return; }
+					setErr(""); setOffline(false); setFacets(j);
 				});
 			}
 			function loadList() {
@@ -13036,8 +13074,14 @@ window.__ModuleLoader__.load({
 				more.current = false;
 				return libCall("list", { scene: scene, zone: zone, materials: mats, colors: cols, status: status, sort: sort, limit: 120 }).then(function (j) {
 					if (n !== seq.current) return;
-					if (!j || !j.ok) { setErr((j && j.error) || "图片没打开"); setList({ items: [], total: 0 }); return; }
-					setErr(""); setList(j);
+					// company-library-v2: a failed call does not empty the page (bobi saw it all go: 「大家都没了」); it reconnects.
+					if (!j || !j.ok) {
+						setErr((j && j.error) || "图片没打开");
+						setOffline(!!(j && j.transient));
+						setList(function (old) { return old && old.items && old.items.length ? old : { items: [], total: 0, failed: true }; });
+						return;
+					}
+					setErr(""); setOffline(false); setList(j);
 				});
 			}
 			// company-library-grid-v1: the next 120 when the grid is scrolled near its end (one page used to be all).
@@ -13072,6 +13116,26 @@ window.__ModuleLoader__.load({
 				return function () { clearInterval(t); st.remove(); };
 			}, []);
 			React.useEffect(function () { loadList(); }, [scene, zone, mats.join("|"), cols.join("|"), status, sort]);
+			// company-library-v2: while the desk or the site is away, try again every 8 s until it answers.
+			React.useEffect(function () {
+				if (!offline) return undefined;
+				const t = setTimeout(function () { loadFacets(); loadList(); loadQueue(); setTick(function (x) { return x + 1; }); }, 8000);
+				return function () { clearTimeout(t); };
+			}, [offline, tick]);
+			// Pictures pasted while the 素材库 is in front (not into a text box) are added.
+			React.useEffect(function () {
+				const onPaste = function (e) {
+					const root = document.querySelector(".tl-root");
+					if (!root || !root.offsetParent || sel) return;
+					const a = document.activeElement;
+					if (a && a !== document.body && !root.contains(a)) return;
+					if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable)) return;
+					const files = e.clipboardData && e.clipboardData.files;
+					if (files && files.length) { e.preventDefault(); addFiles(files); }
+				};
+				document.addEventListener("paste", onPaste);
+				return function () { document.removeEventListener("paste", onPaste); };
+			});
 			function toggle(arr, setArr, v) { setArr(arr.indexOf(v) >= 0 ? arr.filter(function (x) { return x !== v; }) : arr.concat([v])); }
 			function chip(label, on, onClick, n) {
 				return h("button", { key: label, className: "tl-chip" + (on ? " on" : ""), onClick: onClick }, label, n != null ? h("i", null, n) : null);
@@ -13079,7 +13143,65 @@ window.__ModuleLoader__.load({
 			function act(id, action) {
 				return libCall("feedback", { id: id, action: action }).then(function (j) {
 					if (!j || !j.ok) { setErr((j && j.error) || "没改成"); return; }
-					setSel(j.item); loadList(); loadFacets();
+					// company-library-v2: the card changes in place (a deleted one leaves the 在库 grid), no reload of the page.
+					setSel(function (old) { return old && old.id === id ? j.item : old; });
+					setList(function (old) {
+						if (!old) return old;
+						const gone = action === "delete" && status === "ok";
+						return Object.assign({}, old, {
+							total: gone ? Math.max(0, old.total - 1) : old.total,
+							items: old.items.filter(function (x) { return !(gone && x.id === id); }).map(function (x) {
+								return x.id === id ? Object.assign({}, x, { likes: j.item.likes, dislikes: j.item.dislikes, liked: j.item.liked, disliked: j.item.disliked, status: j.item.status }) : x;
+							})
+						});
+					});
+					if (action === "delete" || action === "restore") loadFacets();
+				});
+			}
+			// One vote a person: pressing 好 again takes it back; 不好 the same.
+			function vote(it, kind) {
+				return act(it.id, kind === "good" ? (it.liked ? "clear" : "good") : (it.disliked ? "clear" : "bad"));
+			}
+			function del(it) {
+				if (confirmDel !== it.id) {
+					setConfirmDel(it.id);
+					setTimeout(function () { setConfirmDel(function (c) { return c === it.id ? "" : c; }); }, 3000);
+					return;
+				}
+				setConfirmDel("");
+				act(it.id, "delete").then(function () { csToast("删掉了（在「已淘汰」里，管理员能放回来）"); });
+			}
+			// company-library-v2: 添加图片 — chosen, dragged in or pasted; each one through the same cleaning as 同事分享.
+			function libPictureData(file) {
+				const plain = /^image\/(jpeg|png|webp|bmp)$/.test(file.type) && file.size <= 12 * 1024 * 1024;
+				const asUrl = function (blob) {
+					return new Promise(function (res, rej) { const fr = new FileReader(); fr.onload = function () { res(String(fr.result)); }; fr.onerror = function () { rej(new Error("read")); }; fr.readAsDataURL(blob); });
+				};
+				if (plain) return asUrl(file);
+				return createImageBitmap(file).then(function (bmp) {
+					const k = Math.min(1, 4096 / Math.max(bmp.width, bmp.height));
+					const c = document.createElement("canvas");
+					c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+					c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+					return new Promise(function (res) { c.toBlob(res, "image/jpeg", 0.92); });
+				}).then(asUrl);
+			}
+			function addFiles(fileList) {
+				const pics = Array.prototype.filter.call(fileList || [], function (f) { return /^image\//.test(f.type) || /\.(jpe?g|png|webp|bmp)$/i.test(f.name || ""); });
+				if (!pics.length) { csToast("没有能收的图片（JPG、PNG、WebP）"); return Promise.resolve(0); }
+				setAdding(function (n) { return n + pics.length; });
+				let okN = 0;
+				const bad = [];
+				return pics.reduce(function (chain, f) {
+					return chain.then(function () {
+						return libPictureData(f).then(function (url) { return libCall("upload", { name: f.name || "picture", image: url }); }).then(function (j) {
+							if (j && j.ok) okN++; else bad.push((j && j.error) || "没传上");
+						}, function () { bad.push("这张读不了"); }).then(function () { setAdding(function (n) { return Math.max(0, n - 1); }); });
+					});
+				}, Promise.resolve()).then(function () {
+					csToast(okN ? "收到 " + okN + " 张：正在去水印、补清晰度、打标签，几分钟后出现在库里" + (bad.length ? "；" + bad.length + " 张没收：" + bad[0] : "") : "没收进来：" + (bad[0] || "不是图片"));
+					loadQueue();
+					return okN;
 				});
 			}
 			function retag(id, patch) {
@@ -13135,6 +13257,19 @@ window.__ModuleLoader__.load({
 					return libGiveFn(f);
 				}, function () { csToast("这张图没读出来，稍后再试"); });
 			}
+			// company-library-v2: 用到设计意向 (bobi: 「如果意向做得不好 哪一part需要替换 我在这里面选择 我可以直接告诉AI」): the
+			// picture goes into the conversation being worked in, with the ask; the person names which part, the
+			// wedding-design-intent skill swaps that one picture and makes the PDF again.
+			function useInIntent() {
+				if (!libUseFn) return;
+				const what = [sel.zone, sel.label].filter(Boolean).join(" · ") || "素材库的图";
+				const line = "用这张素材库的图（" + what + "）替换设计意向里的「 」那一块（例如 主仪式第 2 张），别的不动，改完重新出 PDF。";
+				selFile().then(function (f) {
+					libCall("used", { ids: [sel.id] });
+					setSel(null);
+					return libUseFn(f, line);
+				}, function () { csToast("这张图没读出来，稍后再试"); });
+			}
 			function askSearch() {
 				const where = [scene || "户外", zone].filter(Boolean).join(" ");
 				const line = "帮我给素材库搜一批「" + (where || "婚礼") + (mats.length ? " " + mats.join(" ") : "") + "」的真实婚礼现场图片：用我的 Chrome 在小红书和 Pinterest 搜，挑好的下载进素材库（按 material-library 技能做）。";
@@ -13151,9 +13286,11 @@ window.__ModuleLoader__.load({
 					h("span", { style: { flex: 1 } }),
 					h("span", { className: "tl-note" }, (facets ? facets.total : 0) + " 张" + (waiting ? " · 还有 " + waiting + " 批在处理" : "")),
 					h("select", { className: "tl-btn", value: sort, onChange: function (e) { setSort(e.target.value); } },
-						h("option", { value: "score" }, "按评分"), h("option", { value: "new" }, "最新"), h("option", { value: "used" }, "最常用"), h("option", { value: "likes" }, "点赞多")),
+						h("option", { value: "score" }, "综合评分"), h("option", { value: "people" }, "大家觉得好"), h("option", { value: "new" }, "最新"), h("option", { value: "used" }, "最常用")),
 					h("select", { className: "tl-btn", value: status, onChange: function (e) { setStatus(e.target.value); } },
 						h("option", { value: "ok" }, "在库"), h("option", { value: "rejected" }, "已淘汰"), h("option", { value: "pending" }, "待打标签")),
+					h("button", { className: "tl-btn", title: "群里看到的好图：选文件，或直接拖进来、粘贴", onClick: function () { if (fileIn.current) fileIn.current.click(); } }, adding ? "添加中… " + adding : "添加图片"),
+					h("input", { ref: fileIn, type: "file", accept: "image/*", multiple: true, style: { display: "none" }, onChange: function (e) { addFiles(e.target.files); e.target.value = ""; } }),
 					h("button", { className: "tl-btn main", onClick: askSearch }, "搜一批")),
 				scene ? h("div", { className: "tl-row" },
 					h("span", { className: "tl-k" }, "区域"),
@@ -13168,12 +13305,19 @@ window.__ModuleLoader__.load({
 						return h("button", { key: c.name, title: c.name, className: "tl-sw" + (cols.indexOf(c.name) >= 0 ? " on" : ""), style: { background: c.hex }, onClick: function () { toggle(cols, setCols, c.name); } });
 					}),
 					cols.length ? h("button", { className: "tl-chip", onClick: function () { setCols([]); } }, "清除颜色") : null),
-				err ? h("div", { className: "tl-note", style: { color: T.err } }, err) : null);
+				offline ? h("div", { className: "tl-offline" }, "正在重连… " + err + " 已有的图照常看。") :
+					err ? h("div", { className: "tl-note", style: { color: T.err } }, err) : null);
 			const grid = h("div", { className: "tl-grid", onScroll: onGridScroll },
-				list && !list.items.length ? h("div", { className: "tl-note" }, status === "ok" ? "这个条件下还没有图。点「搜一批」让助手去找。" : "没有。") : null,
+				list && !list.items.length ? h("div", { className: "tl-note" }, list.failed || err ? "图片还没取到，连上后会自动出现。" :
+					status === "ok" ? "这个条件下还没有图。点「搜一批」让助手去找，或者点「添加图片」把群里看到的好图加进来。" : "没有。") : null,
 				(list ? list.items : []).map(function (it) {
+					const stop = function (fn) { return function (e) { e.stopPropagation(); fn(); }; };
 					return h("div", { key: it.id, className: "tl-card", onClick: function () { open(it); } },
 						h("img", { src: libImg(it.id, "t"), loading: "lazy", alt: it.label || "" }),
+						status === "ok" ? h("div", { className: "tl-qa" + (it.liked || it.disliked || confirmDel === it.id ? " has" : "") },
+							h("button", { type: "button", className: it.liked ? "on" : "", title: "我觉得好（再点一下取消）", onClick: stop(function () { vote(it, "good"); }) }, "好" + (it.likes ? " " + it.likes : "")),
+							h("button", { type: "button", className: it.disliked ? "on" : "", title: "我觉得不好（再点一下取消）", onClick: stop(function () { vote(it, "bad"); }) }, "不好" + (it.dislikes ? " " + it.dislikes : "")),
+							h("button", { type: "button", className: confirmDel === it.id ? "warn" : "", title: "删掉这张（管理员能从「已淘汰」放回来）", onClick: stop(function () { del(it); }) }, confirmDel === it.id ? "确认删除" : "删除")) : null,
 						h("div", { className: "tl-cap" },
 							h("span", { title: [it.zone, it.label].filter(Boolean).join(" · ") || it.scene }, [it.zone, it.label].filter(Boolean).join(" · ") || it.scene),
 							h("span", { className: "tl-dots" }, (it.colors || []).slice(0, 4).map(function (c, i) { return h("span", { key: i, style: { background: c } }); }))));
@@ -13193,6 +13337,7 @@ window.__ModuleLoader__.load({
 						// company-library-viewer-v1: what to do with it — to the assistant, to a colleague or a chat, to this computer.
 						h("div", { className: "tl-row" },
 							h("button", { className: "tl-btn main", title: "开一个新对话，把这张图放进输入框", onClick: give }, "交给助手"),
+							h("button", { className: "tl-btn", title: "放进正在做设计意向的对话，告诉助手替换意向里的哪一块", onClick: useInIntent }, "用到设计意向"),
 							h("button", { className: "tl-btn", title: "发给同事或群聊", onClick: function () { setFwd(true); } }, "转发"),
 							h("button", { className: "tl-btn", title: "下载这张图", onClick: download }, "下载")),
 						h("div", { className: "tl-note" }, "评分 " + sel.score + (sel.status !== "ok" ? " · " + (sel.reason || sel.status) : "") + " · " + sel.w + "×" + sel.h +
@@ -13218,15 +13363,46 @@ window.__ModuleLoader__.load({
 						h("div", { className: "tl-note" }, "来源：" + (sel.source || "") + (sel.author ? " · " + sel.author : "") + (sel.source_likes ? " · 原帖收藏 / 赞 " + sel.source_likes : "")),
 						sel.source_url ? h("a", { className: "tl-note", href: sel.source_url, target: "_blank", rel: "noreferrer" }, "打开原帖") : null,
 						h("div", { className: "tl-row" },
-							h("button", { className: "tl-btn", onClick: function () { act(sel.id, sel.liked ? "unlike" : "like"); } }, sel.liked ? "取消点赞" : "点赞 " + (sel.likes || 0)),
-							sel.status === "ok" ? h("button", { className: "tl-btn", onClick: function () { act(sel.id, "reject"); } }, "淘汰") : null,
+							h("button", { className: "tl-btn" + (sel.liked ? " main" : ""), title: "我觉得好（再点一下取消）", onClick: function () { vote(sel, "good"); } }, "好 " + (sel.likes || 0)),
+							h("button", { className: "tl-btn" + (sel.disliked ? " main" : ""), title: "我觉得不好（再点一下取消）", onClick: function () { vote(sel, "bad"); } }, "不好 " + (sel.dislikes || 0)),
+							sel.status === "ok" ? h("button", { className: "tl-btn", title: "删掉这张（管理员能从「已淘汰」放回来）", onClick: function () { del(sel); } }, confirmDel === sel.id ? "确认删除" : "删除") : null,
 							sel.status !== "ok" && admin ? h("button", { className: "tl-btn", onClick: function () { act(sel.id, "restore"); } }, "放回库里") : null))), document.body);
 			}
 			const sheet = fwd && sel ? h(ForwardSheet, { item: { title: selName(), name: selName() },
 				send: function (topics, note) { return selFile().then(function (f) { return forwardFile(f, topics, note); }); },
 				onClose: function () { setFwd(false); } }) : null;
 			// data-tdh-no-media-bar: no 超分 / 局部修改 on these pictures (the viewer is the way in).
-			return h("div", { className: "tl-root", "data-tdh-no-media-bar": "1", style: { position: "relative" } }, bar, grid, view, sheet);
+			const dropOn = function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) { e.preventDefault(); setDragOn(true); } };
+			return h("div", { className: "tl-root", "data-tdh-no-media-bar": "1", style: { position: "relative" },
+				onDragOver: dropOn, onDragEnter: dropOn,
+				onDragLeave: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setDragOn(false); },
+				onDrop: function (e) { if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); setDragOn(false); addFiles(e.dataTransfer.files); } } },
+				bar, grid, view, sheet, dragOn ? h("div", { className: "tl-drop" }, "松手就加进素材库（去水印、补清晰度、打标签）") : null);
+		}
+		// company-library-v2 (B3: 「它就翻白屏了」): if the page ever throws while drawing, the 素材库 shows a card to reopen it
+		// instead of taking the whole window down with it.
+		// (Made on first use: a React without Component, as in the desk proofs' stand-in, just draws the page.)
+		let LibBoundary = null;
+		function libBoundary() {
+			if (LibBoundary || typeof React.Component !== "function") return LibBoundary;
+			LibBoundary = class extends React.Component {
+				constructor(props) { super(props); this.state = { err: null }; }
+				static getDerivedStateFromError(err) { return { err: err }; }
+				componentDidCatch(err) { try { console.error("[素材库]", err); } catch (e) {} }
+				render() {
+					if (!this.state.err) return this.props.children;
+					const self = this;
+					return React.createElement("div", { className: "tl-oops" },
+						React.createElement("b", null, "素材库这一页出了点问题"),
+						React.createElement("div", null, "别的页面不受影响。点下面重新打开；一直这样，把这句话发给管理员：" + String((this.state.err && this.state.err.message) || this.state.err).slice(0, 160)),
+						React.createElement("button", { type: "button", className: "tl-btn main", style: { marginTop: 8 }, onClick: function () { self.setState({ err: null }); } }, "重新打开素材库"));
+				}
+			};
+			return LibBoundary;
+		}
+		function LibraryPanel() {
+			const B = libBoundary();
+			return B ? React.createElement(B, null, React.createElement(LibraryPage)) : React.createElement(LibraryPage);
 		}
 		const MAIL_PANEL = "company-mail";
 		const MAIL_UPLOAD_MAX = 11 * 1024 * 1024;
@@ -14311,6 +14487,15 @@ window.__ModuleLoader__.load({
 				setTimeout(put, 400);
 			};
 			// company-library-viewer-v1: 交给助手 from the big picture: to the assistant, a new chat, the picture in its box.
+			libUseFn = function (file, line) {
+				try { ctx.layout.selectPanel(null); } catch (err) {}
+				const have = composerSessionId;
+				return (have ? Promise.resolve(true) : artNewChat()).then(function () { return landDeskFiles([file], composerSessionId || undefined); }).then(function (n) {
+					setTimeout(function () { insertDeskTextFn(" " + line, composerSessionId || undefined, false); }, 300);
+					if (n) csToast(have ? "图放进了当前对话：在「 」里写清楚换哪一块，再发送" : "开了新对话：先说是哪份设计意向，再写清楚换哪一块");
+					return n;
+				}, function () { csToast("这张图没放进去，稍后再试"); return 0; });
+			};
 			libGiveFn = function (file) {
 				try { ctx.layout.selectPanel(null); } catch (err) {}
 				return artNewChat().then(function () { return landDeskFiles([file]); }).then(function (n) {
@@ -14322,7 +14507,7 @@ window.__ModuleLoader__.load({
 				return ctx.slots.register({
 					name: "main",
 					key: LIB_PANEL
-				}, LibraryPage);
+				}, LibraryPanel);
 			});
 			ctx.slots.inject("sidebar.panellist", function () {
 				return ctx.slots.register({

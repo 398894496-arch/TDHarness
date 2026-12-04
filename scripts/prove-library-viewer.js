@@ -59,7 +59,7 @@ assert.ok(page.includes('a.download = selName()') && page.includes('libImg(sel.i
 assert.ok(page.includes('onPrev: function () { step(-1); }') && page.includes('if (j >= items.length - 5) loadMore();'), '← → through the grid, the next page when near its end');
 
 // What was there stays.
-for (const k of ['看原图', '取消点赞', '"淘汰"', '"放回库里"', 'retag(sel.id, { scene:', 'retag(sel.id, { zone:']) assert.ok(page.includes(k), 'kept: ' + k);
+for (const k of ['看原图', '"好 " + (sel.likes || 0)', '"不好 " + (sel.dislikes || 0)', '"删除"', '"放回库里"', 'retag(sel.id, { scene:', 'retag(sel.id, { zone:']) assert.ok(page.includes(k), 'kept: ' + k);
 // company-library-skin-v1: the page wears the TDH skin (「背景色要求跟皮肤颜色统一！」): no plain bg-base white, every colour a
 // --look-* value (light and dark follow body[data-ds-dark-theme]); the big picture keeps its dark ground.
 const css = src.slice(src.indexOf('const LIB_CSS = ['), src.indexOf('].join("\\n");', src.indexOf('const LIB_CSS = [')));
