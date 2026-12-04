@@ -500,7 +500,7 @@ def b64(data: bytes) -> str:
     return base64.b64encode(data).decode()
 
 
-def prove_crm(rt: Path, company: Path, people: dict) -> None:
+def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     """BIGDAY 2026-12-04 (company-workbench-crm-v1, -hotels-v1): 客户跟进 one table (an enquiry not yet an opportunity, or
     the opportunity; the step it is at), 群名, 流失结果 and 流失原因, the last 跟进 and who wrote it, an enquiry's notes on
     its opportunity; 按人统计 (every customer and every order a person has, the orders they changed); a thing's photo
@@ -594,6 +594,31 @@ def prove_crm(rt: Path, company: Path, people: dict) -> None:
     st, tme = call(rt, company, people, "amy", "team")
     check(st == 200 and not tme["admin"] and [p["login"] for p in tme["people"]] == ["amy"] and tme["unassigned"] == []
           and all(o["id"] for o in tme["people"][0]["updated"]), "an employee sees only their own line")
+    # the older system's names: an admin who reassigns on the page sets the whole list (the name off the roster goes);
+    # the aliases file and a second import move a name to its login, so a customer counts once
+    o2 = next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O2")
+    before = ppl["~旧同事"]["customers_n"]
+    st, ra = call(rt, company, people, "boss", "opp_save", {"name": o2["name"], "fields": {"followers": "boss", "venue": o2.get("venue") or ""}})
+    st2, t2 = call(rt, company, people, "boss", "team")
+    p2 = {p["login"]: p for p in t2["people"]}
+    check(st == 200 and not ra["record"].get("followers_text") and ra["record"]["followers_names"] == "老板"
+          and p2["~旧同事"]["customers_n"] == before - 1 and any(c["name"] == o2["name"] for c in p2["boss"]["customers"]),
+          "an admin reassigns on the page: the old name goes with it (counted under the new person only)")
+    st, same = call(rt, company, people, "boss", "opp_save", {"name": next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O1")["name"],
+                                                             "fields": {"followers": "amy", "budget": "6w"}})
+    check(same["record"].get("followers_text") == "旧同事", "an edit that leaves the followers as they were keeps the old name")
+    (rt / "workbench-aliases.json").write_text(json.dumps({"旧同事": "bob"}, ensure_ascii=False), encoding="utf-8")
+    rc, out = quiet(wi.main, ["run", "--runtime", str(rt), "--source", str(src), "--company", str(company), "--as", "boss", "--only", "lead,opp"])
+    wa._CACHE.clear()                       # the import is another process on a site: the service's short cache, here at once
+    o1 = next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O1")
+    o2 = next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O2")
+    st3, t3 = call(rt, company, people, "boss", "team")
+    p3 = {p["login"]: p for p in t3["people"]}
+    check(rc == 0 and wa._logins(o1.get("followers")) == ["amy", "bob"] and not o1.get("followers_text")
+          and wa._logins(o2.get("followers")) == ["boss"] and not o2.get("followers_text") and "~旧同事" not in p3
+          and any(c["name"] == o1["name"] for c in p3["bob"]["customers"]),
+          "an aliases file and a second import: the name goes to its login beside who was there, once; a reassigned one stays reassigned")
+    (rt / "workbench-aliases.json").unlink()
     # 新增物品 with its photo (B8)
     st, ip = call(rt, company, people, "boss", "item_photo", {"name": "C002", "file": b64(JPEG), "thumb": "data:image/jpeg;base64," + b64(JPEG), "filename": "新照片.jpg"})
     url = erp.docs["Item"]["C002"].get("image") or ""
@@ -776,7 +801,7 @@ def main() -> None:
     try:
         rt, company, people, _src = prove_module(root, erp)
         prove_routes(rt, company, people)
-        prove_crm(rt, company, people)
+        prove_crm(rt, company, people, _src)
         prove_service(root, rt)
         prove_files()
     finally:

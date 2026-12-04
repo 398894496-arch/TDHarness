@@ -200,6 +200,17 @@ class Run:
             have[src] = dict(got, tdh_src=src)
             return got["name"]
         fill = {k: v for k, v in doc.items() if k.startswith("tdh_") and v not in (None, "", 0) and old.get(k) in (None, "", 0)}
+        # a name kept as text (not on the roster at the last run) that the roster or the aliases file now knows: moved to the
+        # people field beside who is already there, so the customer is that person's, once (company-workbench-crm-v1)
+        for k in [k for k in doc if k.endswith("_text") and k[:-5] in doc]:
+            had = str(old.get(k) or "").strip()
+            if not had:
+                continue
+            logins, rest = self.names.split(had)
+            if logins:
+                now = [x for x in re.split(r"[,\s]+", str(old.get(k[:-5]) or "")) if x]
+                fill[k[:-5]] = ",".join(dict.fromkeys(now + logins))
+                fill[k] = "/".join(rest)
         if fill and not self.dry:
             self.erp.update(doctype, old["name"], fill)
             rep["filled"] += 1

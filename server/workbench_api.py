@@ -687,6 +687,15 @@ def _write(ctx, kind, name, changes: dict) -> dict:
     return got
 
 
+def _replace_people(kind: str, f: dict, r: dict) -> None:
+    """An admin who changes who follows (or received) a customer on the page sets the whole list: the older system's names
+    kept beside it (followers_text, not on the roster) go, or the customer would still count as theirs in 按人统计."""
+    for k in PEOPLE_KEYS:
+        if k in f and (k + "_text") in CUSTOM[kind] and str(r.get(k + "_text") or "").strip() \
+                and sorted(_logins(f[k])) != sorted(_logins(r.get(k))):
+            f[k + "_text"] = ""
+
+
 def _ensure_source(ctx, v: str) -> None:
     if not v:
         return
@@ -751,6 +760,7 @@ def r_opp_save(ctx, p):
             if r.get("state") == st.get("new") and "state" not in f:
                 f["state"] = (st.get("open") or [""])[0]
                 f["status"] = _erp_status(cfg, "opp", f["state"])
+        _replace_people("opp", f, r)
         _write(ctx, "opp", r["name"], f)
         _audit(ctx, "update", "opp", r["name"], f.keys())
         _tell(ctx, "opp", dict(r, **f), added, "")
@@ -804,6 +814,7 @@ def r_lead_save(ctx, p):
             if r.get("state") == st.get("new") and "state" not in f and len(st.get("open") or []) > 1:
                 f["state"] = st["open"][1]
                 f["status"] = _erp_status(cfg, "lead", f["state"])
+        _replace_people("lead", f, r)
         _write(ctx, "lead", r["name"], f)
         _audit(ctx, "update", "lead", r["name"], f.keys())
         _tell(ctx, "lead", dict(r, **f), added, "")
@@ -939,7 +950,8 @@ def r_lead_convert(ctx, p):
     st = cfg.get("opp_states") or {}
     followers = r.get("followers") or ("" if _admin(row) else row["login"])
     f = {"customer": r.get("customer"), "phone": r.get("phone"), "source": r.get("source"), "source_note": r.get("source_note"),
-         "kind": r.get("kind"), "budget": r.get("budget"), "followers": followers, "state": (st.get("open") or [""])[0] if followers else st.get("new", ""),
+         "kind": r.get("kind"), "budget": r.get("budget"), "followers": followers,
+         "followers_text": (r.get("followers_text") or "") if followers == (r.get("followers") or "") else "", "state": (st.get("open") or [""])[0] if followers else st.get("new", ""),
          "added_by": row["login"], "added_at": now.strftime("%Y-%m-%d %H:%M:%S"), "contacts": 0, "title": r.get("customer") or "",
          "next_contact": now.strftime("%Y-%m-%d %H:%M:%S")}
     doc = _to_doc("opp", f)

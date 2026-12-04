@@ -4,6 +4,12 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.6
+
+**按人统计里旧系统的名字不再重复算**
+- 2026.12.04.5 的按人统计把对不上花名册的旧名字（`tdh_followers_text`）单独成行，但管理员在页面上改派跟进人时旧名字还留着，同一个客户会在新同事和旧名字两行各算一次。现在改了跟进人（或接待人）就清掉旧名字；只改别的字段不动。
+- 写好 `runtime\workbench-aliases.json` 再跑导入时，能对上账号的旧名字挪进跟进人（加在已有的人后面），客户只算一次；以前只会在跟进人空着时补，旧名字也不清。客资生成机会时旧名字跟着过去。
+
 ## 2026.12.04.5
 
 **ERP 客户跟进一张表、按人统计、新增物品直接传照片、酒店资料单独一栏**
