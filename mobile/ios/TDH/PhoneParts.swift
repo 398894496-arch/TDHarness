@@ -37,20 +37,22 @@ extension Color {
 
 extension View {
     /// A control on glass: iOS 26's Liquid Glass where there is one, else a frosted pane with a bright rim.
-    @ViewBuilder func glass<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
+    /// clear (company-phone-clear-glass-v1; the user, 2026-12-04: 「说话的那个胶囊要是透明毛玻璃 不要灰色底很丑」): the see-through
+    /// glass, no grey wash under it.
+    @ViewBuilder func glass<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false, clear: Bool = false) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(Self.glassKind(tint, interactive), in: shape)
+            self.glassEffect(Self.glassKind(tint, interactive, clear), in: shape)
         } else {
-            self.background(.ultraThinMaterial, in: shape)
-                .background((tint ?? .white).opacity(tint == nil ? 0.25 : 0.85), in: shape)
+            self.background(.ultraThinMaterial.opacity(clear ? 0.7 : 1), in: shape)
+                .background((tint ?? .white).opacity(tint == nil ? (clear ? 0.04 : 0.25) : 0.85), in: shape)
                 .overlay(shape.stroke(LinearGradient(colors: [Color.rim.opacity(0.95), Color.rim.opacity(0.25)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
                 .shadow(color: Color(red: 0.12, green: 0.2, blue: 0.35).opacity(0.10), radius: 14, y: 6)
         }
     }
 
     @available(iOS 26.0, *)
-    private static func glassKind(_ tint: Color?, _ interactive: Bool) -> Glass {
-        var g = Glass.regular
+    private static func glassKind(_ tint: Color?, _ interactive: Bool, _ clear: Bool = false) -> Glass {
+        var g = clear && tint == nil ? Glass.clear : Glass.regular
         if let tint { g = g.tint(tint) }
         if interactive { g = g.interactive() }
         return g
@@ -684,14 +686,15 @@ struct PhoneComposer: View {
                         .frame(minHeight: 52)
                     }
                     // Interactive glass only while typing: its own press would otherwise take the hold's touch first.
-                    .glass(RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: typing)
+                    .glass(RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: typing, clear: true)
                     if typing && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         // The send button comes out of the field like a drop pulling away (and melts back when emptied).
                         Button { submit() } label: {
                             Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(.white)
                                 .frame(width: 52, height: 52)
                         }
-                        .glass(Circle(), tint: .ink, interactive: true)
+                        // company-phone-clear-glass-v1 (the user: 「按钮不要灰色白色 看不清」): the brand's blue, a white arrow.
+                        .glass(Circle(), tint: Color.accentColor, interactive: true)
                         .transition(.scale(scale: 0.3, anchor: .leading).combined(with: .opacity))
                         .accessibilityLabel("发送")
                     }

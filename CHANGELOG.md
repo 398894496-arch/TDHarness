@@ -8,6 +8,7 @@ The version is the release date. Every merge to `main` bumps `VERSION`, adds a s
 
 **手机 AI 首页的四张卡片按公司来**
 - 用户：「一通达这个界面可以 但是婚庆公司是不是不应该是这几个选项卡」。原来四张卡片（整理邮件、做报价单、查车间产量、回复客户）写死在 App 里。现在 App 按当前公司向服务器要 `/company/ext/chat/ideas`（`runtime\phone-ideas.json`，最多 4 张：icon、tint、title、detail、prompt），有就用公司自己的，没有就用 App 原来的四张（`company-phone-ideas-v1`，iPhone 和安卓）。BIGDAY 配成：看档期、做报价单、出设计意向、找往期案例。
+- 手机输入胶囊改成透明毛玻璃（iOS 26 用 clear glass，旧系统去掉灰色底），发送按钮改成品牌蓝底白箭头，对话里「回到底部」按钮改成毛玻璃（`company-phone-clear-glass-v1`；用户：「按钮不要灰色白色 看不清」「说话的那个胶囊要是透明毛玻璃 不要灰色底很丑 包括那个向下的按钮」）。
 
 ## 2026.12.04.1
 
