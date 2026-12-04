@@ -258,19 +258,19 @@ struct BindView: View {
                 Spacer()
                 if done != nil {
                     Button { dismiss() } label: { Text("去登录").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(height: 50) }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.horizontal, 24)
+                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color.ink).foregroundStyle(Color(uiColor: .systemBackground)).padding(.horizontal, 24)
                         .opacity(first ? 0 : 1)
                 } else if asking, let t = ticket {
                     Button { asking = false; Task { await take(BindTicket.prefix, ticket: t) } } label: {
                         Text("绑定这家公司").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(height: 50)
                     }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.horizontal, 24)
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color.ink).foregroundStyle(Color(uiColor: .systemBackground)).padding(.horizontal, 24)
                     Button(first ? "不绑定" : "取消") { asking = false; ticket = nil; if !first { dismiss() } }.font(.footnote).foregroundStyle(.secondary)
                 } else {
                     Button { message = ""; scanning = true } label: {
                         Label("扫码绑定公司", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity).frame(height: 50)
                     }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.horizontal, 24).disabled(busy)
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color.ink).foregroundStyle(Color(uiColor: .systemBackground)).padding(.horizontal, 24).disabled(busy)
                     Button("粘贴绑定链接") {
                         if let s = UIPasteboard.general.string { Task { await take(s) } } else { message = "剪贴板里没有绑定链接" }
                     }
@@ -284,12 +284,19 @@ struct BindView: View {
             .frame(maxWidth: 460)
         }
         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: busy)
-        .fullScreenCover(isPresented: $scanning) {
-            QRScanner { code in
-                scanning = false
-                Task { await take(code) }
-            } onCancel: { scanning = false }
+        // company-phone-bind-v1: the camera in this same screen, not a cover presented over the sheet (a TestFlight phone,
+        // 2026-12-04: 「扫码绑定公司」 closed 添加公司 and 设置 together instead of opening the camera).
+        .overlay {
+            if scanning {
+                QRScanner { code in
+                    scanning = false
+                    Task { await take(code) }
+                } onCancel: { scanning = false }
+                .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: scanning)
+        .interactiveDismissDisabled(scanning || busy)
         .task {
             guard let link else { return }
             do { ticket = try BindTicket.parse(link); asking = true } catch { message = (error as? LocalizedError)?.errorDescription ?? "绑定码读不出来" }

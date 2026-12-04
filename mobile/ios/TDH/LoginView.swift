@@ -9,6 +9,10 @@ struct LoginView: View {
     private enum Field { case phone, code, user, password }
 
     @EnvironmentObject var session: Session
+    @EnvironmentObject var companies: Companies
+    /// company-login-scan-first-v1 (the user, 2026-12-04: 「没有登陆过的是不是要先选择网络 也就是扫码」「然后再输入手机号验证登陆」):
+    /// the company comes first, in plain sight: 扫码添加公司 under its name, before the phone number.
+    @State private var addingCompany = false
     @State private var step: Step = .phone
     @State private var phone = ""
     @State private var code = ""
@@ -34,6 +38,14 @@ struct LoginView: View {
                 // company-phone-bind-v1: which company this sign-in is for (switch, or add another by its code).
                 CompanyMenu(always: true)
                     .padding(.top, 14)
+                Button { addingCompany = true } label: {
+                    Label("不是这家公司？扫码添加", systemImage: "qrcode.viewfinder").font(.footnote.weight(.medium))
+                }
+                .foregroundStyle(Color.ink)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(Color.ink.opacity(0.08), in: Capsule())
+                .padding(.top, 10)
+                .disabled(busy)
                 LavaDots()
                     .scaleEffect(busy ? 1.25 : 1)
                     .padding(.top, 34)
@@ -239,6 +251,7 @@ struct LoginView: View {
         .modifier(Shake(amount: nudge))
         .onChange(of: agreed) { _, on in if on && message.hasPrefix("请先阅读") { message = "" } }
         .sheet(item: $reading) { LegalSheet(doc: $0) }
+        .sheet(isPresented: $addingCompany) { BindView(first: false).environmentObject(companies) }
     }
 
     private var bottomBar: some View {
