@@ -232,7 +232,10 @@ try {
 	const side = cases.all("[data-wb-viewer] .wb-fv-bar button").map((b) => b.textContent);
 	assert.ok(["交给助手", "转发", "下载"].every((x) => side.includes(x)) && /1 \/ 3 · 32×48/.test(cases.w.document.querySelector("[data-wb-viewer] .wb-fv-bar").textContent)
 		&& !cases.all("[data-wb-viewer] .tl-side").length, "the big viewer has 交给助手, 转发, 下载 and says which one and its size");
+	assert.equal(cases.w.document.documentElement.getAttribute("data-cs-view-full"), "1", "full screen: the desk's own columns hidden while it is open");
+	assert.ok(Array.from(cases.w.document.querySelectorAll("style")).some((x) => x.textContent.includes("html[data-cs-view-full] .cs-chat-dock")), "and the rule that hides them is in");
 	cases.all("[data-wb-viewer] .wb-fv-bar button").find((b) => b.getAttribute("aria-label") === "关闭").click();
+	await cases.until(() => !cases.all("[data-wb-viewer]").length && cases.w.document.documentElement.getAttribute("data-cs-view-full") === null, "closed: the columns back");
 	cases.all(".wb-sheet-h button[aria-label=返回]")[0].click();
 	const chips = cases.all(".wb-facet > button").map((b) => b.textContent);
 	assert.ok(chips.includes("商业庆典") && chips.includes("森系") && !chips.includes("户外婚礼 "), "the filters: the old system's dictionaries (商业庆典) and what the cases carry (森系), nothing fixed in the code");
