@@ -108,7 +108,7 @@ if ($tn -match 'TAILNET_SITE_OK=1') {
   }
 }
 
-# 2e. company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): the company's cloud entry, for desks away from
+# 2e. company-employee-entry-v1 (the user, 2026-12-03: "use the cloud entry"): the company's cloud entry, for desks away from
 #     the office when the server has no Tailscale: runtime\entry-ca\company-entry.txt (ip=<the entry's public IPv4>,
 #     put there with the entry) and the entry's CA certificate go into both packs' vendor\ (mac-resolve.js, AppHost.cs,
 #     desk-hub-relay.js, mac-company-login.js read them). The two files are staged on their own: the CA's key in the

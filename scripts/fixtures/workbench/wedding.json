@@ -43,6 +43,14 @@
  ],
  "sales_tabs": [
   {
+   "id": "follow",
+   "label": "客户跟进"
+  },
+  {
+   "id": "team",
+   "label": "按人统计"
+  },
+  {
    "id": "opp",
    "label": "机会"
   },
@@ -196,7 +204,15 @@
   "opp.other_contact": "其他联系方式",
   "order.other_contact": "其他联系方式",
   "opp.guests_note": "来宾说明",
-  "order.guests_note": "来宾说明"
+  "order.guests_note": "来宾说明",
+  "opp.group_name": "群名",
+  "lead.group_name": "群名",
+  "opp.lost_result": "流失结果",
+  "lead.lost_result": "流失结果",
+  "hotel": "酒店",
+  "crm.when": "婚期 · 场地",
+  "crm.unit": "台客",
+  "crm.one": "台客"
  },
  "opp_states": {
   "open": [
@@ -282,10 +298,22 @@
  ],
  "lost_reasons": [
   "用户已签了别家婚庆机构",
-  "预算不够",
+  "嫌贵 / 预算不够",
   "婚期取消",
   "联系不上",
   "其它原因"
+ ],
+ "lost_results": [
+  "签了别家",
+  "婚礼取消",
+  "改期",
+  "联系不上",
+  "其他"
+ ],
+ "hotel_coops": [
+  "合作中",
+  "可合作",
+  "未合作"
  ],
  "opp_columns": [
   "tags",

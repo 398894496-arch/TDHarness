@@ -49,6 +49,8 @@ FIELDS = {
         ("list", "Data", "", "所在列表"), ("opportunity", "Data", "", "生成的机会"), ("order", "Data", "", "生成的订单"),
         ("src", "Data", "", "导入来源"), ("by", "Data", "", "最后改动人"),
         ("batch", "Data", "", "清理批次"), ("prev_state", "Data", "", "清理前状态"),
+        # company-workbench-crm-v1 (BIGDAY, 2026-12-04): the WeChat group's name, where the customer went when lost, who wrote last
+        ("group_name", "Data", "", "群名"), ("lost_result", "Data", "", "流失结果"), ("last_by", "Data", "", "最近跟进人"),
     ],
     "Opportunity": [
         ("state", "Data", "", "状态"), ("event_date", "Date", "", "日期"), ("slot", "Data", "", "时段"), ("venue", "Data", "", "地点"),
@@ -66,6 +68,8 @@ FIELDS = {
         ("groom_job", "Data", "", "行业一"), ("bride_job", "Data", "", "行业二"), ("other_contact", "Data", "", "其他联系方式"),
         ("guests_note", "Small Text", "", "来宾说明"),
         ("batch", "Data", "", "清理批次"), ("prev_state", "Data", "", "清理前状态"),
+        ("group_name", "Data", "", "群名"), ("lost_result", "Data", "", "流失结果"), ("last_note", "Small Text", "", "最近跟进情况"),
+        ("last_by", "Data", "", "最近跟进人"),
     ],
     "Item": [
         ("cat2", "Data", "", "类别2"), ("qty", "Float", "", "数量"), ("price", "Float", "", "单价"), ("use_price", "Float", "", "使用价"),
@@ -93,6 +97,25 @@ CASE_FIELDS = [
 CASE_IMAGE_FIELDS = [("image", "Attach Image", "", "图片"), ("thumb", "Small Text", "", "小图"), ("caption", "Data", "", "说明"), ("src", "Small Text", "", "导入来源"),
                      ("width", "Int", "", "宽"), ("height", "Int", "", "高")]
 WIDER = {("Data", "Small Text"), ("Data", "Text"), ("Small Text", "Text")}  # changes ERPNext allows and that lose nothing
+# company-workbench-hotels-v1 (BIGDAY, 2026-12-04: 「酒店的话其实我想展示的是这个酒店的样貌 尺寸 … 能坐多少桌 … 实拍的场景
+# 然后每个厅」): a hotel of its own, not a showcase: its looks (photos without a hall), its halls (size, height, how many
+# tables) and each hall's own photos. (key, fieldtype, options, label, required)
+HOTEL_DOCTYPE = "TDH Hotel"
+HOTEL_HALL_DOCTYPE = "TDH Hotel Hall"
+HOTEL_PHOTO_DOCTYPE = "TDH Hotel Photo"
+HOTEL_FIELDS = [
+    ("title", "Data", "", "酒店名称", 1), ("area", "Data", "", "区域", 0), ("address", "Small Text", "", "地址", 0),
+    ("coop", "Data", "", "合作情况", 0), ("kinds", "Small Text", "", "场地类型", 0), ("contact", "Data", "", "对接人", 0),
+    ("contact_phone", "Data", "", "对接电话", 0), ("price_note", "Small Text", "", "场地费用", 0), ("note", "Text", "", "说明", 0),
+    ("cover", "Attach Image", "", "外观主图", 0), ("cover_thumb", "Small Text", "", "主图小图", 0), ("src", "Data", "", "导入来源", 0),
+    ("by", "Data", "", "最后改动人", 0), ("halls_text", "Small Text", "", "宴会厅一览", 0), ("tables_max", "Int", "", "最多桌数", 0),
+    ("halls", "Table", HOTEL_HALL_DOCTYPE, "宴会厅", 0), ("photos", "Table", HOTEL_PHOTO_DOCTYPE, "照片", 0),
+]
+HOTEL_HALL_FIELDS = [("hall", "Data", "", "厅名"), ("length", "Float", "", "长（米）"), ("width", "Float", "", "宽（米）"),
+                     ("height", "Float", "", "层高（米）"), ("area", "Float", "", "面积（平方米）"), ("tables_min", "Int", "", "最少桌数"),
+                     ("tables_max", "Int", "", "最多桌数"), ("shape", "Data", "", "柱子 / 形状"), ("note", "Small Text", "", "说明")]
+HOTEL_PHOTO_FIELDS = [("hall", "Data", "", "厅名（空：酒店外观）"), ("image", "Attach Image", "", "照片"), ("thumb", "Small Text", "", "小图"),
+                      ("width", "Int", "", "宽"), ("height", "Int", "", "高"), ("caption", "Data", "", "说明")]
 NAME_RE = re.compile(r"^[^/\\\x00-\x1f]{1,140}$")
 
 
@@ -345,6 +368,28 @@ def ensure_schema(setup: Erp, labels: dict | None = None) -> dict:
         out["doctypes_made"] += 1
     else:
         _bring_up(setup, CASE_DOCTYPE, old, fields, out)
+    # company-workbench-hotels-v1: the hotel, its halls and its photos (the same way: made once, brought up after)
+    for name, spec in ((HOTEL_HALL_DOCTYPE, HOTEL_HALL_FIELDS), (HOTEL_PHOTO_DOCTYPE, HOTEL_PHOTO_FIELDS)):
+        sub = [{"fieldname": k, "fieldtype": t, "label": n, "in_list_view": 1 if k in ("hall", "tables_max", "image") else 0} for k, t, _o, n in spec]
+        old = setup.get("DocType", name)
+        if old is None:
+            setup.insert("DocType", {"name": name, "module": MODULE, "custom": 1, "istable": 1, "editable_grid": 1, "fields": sub})
+            out["doctypes_made"] += 1
+        else:
+            _bring_up(setup, name, old, sub, out)
+    hfields = []
+    for k, t, o, n, reqd in HOTEL_FIELDS:
+        f = {"fieldname": k, "fieldtype": t, "label": _label(labels, "hotel", k, n), "reqd": reqd, "in_list_view": 1 if k in ("title", "area", "coop") else 0}
+        if o:
+            f["options"] = o
+        hfields.append(f)
+    old = setup.get("DocType", HOTEL_DOCTYPE)
+    if old is None:
+        setup.insert("DocType", {"name": HOTEL_DOCTYPE, "module": MODULE, "custom": 1, "autoname": "hash", "title_field": "title",
+                                 "show_title_field_in_link": 1, "image_field": "cover", "fields": hfields, "permissions": perms})
+        out["doctypes_made"] += 1
+    else:
+        _bring_up(setup, HOTEL_DOCTYPE, old, hfields, out)
     return out
 
 

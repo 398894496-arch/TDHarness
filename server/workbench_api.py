@@ -17,7 +17,7 @@ server/industry/workbench.json; neither: the pack is off). This file knows recor
 trade. Keys in the config (the proof's: scripts/fixtures/workbench/):
   title, tab, cases_tab, menus [{id, label, locked?}], sales_tabs, cases_tabs, labels {"opp.venue": "..."},
   opp_states / lead_states {open: [...], won, lost, review, new, converted, all: [...]}, visited (the category word),
-  kinds, sources, slots, tags, lost_reasons, opp_columns / lead_columns / order_columns,
+  kinds, sources, slots, tags, lost_reasons, lost_results, hotel_coops, opp_columns / lead_columns / order_columns,
   opp_presets / lead_presets [{id, label, warn?, group?, where: [[field, op, value], ...]}], opp_pending / lead_pending,
   item_root, item_colors, case_kinds, case_tags, case_colors [{name, hex}], import {...} (server/workbench_import.py).
   where ops: eq ne in nin empty filled lte gt (numbers), day N (that day, today + N), days [a, b] (today+a..today+b),
@@ -40,10 +40,17 @@ POST /company/ext/workbench/<route> with the person's desk token:
   item_list {path?, group?, q?, sort?, page?, size?}  item_get {name}  item_save {name?, fields} (admin)
   case_list {kind?, tag?, color?, q?, page?, size?}   case_get {name}  case_save {name?, fields} (admin)
   task_list {}  customer_list {}  stats {days?}
-GET /company/ext/workbench/img/<item|case>/<name>?s=t|f   a thing's or a showcase's picture (people-api.py serves it)
+  crm_list {view?: open|won|lost|all, stage?, who?, q?, source?, page?, size?, all?}   客资和机会合成一张表，一行一台客
+  team {}                                           按人：每个同事在跟的客户和在手的订单（全部，不截断）；员工只有自己
+  item_photo {name, file, thumb?, filename?}        物品的照片（管理员；base64，JPG / PNG / WebP / GIF，12 MB 以内）
+  hotel_list {q?, area?, coop?, tables?}  hotel_get {name}  hotel_save {name?, fields, halls} (admin)
+  hotel_photo {name, hall?, file, thumb?, width?, height?, caption?}  hotel_photo_del {name, idx}  hotel_cover {name, idx}
+  hotel_delete {name} (admin)
+GET /company/ext/workbench/img/<item|case|hotel>/<name>?s=t|f   a thing's, a showcase's or a hotel's picture (people-api.py serves it)
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
 import threading
@@ -81,10 +88,10 @@ DT_KEYS = {"next_contact", "last_contact", "visit_at", "added_at", "converted_at
 DATE_KEYS = {"event_date"}
 # What a person may set on a record (the rest the pack keeps itself).
 EDIT = {
-    "lead": {"customer", "phone", "kind", "source", "next_contact", "note", "tables", "budget", "source_note", "last_note", "visit"},
+    "lead": {"customer", "phone", "kind", "source", "next_contact", "note", "tables", "budget", "source_note", "last_note", "visit", "group_name"},
     "opp": {"title", "tags", "category", "event_date", "slot", "venue", "next_contact", "visit_at", "customer", "phone", "kind",
             "budget", "source", "source_note", "note", "hall", "groom", "groom_phone", "bride", "bride_phone", "planner", "tables",
-            "scene", "groom_job", "bride_job", "other_contact", "guests_note"},
+            "scene", "groom_job", "bride_job", "other_contact", "guests_note", "group_name"},
     "item": {"item_name", "group", "cat2", "qty", "unit", "price", "use_price", "consumable", "listed", "length", "width", "height",
              "size_unit", "spec", "tags", "note", "pinned", "color", "path", "disabled"},
 }
@@ -458,7 +465,7 @@ def _page(p: dict, items: list, sort_key: str, desc: bool = True) -> tuple:
 def r_config(ctx, p):
     cfg, row = ctx["cfg"], ctx["row"]
     keep = ("title", "tab", "cases_tab", "menus", "sales_tabs", "cases_tabs", "labels", "opp_states", "lead_states", "visited", "kinds",
-            "sources", "slots", "tags", "lost_reasons", "opp_columns", "lead_columns", "order_columns", "item_colors", "case_kinds",
+            "sources", "slots", "tags", "lost_reasons", "lost_results", "hotel_coops", "opp_columns", "lead_columns", "order_columns", "item_colors", "case_kinds",
             "case_tags", "case_colors", "note_types", "scenes", "budgets")
     out = {k: cfg.get(k) for k in keep if k in cfg}
     out.update(ok=True, me={"login": row.get("login"), "name": row.get("name") or row.get("login"), "admin": _admin(row)},
@@ -638,7 +645,13 @@ def _comments(ctx, kind, name) -> list:
 
 def r_opp_get(ctx, p):
     r = _one(ctx, "opp", p.get("name"))
-    return {"ok": True, "record": _view(ctx, "opp", r), "notes": _comments(ctx, "opp", r["name"])}
+    notes = _comments(ctx, "opp", r["name"])
+    # company-workbench-crm-v1: an opportunity made from an enquiry keeps the enquiry's 沟通记录 too (a colleague who takes
+    # it over reads the whole story (BIGDAY, 2026-12-04: 「以防万一比方说有同事离职 … 我可以知道这台客现在什么样的情况」)
+    lead = next((x for x in rows(ctx, "lead") if x.get("opportunity") == r["name"]), None)
+    if lead:
+        notes = sorted(notes + [dict(n, from_lead=True) for n in _comments(ctx, "lead", lead["name"])], key=lambda n: str(n.get("at") or ""), reverse=True)
+    return {"ok": True, "record": _view(ctx, "opp", r), "notes": notes}
 
 
 def r_lead_get(ctx, p):
@@ -820,9 +833,8 @@ def _follow(ctx, p, kind):
                                      "content": "[%s] %s%s" % (row["login"], "【%s】" % "、".join(types) if types else "", note)})
     except we.ErpError as exc:
         raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status)) from None
-    ch = {"contacts": int(float(r.get("contacts") or 0)) + 1, "last_contact": now.strftime("%Y-%m-%d %H:%M:%S")}
-    if kind == "lead":
-        ch["last_note"] = note[:200]
+    ch = {"contacts": int(float(r.get("contacts") or 0)) + 1, "last_contact": now.strftime("%Y-%m-%d %H:%M:%S"),
+          "last_note": note[:200], "last_by": row["login"]}
     if p.get("next_contact"):
         ch.update(_clean(kind, {"next_contact": p["next_contact"]}, {"next_contact"}))
     else:                                               # the cadence: 48 hours after the first, day 5 after the second
@@ -857,10 +869,13 @@ def _lose(ctx, p, kind):
         ch = {"state": (st.get("open") or [""])[0], "lost_at": None}
     else:
         reason = str(p.get("reason") or "").strip()[:300]
+        result = str(p.get("result") or "").strip()[:100]    # company-workbench-crm-v1: where the customer went (签了别家 …)
         if not reason:
             raise Refused("写上流失原因。")
         ch = {"state": st.get("lost") if _admin(row) or not st.get("review") else st.get("review"), "lost_reason": reason,
               "lost_at": now.strftime("%Y-%m-%d %H:%M:%S")}
+        if result or not r.get("lost_result"):
+            ch["lost_result"] = result
     ch["status"] = _erp_status(cfg, kind, ch["state"])
     _write(ctx, kind, r["name"], ch)
     _audit(ctx, "lose" if not p.get("back") else "unlose", kind, r["name"], ch.keys())
@@ -939,6 +954,227 @@ def r_lead_convert(ctx, p):
     _drop_cache(ctx, "opp")
     _audit(ctx, "convert", "lead", r["name"], ["opportunity"])
     return {"ok": True, "opportunity": got["name"]}
+
+
+# ---------- routes: one table of customers, and who has how many (company-workbench-crm-v1) ----------
+# (BIGDAY, 2026-12-04: 「我的这个待分配的这些人员和那个跟进客户是可以合二为一的」) — whether a customer came from the market's
+# 小红书 or a hotel's introduction, one table; a row a customer (an enquiry not yet turned into an opportunity, or the
+# opportunity), and the step it is at, like the orders page; 来源说明, 流失结果 and 流失原因, 群名, the last 跟进 and who wrote it.
+# 「作为管理层 … 每个小朋友的手里现在在跟进几台客户 … 派单的时候让大家比较平均」: team, a person a row, every customer and
+# every order in hand (the assistant reads the same: never only the five most urgent).
+
+CRM_STAGES = (("new", "待分配"), ("todo", "待跟进"), ("doing", "跟进中"), ("visited", "已到店"), ("won", "已签单"))
+CRM_OPEN = ("new", "todo", "doing", "visited")
+
+
+def crm_names(cfg: dict) -> dict:
+    own = cfg.get("crm_stages") if isinstance(cfg.get("crm_stages"), dict) else {}
+    out = {k: str(own.get(k) or n) for k, n in CRM_STAGES}
+    out["lost"] = str(own.get("lost") or (cfg.get("opp_states") or {}).get("lost") or "已流失")
+    out["review"] = str(own.get("review") or (cfg.get("opp_states") or {}).get("review") or "流失待审核")
+    return out
+
+
+def crm_stage(cfg: dict, kind: str, r: dict) -> str:
+    st = cfg.get(kind + "_states") or {}
+    s = str(r.get("state") or "")
+    if s and s == st.get("lost"):
+        return "lost"
+    if s and s == st.get("review"):
+        return "review"
+    if kind == "opp" and (r.get("booking") or (s and s == st.get("won"))):
+        return "won"
+    if kind == "opp" and cfg.get("visited") and r.get("category") == cfg.get("visited"):
+        return "visited"
+    if not _logins(r.get("followers")) and not r.get("followers_text"):
+        return "new"
+    if int(float(r.get("contacts") or 0)) <= 0:
+        return "todo"
+    return "doing"
+
+
+def _crm_row(ctx: dict, kind: str, r: dict, now: datetime, names: dict) -> dict:
+    v = _view(ctx, kind, r)
+    stage = crm_stage(ctx["cfg"], kind, r)
+    nc = _as_dt(r.get("next_contact"))
+    last_by = str(r.get("last_by") or "")
+    return {
+        "kind": kind, "name": r["name"], "customer": str(r.get("customer") or r.get("title") or v.get("phone") or "（没写名字）"),
+        "phone": v.get("phone") or "", "source": r.get("source") or "", "source_note": r.get("source_note") or "",
+        "followers": _logins(r.get("followers")), "followers_names": v.get("followers_names") or "",
+        "followers_text": _text_names(r.get("followers_text")),
+        "stage": stage, "stage_name": names.get(stage, stage), "stage_index": next((i for i, (k, _n) in enumerate(CRM_STAGES) if k == stage), -1),
+        "event_date": r.get("event_date") or "", "venue": " ".join(x for x in (r.get("venue"), r.get("hall")) if x),
+        "group_name": r.get("group_name") or "", "last_note": r.get("last_note") or "",
+        "last_by": last_by, "last_by_name": _names(ctx["people"], [last_by]) if last_by else "",
+        "last_contact": r.get("last_contact") or "", "next_contact": r.get("next_contact") or "",
+        "overdue": bool(nc and nc < now and stage in CRM_OPEN), "contacts": int(float(r.get("contacts") or 0)),
+        "added_at": r.get("added_at") or "", "converted_at": r.get("converted_at") or "", "lost_at": r.get("lost_at") or "",
+        "lost_result": r.get("lost_result") or "", "lost_reason": r.get("lost_reason") or "", "budget": r.get("budget") or "",
+        "kind_word": r.get("kind") or "", "booking": r.get("booking") or "", "can_edit": v["can_edit"],
+    }
+
+
+def _text_names(v) -> list:
+    """The names an older system had for whoever followed a customer and that are not on the roster (followers_text)."""
+    return list(dict.fromkeys(x for x in re.split(r"[/,，;；、\s]+", str(v or "")) if x))
+
+
+def off_roster(rows_: list) -> list:
+    """Each such name and its customers still going, the most first (an admin's 按人统计 and 跟进人 filter show them too:
+    a customer followed only by a name off the roster is someone's, not nobody's)."""
+    by: dict = {}
+    for c in rows_:
+        for n in c["followers_text"]:
+            by.setdefault(n, []).append(c)
+    return sorted(by.items(), key=lambda x: (-sum(1 for c in x[1] if c["stage"] in CRM_OPEN), x[0]))
+
+
+def crm_rows(ctx: dict) -> list:
+    """Every customer this person sees: the enquiries not yet opportunities, and the opportunities."""
+    now, names = _now(ctx), crm_names(ctx["cfg"])
+    row = ctx["row"]
+    out = [_crm_row(ctx, "lead", r, now, names) for r in rows(ctx, "lead") if not r.get("opportunity") and _sees(row, r)]
+    out += [_crm_row(ctx, "opp", r, now, names) for r in rows(ctx, "opp") if _sees(row, r)]
+    return out
+
+
+def r_crm_list(ctx, p):
+    cfg, row = ctx["cfg"], ctx["row"]
+    names = crm_names(cfg)
+    all_rows = crm_rows(ctx)
+    base = all_rows
+    who = str(p.get("who") or "")
+    if who and _admin(row):                 # an admin looks at one person's customers, or at those no one follows
+        if who == "none":
+            base = [c for c in base if not c["followers"] and not c["followers_text"]]
+        elif who.startswith("~"):           # a name the older system had, not on the roster
+            base = [c for c in base if who[1:] in c["followers_text"]]
+        else:
+            base = [c for c in base if who in c["followers"]]
+    if p.get("source"):
+        base = [c for c in base if c["source"] == str(p["source"])]
+    q = str(p.get("q") or "").strip().lower()
+    if q:
+        base = [c for c in base if q in " ".join(str(c.get(k) or "") for k in ("customer", "phone", "group_name", "venue", "source_note", "last_note", "followers_names")).lower()]
+    counts = {k: sum(1 for c in base if c["stage"] == k) for k in names}
+    counts["lost"] += counts.pop("review", 0)
+    counts["open"] = sum(counts[k] for k in CRM_OPEN)
+    counts["overdue"] = sum(1 for c in base if c["overdue"])
+    counts["all"] = len(base)
+    view = str(p.get("view") or "open")
+    out = base
+    if view == "open":
+        out = [c for c in out if c["stage"] in CRM_OPEN]
+    elif view == "won":
+        out = [c for c in out if c["stage"] == "won"]
+    elif view == "lost":
+        out = [c for c in out if c["stage"] in ("lost", "review")]
+    if p.get("stage"):
+        out = [c for c in out if c["stage"] == str(p["stage"])]
+    if p.get("overdue"):
+        out = [c for c in out if c["overdue"]]
+    if view == "won":
+        out.sort(key=lambda c: str(c["converted_at"] or c["added_at"]), reverse=True)
+    elif view == "lost":
+        out.sort(key=lambda c: str(c["lost_at"] or c["added_at"]), reverse=True)
+    else:                                   # the late ones first, then the next to call, then the newest without a plan
+        out.sort(key=lambda c: (0 if c["overdue"] else 1, str(c["next_contact"] or "9999"), "" if c["added_at"] else "~"))
+    size = int(p.get("size") or 30)
+    size = size if size in PAGE_SIZES else 30
+    page = max(1, int(p.get("page") or 1))
+    if p.get("all"):
+        page, size = 1, max(1, min(len(out), 3000))
+    people = []
+    if _admin(row):
+        for login, v in sorted(ctx["people"].items()):
+            if (v.get("status") or "active") != "active":
+                continue
+            n = sum(1 for c in all_rows if login in c["followers"] and c["stage"] in CRM_OPEN)
+            people.append({"login": login, "name": str(v.get("name") or login), "open": n})
+        for name, cs in off_roster(all_rows):
+            people.append({"login": "~" + name, "name": name, "open": sum(1 for c in cs if c["stage"] in CRM_OPEN), "off_roster": True})
+    return {"ok": True, "total": len(out), "page": page, "size": size, "rows": out[(page - 1) * size: page * size],
+            "counts": counts, "stages": [{"id": k, "name": names[k]} for k, _n in CRM_STAGES] + [{"id": "lost", "name": names["lost"]}],
+            "people": people, "admin": _admin(row)}
+
+
+def r_team(ctx, p):
+    """Who has what: every person (an admin sees all; anyone else, themselves), every customer they follow that is still
+    going and every order (a booking of 档期) they are on and that is not done; the customers no one follows; and the
+    orders each one changed in the last `days` days (from the booking log: which, how many changes, when last)."""
+    cfg, row, people = ctx["cfg"], ctx["row"], ctx["people"]
+    admin = _admin(row)
+    now = _now(ctx)
+    month = now.strftime("%Y-%m")
+    days = max(1, min(_num(p.get("days"), True) or 7, 366))
+    crm = crm_rows(ctx)
+    sc = ctx.get("scfg")
+    bookings, touched = [], {}
+    if sc:
+        with schedule_api._MU:
+            data = schedule_api.load(ctx["runtime"])
+        by_id = {b.get("id"): b for b in data["bookings"]}
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        for line in schedule_api.history(ctx["runtime"], None, since):
+            who, b = str(line.get("who") or ""), by_id.get(line.get("booking"))
+            if not who or b is None or (not admin and (who != row["login"] or not schedule_api.sees(row, b))):
+                continue
+            if (line.get("do") == "create" and b.get("src")) or str(line.get("what") or "").startswith("导入时"):
+                continue                    # an import's own lines (the bookings it made from a table or an older system)
+            t = touched.setdefault(who, {}).setdefault(b["id"], {"id": b["id"], "title": schedule_api.title_of(sc, b), "date": b.get("date") or "",
+                                                                  "changes": 0, "last_at": "", "last_what": ""})
+            t["changes"] += 1
+            if str(line.get("at") or "") >= t["last_at"]:
+                t["last_at"], t["last_what"] = str(line.get("at") or ""), str(line.get("what") or "")[:80]
+        last = len(sc["stages"]) - 1
+        for b in data["bookings"]:
+            if b.get("archived") or schedule_api._idx(sc, b.get("stage")) >= last:
+                continue
+            if not admin and not schedule_api.sees(row, b):
+                continue
+            i = schedule_api._idx(sc, b.get("stage"))
+            bookings.append({"id": b.get("id"), "title": schedule_api.title_of(sc, b), "date": b.get("date") or "",
+                             "stage_name": sc["stages"][i]["name"] if 0 <= i < len(sc["stages"]) else str(b.get("stage") or ""),
+                             "where": str((b.get("fields") or {}).get(sc.get("where") or "") or ""),
+                             "team": [(m.get("login"), m.get("role")) for m in b.get("team") or [] if isinstance(m, dict)],
+                             "owners_text": _text_names((b.get("ext") or {}).get("owner") if isinstance(b.get("ext"), dict) else "")})
+        bookings.sort(key=lambda x: (x["date"], x["title"]))
+    role_names = {r["id"]: r["name"] for r in (sc or {}).get("roles") or []}
+    logins = [k for k, v in sorted(people.items()) if (v.get("status") or "active") == "active"] if admin else [row["login"]]
+    out = []
+
+    def line(login: str, name: str, mine: list, orders: list, off: bool) -> dict:
+        going = [c for c in mine if c["stage"] in CRM_OPEN]
+        going.sort(key=lambda c: (0 if c["overdue"] else 1, str(c["next_contact"] or "9999")))
+        return {
+            "login": login, "name": name, "off_roster": off,
+            "customers_n": len(going), "orders_n": len(orders), "overdue_n": sum(1 for c in going if c["overdue"]),
+            "updated": sorted(touched.get(login, {}).values(), key=lambda t: t["last_at"], reverse=True),
+            "by_stage": {k: sum(1 for c in going if c["stage"] == k) for k in CRM_OPEN},
+            "won_month": sum(1 for c in mine if c["stage"] == "won" and str(c["converted_at"])[:7] == month),
+            "lost_month": sum(1 for c in mine if c["stage"] == "lost" and str(c["lost_at"])[:7] == month),
+            "customers": [{k: c[k] for k in ("kind", "name", "customer", "stage", "stage_name", "next_contact", "overdue", "event_date", "venue", "group_name", "last_contact")}
+                          for c in going],
+            "orders": orders,
+        }
+
+    def order(b: dict, roles: str) -> dict:
+        return dict({k: b[k] for k in ("id", "title", "date", "stage_name", "where")}, roles=roles)
+    for login in logins:
+        out.append(line(login, str((people.get(login) or {}).get("name") or login), [c for c in crm if login in c["followers"]],
+                        [order(b, "/".join(role_names.get(r, r or "") for lg, r in b["team"] if lg == login))
+                         for b in bookings if any(lg == login for lg, _r in b["team"])], False))
+    if admin:                               # the older system's names not on the roster: their customers are someone's
+        for name, cs in off_roster(crm):
+            out.append(line("~" + name, name, cs, [order(b, "") for b in bookings if name in b["owners_text"]], True))
+    out.sort(key=lambda x: (x["off_roster"], -(x["customers_n"] + x["orders_n"]), x["name"]))
+    nobody = [{k: c[k] for k in ("kind", "name", "customer", "stage_name", "added_at", "source")} for c in crm if c["stage"] == "new"] if admin else []
+    for x in out:
+        x["updated_n"] = len(x["updated"])
+    return {"ok": True, "admin": admin, "days": days, "people": out, "unassigned": nobody, "unassigned_n": len(nobody),
+            "totals": {"customers": sum(1 for c in crm if c["stage"] in CRM_OPEN), "orders": len(bookings),
+                       "overdue": sum(1 for c in crm if c["overdue"])}}
 
 
 # ---------- routes: orders (the company's bookings) ----------
@@ -1280,6 +1516,55 @@ def r_item_save(ctx, p):
     return r_item_get(ctx, {"name": got["name"]})
 
 
+# ---------- pictures sent from the page company-workbench-crm-v1 (BIGDAY, 2026-12-04, B8: 「新增物品就直接上传了」) ----------
+# The page sends a picture as base64 (made smaller on the person's computer first, with a small copy beside it); it goes
+# to ERPNext as the record's file. JPG, PNG, WebP or GIF, 12 MB at most.
+PHOTO_MAX = 12 * 1024 * 1024
+
+
+def _picture(p: dict, key: str) -> bytes | None:
+    s = str(p.get(key) or "")
+    if not s:
+        return None
+    if s.startswith("data:"):
+        s = s.split(",", 1)[-1]
+    try:
+        b = base64.b64decode(s, validate=True)
+    except (ValueError, TypeError):
+        raise Refused("图片没读出来，请重新选一次。") from None
+    if len(b) > PHOTO_MAX:
+        raise Refused("图片太大（超过 12 MB），请换一张小一点的。")
+    if not (b[:3] == b"\xff\xd8\xff" or b[:8] == b"\x89PNG\r\n\x1a\n" or b[8:12] == b"WEBP" or b[:4] == b"GIF8"):
+        raise Refused("只收 JPG、PNG、WebP、GIF 图片。")
+    return b
+
+
+def _pic_name(p: dict, data: bytes, fallback: str) -> str:
+    ext = ".png" if data[:4] == b"\x89PNG" else ".webp" if data[8:12] == b"WEBP" else ".gif" if data[:4] == b"GIF8" else ".jpg"
+    stem = re.sub(r"[\\/:*?\"<>|\x00-\x1f\s]+", "_", Path(str(p.get("filename") or "")).stem).strip("._")[:60] or fallback
+    return stem + ext
+
+
+def r_item_photo(ctx, p):
+    if not _admin(ctx["row"]):
+        raise Refused("只有管理员能改物品。", 403)
+    r = _one(ctx, "item", p.get("name"))
+    full = _picture(p, "file")
+    if not full:
+        raise Refused("选一张照片。")
+    small = _picture(p, "thumb")
+    erp = _erp(ctx)
+    fname = _pic_name(p, full, "item-" + str(r["name"]))
+    try:
+        url = erp.upload("Item", r["name"], fname, full, "image")
+        turl = erp.upload("Item", r["name"], "t-" + Path(fname).stem + ".jpg", small) if small else ""
+    except we.ErpError as exc:
+        raise Refused("照片没传上去：%s" % (exc.why or exc.status), 502) from None
+    _write(ctx, "item", r["name"], {"image": url, "thumb": turl})
+    _audit(ctx, "photo", "item", r["name"], ["image"])
+    return r_item_get(ctx, {"name": r["name"]})
+
+
 def case_rows(ctx) -> list:
     erp = _erp(ctx)
     key = (id(erp), "case")
@@ -1391,6 +1676,237 @@ def r_case_save(ctx, p):
         _CACHE.pop((id(erp), "case"), None)
     _audit(ctx, "update" if p.get("name") else "create", "case", got.get("name", ""), f.keys())
     return r_case_get(ctx, {"name": got["name"]})
+
+
+# ---------- routes: hotels (company-workbench-hotels-v1) ----------
+# A hotel of its own (ERPNext: TDH Hotel), not a showcase: what it looks like (photos with no hall), its halls (name, size,
+# height, how many tables) and each hall's photos. Everyone reads; an admin adds and changes them on the page
+# (BIGDAY, 2026-12-04: 「酒店资源这个我可以直接上传」): the hotel's fields, the halls in a small table, photos per hall.
+
+HOTEL_KEYS = ("title", "area", "address", "coop", "kinds", "contact", "contact_phone", "price_note", "note")
+HALL_KEYS = ("hall", "length", "width", "height", "area", "tables_min", "tables_max", "shape", "note")
+HALL_NUM = {"length", "width", "height", "area"}
+HALL_INT = {"tables_min", "tables_max"}
+HOTEL_LIST_KEYS = ("title", "area", "address", "coop", "kinds", "halls_text", "tables_max")
+
+
+def hotel_rows(ctx) -> list:
+    erp = _erp(ctx)
+    key = (id(erp), "hotel")
+    with _MU:
+        hit = _CACHE.get(key)
+        if hit and time.time() - hit[0] < CACHE_S:
+            return hit[1]
+    try:
+        got = erp.all(we.HOTEL_DOCTYPE, ["name", "modified", "cover", "cover_thumb"] + list(HOTEL_LIST_KEYS))
+    except we.ErpError as exc:
+        if exc.status in (403, 404):
+            got = []
+        else:
+            raise Refused("ERPNext 没有回答（%s）。" % exc.status, 502) from None
+    with _MU:
+        _CACHE[key] = (time.time(), got)
+    return got
+
+
+def _num(v, whole: bool = False):
+    s = str(v if v is not None else "").strip()
+    if not s:
+        return None
+    m = re.search(r"\d+(?:\.\d+)?", s.replace(",", ""))
+    if not m:
+        raise Refused("「%s」要写数字。" % s[:20])
+    return int(float(m.group(0))) if whole else float(m.group(0))
+
+
+def _halls_text(halls: list) -> str:
+    out = []
+    for hl in halls:
+        t = ""
+        if hl.get("tables_max"):
+            t = ("%s-%s 桌" % (hl["tables_min"], hl["tables_max"])) if hl.get("tables_min") and hl["tables_min"] != hl["tables_max"] else "%s 桌" % hl["tables_max"]
+        out.append(" ".join(x for x in (hl.get("hall") or "", t) if x))
+    return " · ".join(x for x in out if x)[:1000]
+
+
+def r_hotel_list(ctx, p):
+    hs = hotel_rows(ctx)
+    out = hs
+    q = str(p.get("q") or "").strip().lower()
+    if q:
+        out = [h for h in out if q in " ".join(str(h.get(k) or "") for k in ("title", "area", "address", "halls_text", "kinds")).lower()]
+    for k in ("area", "coop"):
+        if p.get(k):
+            out = [h for h in out if str(h.get(k) or "") == str(p[k])]
+    if p.get("tables"):
+        need = _num(p["tables"], True) or 0
+        out = [h for h in out if int(h.get("tables_max") or 0) >= need]
+    out = sorted(out, key=lambda h: (str(h.get("area") or "~"), str(h.get("title") or "")))
+    areas = sorted({str(h.get("area")) for h in hs if h.get("area")})
+    coops = list(dict.fromkeys(list(ctx["cfg"].get("hotel_coops") or ["合作中", "可合作", "未合作"]) + sorted({str(h.get("coop")) for h in hs if h.get("coop")})))
+    return {"ok": True, "total": len(out), "all": len(hs), "admin": _admin(ctx["row"]), "areas": areas, "coops": coops,
+            "rows": [dict(h, has_image=bool(h.get("cover") or h.get("cover_thumb"))) for h in out]}
+
+
+def _hotel_doc(ctx, name) -> dict:
+    try:
+        doc = _erp(ctx).get(we.HOTEL_DOCTYPE, str(name or ""))
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没有回答（%s）。" % exc.status, 502) from None
+    if not doc:
+        raise Refused("没有这家酒店。", 404)
+    return doc
+
+
+def r_hotel_get(ctx, p):
+    doc = _hotel_doc(ctx, p.get("name"))
+    halls = [{k: x.get(k) for k in HALL_KEYS} | {"row": x.get("name")} for x in doc.get("halls") or []]
+    photos = [{"idx": i, "hall": x.get("hall") or "", "caption": x.get("caption") or "", "width": int(x.get("width") or 0),
+               "height": int(x.get("height") or 0), "cover": bool(doc.get("cover") and x.get("image") == doc.get("cover"))}
+              for i, x in enumerate(doc.get("photos") or [])]
+    title = str(doc.get("title") or "")
+    cases = []
+    if title:
+        try:
+            cases = [{"name": c["name"], "title": c.get("title"), "has_image": bool(c.get("cover") or c.get("cover_thumb"))}
+                     for c in case_rows(ctx) if title in str(c.get("hotel") or "")][:24]
+        except Refused:
+            cases = []
+    return {"ok": True, "record": {k: doc.get(k) for k in ("name", "cover", "modified", "halls_text", "tables_max") + HOTEL_KEYS},
+            "halls": halls, "photos": photos, "cases": cases, "admin": _admin(ctx["row"])}
+
+
+def _hotel_admin(ctx):
+    if not _admin(ctx["row"]):
+        raise Refused("只有管理员能改酒店资料。", 403)
+
+
+def r_hotel_save(ctx, p):
+    _hotel_admin(ctx)
+    raw = p.get("fields") if isinstance(p.get("fields"), dict) else {}
+    f = {k: str(raw.get(k) if raw.get(k) is not None else "").strip()[:2000] for k in HOTEL_KEYS if k in raw}
+    halls = []
+    for x in (p.get("halls") if isinstance(p.get("halls"), list) else [])[:40]:
+        if not isinstance(x, dict) or not str(x.get("hall") or "").strip():
+            continue
+        hl = {"hall": str(x["hall"]).strip()[:120], "shape": str(x.get("shape") or "").strip()[:120], "note": str(x.get("note") or "").strip()[:1000]}
+        for k in HALL_NUM:
+            hl[k] = _num(x.get(k))
+        for k in HALL_INT:
+            hl[k] = _num(x.get(k), True)
+        if hl.get("tables_max") is None and hl.get("tables_min") is not None:
+            hl["tables_max"] = hl["tables_min"]
+        if x.get("row"):
+            hl["name"] = str(x["row"])
+        halls.append(hl)
+    f["halls_text"] = _halls_text(halls)
+    f["tables_max"] = max([int(hl.get("tables_max") or 0) for hl in halls] or [0])
+    f["by"] = ctx["row"]["login"]
+    erp = _erp(ctx)
+    try:
+        if p.get("name"):
+            doc = _hotel_doc(ctx, p["name"])
+            renamed = {x.get("name"): x.get("hall") for x in doc.get("halls") or []}
+            ch = dict(f, halls=halls)
+            # a hall renamed keeps its photos
+            moves = {renamed[hl["name"]]: hl["hall"] for hl in halls if hl.get("name") in renamed and renamed[hl["name"]] != hl["hall"]}
+            if moves:
+                ch["photos"] = [dict(x, hall=moves.get(x.get("hall"), x.get("hall"))) for x in doc.get("photos") or []]
+            got = erp.update(we.HOTEL_DOCTYPE, doc["name"], ch)
+        else:
+            if not f.get("title"):
+                raise Refused("写上酒店名称。")
+            got = erp.insert(we.HOTEL_DOCTYPE, dict(f, halls=halls))
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status), 502 if exc.status >= 500 else 400) from None
+    with _MU:
+        _CACHE.pop((id(erp), "hotel"), None)
+    _audit(ctx, "update" if p.get("name") else "create", "hotel", got.get("name", ""), list(f.keys()) + ["halls"])
+    return r_hotel_get(ctx, {"name": got["name"]})
+
+
+def r_hotel_photo(ctx, p):
+    _hotel_admin(ctx)
+    doc = _hotel_doc(ctx, p.get("name"))
+    full = _picture(p, "file")
+    if not full:
+        raise Refused("选一张照片。")
+    small = _picture(p, "thumb")
+    hall = str(p.get("hall") or "").strip()[:120]
+    erp = _erp(ctx)
+    fname = _pic_name(p, full, "hotel")
+    try:
+        url = erp.upload(we.HOTEL_DOCTYPE, doc["name"], fname, full)
+        turl = erp.upload(we.HOTEL_DOCTYPE, doc["name"], "t-" + Path(fname).stem + ".jpg", small) if small else ""
+    except we.ErpError as exc:
+        raise Refused("照片没传上去：%s" % (exc.why or exc.status), 502) from None
+    row = {"hall": hall, "image": url, "thumb": turl, "caption": str(p.get("caption") or "").strip()[:120]}
+    for k in ("width", "height"):
+        try:
+            row[k] = max(0, int(float(p.get(k) or 0)))
+        except (TypeError, ValueError):
+            row[k] = 0
+    ch = {"photos": list(doc.get("photos") or []) + [row]}
+    if not doc.get("cover") and not hall:              # the first photo of how it looks is its picture in the list
+        ch["cover"], ch["cover_thumb"] = url, turl
+    try:
+        erp.update(we.HOTEL_DOCTYPE, doc["name"], ch)
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没收下：%s" % (exc.why or exc.status), 502) from None
+    with _MU:
+        _CACHE.pop((id(erp), "hotel"), None)
+    _audit(ctx, "photo", "hotel", doc["name"], ["photos"])
+    return r_hotel_get(ctx, {"name": doc["name"]})
+
+
+def _hotel_photo_at(doc: dict, p: dict) -> int:
+    try:
+        i = int(p.get("idx"))
+    except (TypeError, ValueError):
+        i = -1
+    if not 0 <= i < len(doc.get("photos") or []):
+        raise Refused("没有这张照片。", 404)
+    return i
+
+
+def r_hotel_photo_del(ctx, p):
+    _hotel_admin(ctx)
+    doc = _hotel_doc(ctx, p.get("name"))
+    i = _hotel_photo_at(doc, p)
+    photos = list(doc.get("photos") or [])
+    gone = photos.pop(i)
+    ch = {"photos": photos}
+    if gone.get("image") and gone.get("image") == doc.get("cover"):
+        nxt = next((x for x in photos if not x.get("hall")), photos[0] if photos else {})
+        ch["cover"], ch["cover_thumb"] = nxt.get("image") or "", nxt.get("thumb") or ""
+    _erp(ctx).update(we.HOTEL_DOCTYPE, doc["name"], ch)
+    with _MU:
+        _CACHE.pop((id(ctx["erp"]), "hotel"), None)
+    _audit(ctx, "photo-delete", "hotel", doc["name"], ["photos"])
+    return r_hotel_get(ctx, {"name": doc["name"]})
+
+
+def r_hotel_cover(ctx, p):
+    _hotel_admin(ctx)
+    doc = _hotel_doc(ctx, p.get("name"))
+    x = (doc.get("photos") or [])[_hotel_photo_at(doc, p)]
+    _erp(ctx).update(we.HOTEL_DOCTYPE, doc["name"], {"cover": x.get("image") or "", "cover_thumb": x.get("thumb") or ""})
+    with _MU:
+        _CACHE.pop((id(ctx["erp"]), "hotel"), None)
+    return r_hotel_get(ctx, {"name": doc["name"]})
+
+
+def r_hotel_delete(ctx, p):
+    _hotel_admin(ctx)
+    doc = _hotel_doc(ctx, p.get("name"))
+    try:
+        _erp(ctx).delete(we.HOTEL_DOCTYPE, doc["name"])
+    except we.ErpError as exc:
+        raise Refused("ERPNext 没删掉：%s" % (exc.why or exc.status), 502) from None
+    with _MU:
+        _CACHE.pop((id(ctx["erp"]), "hotel"), None)
+    _audit(ctx, "delete", "hotel", doc["name"], ["title"])
+    return {"ok": True, "deleted": doc["name"]}
 
 
 def r_task_list(ctx, p):
@@ -1615,8 +2131,11 @@ ROUTES = {
     "order_list": r_order_list, "order_get": r_order_get, "order_advance": r_order_advance, "order_save": r_order_save,
     "order_create": r_order_create, "order_stats": r_order_stats,
     "calendar": r_calendar,
-    "item_list": r_item_list, "item_get": r_item_get, "item_save": r_item_save,
+    "item_list": r_item_list, "item_get": r_item_get, "item_save": r_item_save, "item_photo": r_item_photo,
     "case_list": r_case_list, "case_get": r_case_get, "case_save": r_case_save,
+    "crm_list": r_crm_list, "team": r_team,
+    "hotel_list": r_hotel_list, "hotel_get": r_hotel_get, "hotel_save": r_hotel_save, "hotel_photo": r_hotel_photo,
+    "hotel_photo_del": r_hotel_photo_del, "hotel_cover": r_hotel_cover, "hotel_delete": r_hotel_delete,
     "task_list": r_task_list, "customer_list": r_customer_list, "stats": r_stats,
     "today": r_today, "cleanup": r_cleanup, "cleanup_undo": r_cleanup_undo,
 }
@@ -1680,6 +2199,16 @@ def image(kind: str, name: str, size: str, runtime: Path, row: dict, erp, compan
                 imgs = (doc or {}).get("images") or []
                 i = int(idx) if idx.isdigit() else -1
                 one = imgs[i] if 0 <= i < len(imgs) else {}
+                url = (one.get("thumb") if size == "t" else None) or one.get("image")
+            else:
+                url = ((doc or {}).get("cover_thumb") if size == "t" else None) or (doc or {}).get("cover")
+        elif kind == "hotel":                            # company-workbench-hotels-v1: its picture, or photos/<n>
+            base, _, idx = name.partition("~")
+            doc = erp.get(we.HOTEL_DOCTYPE, base)
+            if idx:
+                ps = (doc or {}).get("photos") or []
+                i = int(idx) if idx.isdigit() else -1
+                one = ps[i] if 0 <= i < len(ps) else {}
                 url = (one.get("thumb") if size == "t" else None) or one.get("image")
             else:
                 url = ((doc or {}).get("cover_thumb") if size == "t" else None) or (doc or {}).get("cover")

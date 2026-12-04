@@ -10,6 +10,7 @@
 | 机会 | ERPNext **商机**（Opportunity） | 现成单据，以后接报价、销售订单、财务都顺。 |
 | 仓库物品 | ERPNext **物料**（Item） | 现成单据：类别对物料组，照片对物料图片，以后能做出入库。 |
 | 案例 | ERPNext 自建单据 **TDH Case**，图片放在子表 **TDH Case Image** | ERPNext 里没有现成的。 |
+| 酒店（案例页「酒店」栏） | ERPNext 自建单据 **TDH Hotel**，厅放在子表 **TDH Hotel Hall**，照片放在子表 **TDH Hotel Photo** | 酒店有自己的资料（外观、每个厅的尺寸和桌数、实拍），不是婚礼案例（company-workbench-hotels-v1）。 |
 | **订单 / 场次** | **TDH 档期**，即服务器 `runtime/schedule-data.json`，不放 ERPNext | 见下。 |
 
 订单不进 ERPNext 销售订单，原因有三：
@@ -71,6 +72,7 @@ ERPNext 的自定义字段都以 `tdh_` 开头，统一放在单据最下面一�
 | 跟进次数、添加人、流失原因 | `tdh_contacts`、`tdh_added_by`、`tdh_lost_reason` |
 | 是否已生成机会 / 订单 | `tdh_opportunity` / `tdh_order`（生成后写入对方的单号） |
 | （列表归属） | `tdh_list`：`lead` 是客资；`party` 是机会的往来方，不出现在客资列表里 |
+| （新加）群名、流失结果、最近跟进人 | `tdh_group_name`（微信群的备注名）、`tdh_lost_result`（签了别家、取消了……）、`tdh_last_by`（最近一次写跟进的账号）（company-workbench-crm-v1） |
 
 ### 机会 → 商机（Opportunity）
 
@@ -92,7 +94,8 @@ ERPNext 规定商机必须挂一个往来方，所以每条机会都配一条自
 | （新加）计划到店时间 | `tdh_visit_at`。用于「今天要到店」「近 7 天要到店」两个预设筛选 |
 | （新加）生成的订单 | `tdh_booking`（档期场次的 id） |
 | （新加，新增机会的表单）宴会厅、新郎称呼、新郎电话、新娘称呼、新娘电话、策划师、宴会桌数、场景、新郎行业、新娘行业、其他联系方式、来宾说明 | `tdh_hall`、`tdh_groom`、`tdh_groom_phone`、`tdh_bride`、`tdh_bride_phone`、`tdh_planner`、`tdh_tables`、`tdh_scene`、`tdh_groom_job`、`tdh_bride_job`、`tdh_other_contact`、`tdh_guests_note`；电话类只给看得到这条的人 |
-| 沟通记录 | ERPNext 的**评论**（Comment），内容开头带写的人的账号 |
+| 沟通记录 | ERPNext 的**评论**（Comment），内容开头带写的人的账号。客资生成的机会，详情里连客资时写的跟进一起显示（标「客资时」） |
+| （新加）群名、流失结果、最近跟进情况、最近跟进人 | `tdh_group_name`、`tdh_lost_result`、`tdh_last_note`（Small Text，每次写跟进时更新成这次的内容）、`tdh_last_by` |
 
 ### 订单 → 档期场次（不在 ERPNext）
 
@@ -164,6 +167,45 @@ ERPNext 规定商机必须挂一个往来方，所以每条机会都配一条自
 
 案例列表一页 50 个，往下滚接着加载；「我的收藏」和「排序」由服务器按全部案例算。
 
+### 客户跟进（一张表）和按人统计（company-workbench-crm-v1）
+
+销售管理打开先是「客户跟进」：**客资里还没生成机会的 + 全部机会**，一台客一行，不管来源。这不是新单据，是把线索和商机合起来算出来的（`/crm_list`）。
+
+| 进度 | 怎么算 |
+|---|---|
+| 待分配 | 没有跟进人（花名册账号和旧系统名字都没有） |
+| 待跟进 | 有跟进人，还没跟进过（`tdh_contacts` 是 0） |
+| 跟进中 | 跟进过 |
+| 已到店 | 机会的 `tdh_category` 是站点配置的 `visited`（「已到店」） |
+| 已签单 | 机会已生成订单（`tdh_booking`）或状态是「生成订单」 |
+| 已流失 | 状态是「已流失」或「流失待审核」；行上显示流失结果和原因 |
+
+- 权限照旧：员工只看到自己跟进、接待或添加的；管理员看全部，可以按同事筛，也可以只看「没人跟的」。
+- 「按人统计」（`/team`）：每个同事一行，在跟几个客户（分到每一步）、超期几个、本月签单、在手几场订单（档期里他被分到、还没完成、没归档的场次）、近 7 天改过几场订单（档期的改动记录）。点一行列出他**全部**客户和订单。员工只看到自己这一行。
+- 旧系统的跟进人名字对不上花名册的（存在 `tdh_followers_text`），在按人统计里单独一行，标「不在花名册」，排在花名册的人后面；他们的客户不算「没人跟」。在花名册里加上这个人（或在 `workbench-aliases.json` 对上账号再导一次），就归到他名下。
+- 助手问「每个同事在跟哪些单、各几单」时读 `/team`，按人逐条列全（技能 `company-workbench` 里写明不许只挑最急的几条）。
+- 叫法从站点配置来：`labels` 的 `crm.when`（表头「日期 · 地点」）、`crm.unit`（「个客户」）、`crm.one`；流失结果的选项是 `lost_results`。
+
+### 物品照片（company-workbench-crm-v1）
+
+新增物品时直接选照片，保存后传上去；物品详情里管理员可以「换照片」。照片在电脑上先缩到最长边 2560 像素（JPEG），另做一张 640 像素的小图，一起发给服务器（`/item_photo`，只收 JPG、PNG、WebP、GIF，12 MB 以内）。服务器传进 ERPNext：原图写 `image`，小图写 `tdh_thumb`，都是私有文件。
+
+### 酒店 → TDH Hotel（company-workbench-hotels-v1）
+
+| 字段 | 意思 |
+|---|---|
+| `title`、`area`、`address`、`coop` | 酒店名称、区域、地址、合作情况（选项是站点配置的 `hotel_coops`，默认 合作中 / 可合作 / 未合作） |
+| `kinds`、`contact`、`contact_phone`、`price_note`、`note` | 场地类型、对接人、对接电话、场地费用、说明 |
+| `cover`、`cover_thumb` | 列表上的主图（第一张「酒店外观」照片，可以在「整理照片」里换） |
+| `halls_text`、`tables_max` | 保存时算出来的「宴会厅一览」（「一号厅 20-30 桌 · 二号厅 12 桌」）和最多能坐几桌，给列表和「能坐几桌以上」筛选用 |
+| 子表 `halls`（TDH Hotel Hall） | 每个厅一行：`hall` 厅名、`length`/`width`/`height` 长宽层高（米）、`area` 面积、`tables_min`/`tables_max` 桌数、`shape` 柱子 / 形状、`note` |
+| 子表 `photos`（TDH Hotel Photo） | 每张照片一行：`hall`（空 = 酒店外观）、`image` 原图、`thumb` 小图、`width`/`height`、`caption` |
+
+- 填法（给管理员）：一家酒店填一份表——上面是酒店的基本情况，下面一行一个厅；保存后在酒店详情里按「酒店外观」和每个厅分别「传照片」，一次可以选多张。厅改名时它的照片跟着走。
+- 所有人能看、按区域 / 合作情况 / 能坐几桌筛；只有管理员能新增、改、传照片、删。
+- 照片走 ERPNext 的私有文件，页面经 `/company/workbench/img?k=hotel` 取（`名字~第几张` 是某一张，只写名字是主图）。
+- 详情下面列出「酒店」一栏写了这家酒店的案例。
+
 ## 四、导入
 
 ```
@@ -187,7 +229,7 @@ python server/workbench_import.py undo  --runtime ... --only lead,opp,item,order
 
 ## 五、上线顺序（发版时）
 
-1. 把 `scripts/fixtures/workbench/wedding.json` 放到服务器 `D:\dsh\runtime\workbench.json`。档期配置 `schedule.json` 照档期的交接放好。
+1. 把 `scripts/fixtures/workbench/wedding.json` 放到服务器 `D:\dsh\runtime\workbench.json`（每次配置改了都要重新放：2026.12.04 这一版加了「客户跟进」「按人统计」两个页签、`lost_results`、`hotel_coops` 和 `crm.*` 叫法）。档期配置 `schedule.json` 照档期的交接放好。
 2. 跑 `server\workbench\install-workbench.ps1`。它会：
    - 装 Caddy 路由；
    - 建 ERPNext 字段和账号；

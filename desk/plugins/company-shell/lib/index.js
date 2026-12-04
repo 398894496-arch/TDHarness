@@ -3970,7 +3970,7 @@ export function apply(ctx) {
 				const kind = String(q.get("k") || "");
 				const name = String(q.get("n") || "");
 				const size = q.get("s") === "f" ? "f" : "t";
-				if (!/^(item|case)$/.test(kind) || !name || name.length > 140 || /[\/\\\u0000-\u001f]/.test(name) || String(req.method || "").toUpperCase() !== "GET") {
+				if (!/^(item|case|hotel)$/.test(kind) || !name || name.length > 140 || /[\/\\\u0000-\u001f]/.test(name) || String(req.method || "").toUpperCase() !== "GET") {
 					res.writeHead(400, { "content-type": "text/plain" });
 					res.end("bad");
 					return;

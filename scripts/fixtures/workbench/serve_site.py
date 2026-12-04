@@ -23,7 +23,7 @@ import workbench_api as wa  # noqa: E402
 import workbench_erp as we  # noqa: E402
 import workbench_import as wi  # noqa: E402
 from fake_erp import FakeErp  # noqa: E402
-from wb_site import make_export, runtime_for  # noqa: E402
+from wb_site import JPEG, make_export, png, runtime_for  # noqa: E402
 
 
 def main() -> None:
@@ -41,6 +41,17 @@ def main() -> None:
     people = wi.roster(rt)
     wa.handle("case_save", {"fields": {"title": "海边仪式", "kind": "婚礼", "tags": "小众", "colors": "白色", "hotel": "海边酒店"}},
               dict(people["boss"], login="boss"), people, rt, company, erp=we.service_erp(rt))
+    # a hotel with two halls and photos (company-workbench-hotels-v1)
+    boss = dict(people["boss"], login="boss")
+    st, hb, _ = wa.handle("hotel_save", {"fields": {"title": "海边酒店", "area": "东区", "coop": "合作中"},
+                                         "halls": [{"hall": "一号厅", "length": 30, "width": 20, "height": 8, "tables_min": 20, "tables_max": 30},
+                                                   {"hall": "二号厅", "tables_max": 12}]}, boss, people, rt, company, erp=we.service_erp(rt))
+    import base64
+    for hall, data, w, h in (("", JPEG, 1600, 1000), ("一号厅", png(60, 40, (180, 160, 140)), 60, 40), ("一号厅", png(40, 60, (150, 170, 190)), 40, 60)):
+        wa.handle("hotel_photo", {"name": hb["record"]["name"], "hall": hall, "file": base64.b64encode(data).decode(), "width": w, "height": h,
+                                  "filename": "p%d%d.%s" % (w, h, "jpg" if data == JPEG else "png")}, boss, people, rt, company, erp=we.service_erp(rt))
+    wa.handle("hotel_save", {"fields": {"title": "城里酒店", "area": "西区", "coop": "未合作"}, "halls": [{"hall": "大厅", "tables_max": 50}]},
+              boss, people, rt, company, erp=we.service_erp(rt))
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
