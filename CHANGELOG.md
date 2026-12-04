@@ -4,6 +4,15 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.04.12
+
+**助手读得到各功能的技能了；技能对齐现在的全部界面和功能**
+- 用户（2026-12-04）：「根据现在的所有界面和功能 给TDH写一下技能 方便他能控制每一个界面和功能 把所有功能和界面连接起来」「做skill 和技能 一定一定特别注意链路的健康」，并贴了助手调完档期又去公司盘里通配找「档期」、报错重试的截图。
+- 根因（`company-skill-pack-load-v1`）：名字以 `company-` 开头的技能原来一律被当成「已并入手册」，助手加载时得到 `skill-retired`，人设里也写着不要加载。工作台、档期、邮箱这些功能包的技能正好都叫 `company-*`，它们是各自路由和参数唯一写明的地方，所以助手只能猜路由或者去盘里找。现在只按名字退役手册真正覆盖的九个，其余都能加载。两家站点都生效。
+- 技能（`company-skills-map-v1`）：新增 `company-map`（各功能的总地图、跨功能怎么一步步走、要去哪个页面看）、`company-showroom`（仓库、案例、酒店、分享给客人）、`company-meet`（见客记录和复盘结果）、行业技能 `wedding-flow`（从见客到当日流程的整条线）；扩写 `company-workbench`（首页、订单、统计、日历、流失、清理）、`company-schedule`（特殊备注、筹备时间表、当日流程表、总表、每人计划、改动记录）、`material-library`（好/不好、删、放回、改标签）。
+- 证明：新的 `scripts/prove-skills-map.py`（336 项：技能里写的每条路由服务端真有；服务端每条路由要么有技能，要么写明只在页面上用的原因）；`scripts/prove-skill-load.js` 改成按名字退役。用假数据站点以管理员和员工账号实调 87 次路由，状态码和返回键都和技能写的一致。
+- 还没验证：真模型在真桌面上是否按简介加载技能并走完整条流程；手机端；见客复盘完成后的真实结果；聊天包。助手目前没有办法直接打开 TDH 的某个页面或某条记录，技能里只写了能直接给的（文件夹、图片、工件、分享链接）。
+
 ## 2026.12.04.11
 
 **Windows 安装程序可以离线装：程序包放在旁边就不用连公司网**
