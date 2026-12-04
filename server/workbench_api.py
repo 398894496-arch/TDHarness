@@ -1034,8 +1034,7 @@ def _text_names(v) -> list:
 
 
 def off_roster(rows_: list) -> list:
-    """Each such name and its customers still going, the most first (an admin's 按人统计 and 跟进人 filter show them too:
-    a customer followed only by a name off the roster is someone's, not nobody's)."""
+    """Each such name and its customers, the most still going first (按人统计's line of former colleagues lists them)."""
     by: dict = {}
     for c in rows_:
         for n in c["followers_text"]:
@@ -1061,7 +1060,9 @@ def r_crm_list(ctx, p):
     if who and _admin(row):                 # an admin looks at one person's customers, or at those no one follows
         if who == "none":
             base = [c for c in base if not c["followers"] and not c["followers_text"]]
-        elif who.startswith("~"):           # a name the older system had, not on the roster
+        elif who == "~":                    # followed by nobody on the roster now, only by names off it (former colleagues)
+            base = [c for c in base if not c["followers"] and c["followers_text"]]
+        elif who.startswith("~"):           # one such name
             base = [c for c in base if who[1:] in c["followers_text"]]
         else:
             base = [c for c in base if who in c["followers"]]
@@ -1105,8 +1106,9 @@ def r_crm_list(ctx, p):
                 continue
             n = sum(1 for c in all_rows if login in c["followers"] and c["stage"] in CRM_OPEN)
             people.append({"login": login, "name": str(v.get("name") or login), "open": n})
-        for name, cs in off_roster(all_rows):
-            people.append({"login": "~" + name, "name": name, "open": sum(1 for c in cs if c["stage"] in CRM_OPEN), "off_roster": True})
+        gone = sum(1 for c in all_rows if not c["followers"] and c["followers_text"] and c["stage"] in CRM_OPEN)
+        if gone:
+            people.append({"login": "~", "name": "不在花名册（前同事）", "open": gone, "off_roster": True})
     return {"ok": True, "total": len(out), "page": page, "size": size, "rows": out[(page - 1) * size: page * size],
             "counts": counts, "stages": [{"id": k, "name": names[k]} for k, _n in CRM_STAGES] + [{"id": "lost", "name": names["lost"]}],
             "people": people, "admin": _admin(row)}
@@ -1178,9 +1180,16 @@ def r_team(ctx, p):
         out.append(line(login, str((people.get(login) or {}).get("name") or login), [c for c in crm if login in c["followers"]],
                         [order(b, "/".join(role_names.get(r, r or "") for lg, r in b["team"] if lg == login))
                          for b in bookings if any(lg == login for lg, _r in b["team"])], False))
-    if admin:                               # the older system's names not on the roster: their customers are someone's
-        for name, cs in off_roster(crm):
-            out.append(line("~" + name, name, cs, [order(b, "") for b in bookings if name in b["owners_text"]], True))
+    # BIGDAY 12-04 (「这些名字有很多是我前同事 … 按公司现在在职人员」): a line a person on the roster; the older system's
+    # names off it are one line, the customers no one on the roster follows now (to give to someone), with the names
+    if admin:
+        gone = [c for c in crm if not c["followers"] and c["followers_text"]]
+        if any(c["stage"] in CRM_OPEN for c in gone):
+            ln = line("~", "不在花名册（前同事）", gone, [], True)
+            ln["names"] = [{"name": n, "open": sum(1 for c in cs if c["stage"] in CRM_OPEN and not c["followers"])}
+                           for n, cs in off_roster(gone)]
+            ln["names"] = [x for x in ln["names"] if x["open"]]
+            out.append(ln)
     out.sort(key=lambda x: (x["off_roster"], -(x["customers_n"] + x["orders_n"]), x["name"]))
     nobody = [{k: c[k] for k in ("kind", "name", "customer", "stage_name", "added_at", "source")} for c in crm if c["stage"] == "new"] if admin else []
     for x in out:

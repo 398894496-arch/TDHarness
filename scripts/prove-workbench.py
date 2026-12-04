@@ -574,16 +574,19 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     ppl = {p["login"]: p for p in tm.get("people") or []}
     check(st == 200 and tm["admin"] and set(ppl) >= {"boss", "amy", "bob", "cat"} and tm["totals"]["customers"] == crm_all["total"],
           "按人统计: every person on the roster; the totals are 客户跟进's")
-    full = all(p["customers_n"] == len(p["customers"]) == sum(1 for x in crm_all["rows"] if (p["login"][1:] in x["followers_text"] if p["off_roster"] else p["login"] in x["followers"]))
+    full = all(p["customers_n"] == len(p["customers"]) == sum(1 for x in crm_all["rows"] if ((not x["followers"] and x["followers_text"]) if p["off_roster"] else p["login"] in x["followers"]))
                and p["orders_n"] == len(p["orders"]) and sum(p["by_stage"].values()) == p["customers_n"] for p in ppl.values())
     check(full, "each person's whole list: every customer they follow, every order they are on (none left out)")
-    old = ppl.get("~旧同事") or {}
+    old = ppl.get("~") or {}
     check(old.get("off_roster") and old["customers_n"] >= 1 and [p["off_roster"] for p in tm["people"]] == sorted(p["off_roster"] for p in tm["people"])
-          and any(p["login"] == "~旧同事" for p in al["people"]),
-          "a name the old system had and the roster has not (旧同事) is a line of its own, after the roster's people, and in the 跟进人 filter")
-    st, wo = call(rt, company, people, "boss", "crm_list", {"view": "open", "all": True, "who": "~旧同事"})
-    check(wo["total"] == old["customers_n"] and all("旧同事" in x["followers_text"] for x in wo["rows"])
-          and not any(x["followers_text"] for x in wn["rows"]), "客户跟进 by that name; 没人跟的 are not theirs")
+          and sum(1 for p in tm["people"] if p["off_roster"]) == 1 and any(x["name"] == "旧同事" for x in old["names"])
+          and not any(p["login"].startswith("~") and p["login"] != "~" for p in tm["people"]),
+          "BIGDAY 12-04 (前同事): the roster's people a line each; the older system's names one line after them, its customers the ones nobody on the roster follows")
+    st, al2 = call(rt, company, people, "boss", "crm_list", {"view": "all", "all": True})
+    st, wo = call(rt, company, people, "boss", "crm_list", {"view": "open", "all": True, "who": "~"})
+    check(wo["total"] == old["customers_n"] and all(not x["followers"] and x["followers_text"] for x in wo["rows"])
+          and [p["login"] for p in al2["people"] if p.get("off_roster")] == ["~"] and not any(x["followers_text"] for x in wn["rows"]),
+          "客户跟进: one 跟进人 choice for them (to give to someone); 没人跟的 are not theirs")
     ol = call(rt, company, people, "boss", "order_list", {"q": "新客"})[1]["rows"][0]
     bob = ppl["bob"]
     check(any(o["id"] == ol["id"] and o["stage_name"] for o in bob["orders"]) and any(o["id"] == ol["id"] and o["changes"] >= 3 for o in bob["updated"])
@@ -598,12 +601,12 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     # the older system's names: an admin who reassigns on the page sets the whole list (the name off the roster goes);
     # the aliases file and a second import move a name to its login, so a customer counts once
     o2 = next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O2")
-    before = ppl["~旧同事"]["customers_n"]
+    before = ppl["~"]["customers_n"]
     st, ra = call(rt, company, people, "boss", "opp_save", {"name": o2["name"], "fields": {"followers": "boss", "venue": o2.get("venue") or ""}})
     st2, t2 = call(rt, company, people, "boss", "team")
     p2 = {p["login"]: p for p in t2["people"]}
     check(st == 200 and not ra["record"].get("followers_text") and ra["record"]["followers_names"] == "老板"
-          and p2["~旧同事"]["customers_n"] == before - 1 and any(c["name"] == o2["name"] for c in p2["boss"]["customers"]),
+          and (p2.get("~") or {}).get("customers_n", 0) == before - 1 and any(c["name"] == o2["name"] for c in p2["boss"]["customers"]),
           "an admin reassigns on the page: the old name goes with it (counted under the new person only)")
     st, same = call(rt, company, people, "boss", "opp_save", {"name": next(r for r in wa.rows({"erp": we.service_erp(rt)}, "opp") if r.get("src") == "yowed:O1")["name"],
                                                              "fields": {"followers": "amy", "budget": "6w"}})
@@ -616,7 +619,7 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     st3, t3 = call(rt, company, people, "boss", "team")
     p3 = {p["login"]: p for p in t3["people"]}
     check(rc == 0 and wa._logins(o1.get("followers")) == ["amy", "bob"] and not o1.get("followers_text")
-          and wa._logins(o2.get("followers")) == ["boss"] and not o2.get("followers_text") and "~旧同事" not in p3
+          and wa._logins(o2.get("followers")) == ["boss"] and not o2.get("followers_text") and "~" not in p3
           and any(c["name"] == o1["name"] for c in p3["bob"]["customers"]),
           "an aliases file and a second import: the name goes to its login beside who was there, once; a reassigned one stays reassigned")
     (rt / "workbench-aliases.json").unlink()

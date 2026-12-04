@@ -164,6 +164,9 @@ try {
 	boss.click("按人统计", ".wb-stabs button");
 	await boss.until(() => boss.all(".wb-team tbody tr").length >= 4, "按人统计: a person a row");
 	assert.ok(boss.all(".wb-team thead th").map((t) => t.textContent).join("|").includes("在手订单") && boss.text().includes("没人跟的 2"), "customers and orders a person; 没人跟的");
+	const gone = boss.all(".wb-team tbody tr").filter((tr) => tr.textContent.includes("不在花名册"));
+	assert.ok(gone.length === 1 && gone[0].textContent.includes("旧同事 1") && boss.text().includes("前同事的客户 1"),
+		"the older system's names are one line (前同事), its customers the ones to give to someone");
 	boss.all(".wb-team tbody tr").find((tr) => tr.textContent.startsWith("阿美")).click();
 	await boss.until(() => boss.all(".wb-team-sub").length === 1 && boss.all(".wb-team-sub .it").some((b) => b.textContent.includes("甲&乙")), "amy's whole list");
 	boss.click("在客户跟进里看", ".wb-team-sub button");
