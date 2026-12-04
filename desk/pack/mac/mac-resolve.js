@@ -15,7 +15,7 @@
 // takes it from there without asking: away from the office the system lookup takes 5 s to fail, and a short script
 // (the login, the update check) cannot exit before it does.
 //
-//   NODE_OPTIONS= node mac-resolve.js --addr      the address the desk would use now (for curl); --how adds lan|tailnet|vendor
+//   NODE_OPTIONS= node mac-resolve.js --addr      the address the desk would use now (for curl); --how adds lan|tunnel|tailnet|vendor|entry
 //   NODE_OPTIONS= node mac-resolve.js --tailnet   the server's tailnet address (Tailscale's resolver, then vendor/)
 // (NODE_OPTIONS cleared: run as a script, not preloaded.)
 "use strict";
@@ -50,6 +50,29 @@ function vendorIp() {
   }
 }
 
+// company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): a company whose server has no Tailscale (BIGDAY)
+// puts its cloud entry's address in the pack (vendor/company-entry.txt, ip=<IPv4>; with the entry's CA beside it,
+// vendor/entry-ca.crt). Away from the office — the system lookup silent past LAN_WAIT_MS, no company tunnel, no tailnet
+// answer and no tailnet address of the company's — the site's name is that address, how "entry". At the office the LAN
+// still answers first. A company without the file finds the server as before.
+function entryIp() {
+  const ok = (s) => (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(String(s || "").trim()) ? String(s).trim() : "");
+  if (process.env.TDH_ENTRY_IP != null) return ok(process.env.TDH_ENTRY_IP);
+  try {
+    const m = fs.readFileSync(path.join(__dirname, "vendor", "company-entry.txt"), "utf8").match(/^ip=(\d{1,3}(?:\.\d{1,3}){3})\s*$/m);
+    return m ? m[1] : "";
+  } catch {
+    return "";
+  }
+}
+
+// A proxy in TUN mode (Clash and the like) answers every name with a "fake-ip" in 198.18.0.0/15 and carries what is
+// sent there itself: for the company server that is no answer at all (company-employee-entry-v1: on a Mac with one, the
+// tailnet's resolver "answered" 198.18.x and the entry was never tried).
+function fakeIp(a) {
+  return /^198\.1[89]\./.test(String(a || ""));
+}
+
 function askTailscale(cb) {
   let r;
   try {
@@ -59,7 +82,7 @@ function askTailscale(cb) {
     cb("");
     return;
   }
-  r.resolve4(SITE, (err, addrs) => cb(!err && Array.isArray(addrs) && addrs[0] ? addrs[0] : ""));
+  r.resolve4(SITE, (err, addrs) => cb(!err && Array.isArray(addrs) && addrs[0] && !fakeIp(addrs[0]) ? addrs[0] : ""));
 }
 
 // The system lookup (LAN, multicast DNS, /etc/hosts), in a child process that is ended once the answer is settled:
@@ -112,7 +135,7 @@ function tunnelUp() {
     return false;
   }
 }
-// cb(address, how): how is lan | tunnel | tailnet | vendor, or "" with no address. lookup may return a function that ends it.
+// cb(address, how): how is lan | tunnel | tailnet | vendor | entry, or "" with no address. lookup may return a function that ends it.
 function find(lookup, cb) {
   let done = false;
   let waited = false;
@@ -132,15 +155,18 @@ function find(lookup, cb) {
     if (lan) return finish(lan, "lan");
     if ((waited || lanDone) && tunnelUp()) return finish(TUNNEL_SERVER, "tunnel");
     if (ts && (waited || lanDone)) return finish(ts, "tailnet");
+    // company-employee-entry-v1: no tailnet at all here: the cloud entry, as soon as the LAN has had its time
+    if ((waited || lanDone) && tsDone && !vendorIp() && entryIp()) return finish(entryIp(), "entry");
     if (lanDone && tsDone) {
       const v = vendorIp();
-      return finish(v, "vendor");
+      if (v) return finish(v, "vendor");
+      return finish(entryIp(), "entry");
     }
   };
   const timer = setTimeout(() => { waited = true; settle(); }, LAN_WAIT_MS);
   cancel = lookup.call(dns, SITE, { family: 4 }, (err, addr) => {
     lanDone = true;
-    if (!err && typeof addr === "string" && addr) lan = addr;
+    if (!err && typeof addr === "string" && addr && !fakeIp(addr)) lan = addr;
     settle();
   });
   if (done && typeof cancel === "function") cancel();
@@ -244,7 +270,7 @@ function install() {
   return true;
 }
 
-module.exports = { install, find, vendorIp, askTailscale, SITE };
+module.exports = { install, find, vendorIp, entryIp, askTailscale, SITE };
 
 if (require.main === module) {
   const mode = process.argv[2] || "--addr";

@@ -29,7 +29,11 @@ const PREFIX = "/desk-hub";
 // company-operator-entry-v1：运营版经那家客户的网关入口连（TDH_ENTRY_CA 是入口 CA 的证书文件），入口用自己的 CA 签的证书，
 // 所以这里除了公司根证书再认它一个（和手机 App 的 more_ca 一样）。员工的包没有这个变量，只认公司根证书。
 const ENTRY_CA = String(process.env.TDH_ENTRY_CA || "").trim();
-const caList = [CA_FILE, ENTRY_CA].filter((f) => f && fs.existsSync(f)).map((f) => fs.readFileSync(f));
+// company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): an employee's pack with the company's cloud entry
+// carries its CA (vendor/entry-ca.crt, name-constrained to the site's name); trusted beside the company root, so the
+// relay keeps the desk when the address turns to the entry (a laptop leaving the office) as well as at the office.
+const VENDOR_ENTRY_CA = path.join(__dirname, "vendor", "entry-ca.crt");
+const caList = [CA_FILE, ENTRY_CA, VENDOR_ENTRY_CA].filter((f, i, a) => f && a.indexOf(f) === i && fs.existsSync(f)).map((f) => fs.readFileSync(f));
 if (ENTRY_CA && !fs.existsSync(ENTRY_CA)) { console.error("RELAY_ENTRY_CA_MISSING=" + ENTRY_CA); process.exit(2); }
 const ca = caList.length ? caList : undefined;
 const sitePort = Number(SITE.port || 443);

@@ -105,7 +105,10 @@ const port = Number(u.port || 443);
 // company-operator-entry-v1：运营版经公网网关入口登录（TDH_ENTRY_CA 是那家入口的 CA 证书文件），密码要过公网，
 // 所以必须校验证书：同时认本包的公司根证书（company-ca.crt）和入口 CA，证书上的名字必须是站点名。
 // 员工的包没有这个变量，照旧（在局域网 / 隧道里连）。
-const ENTRY_CA = String(process.env.TDH_ENTRY_CA || "").trim();
+// company-employee-entry-v1：员工的包带了公司入口的 CA（vendor/entry-ca.crt）时，不管这次走局域网还是入口，都校验证书：
+// 公司根证书或入口 CA 签的、名字是站点名的才认（离开公司时地址会换成入口，密码要过公网）。
+const VENDOR_ENTRY_CA = path.join(__dirname, "vendor", "entry-ca.crt");
+const ENTRY_CA = String(process.env.TDH_ENTRY_CA || "").trim() || (fs.existsSync(VENDOR_ENTRY_CA) ? VENDOR_ENTRY_CA : "");
 function tlsTrust() {
   if (!ENTRY_CA) return { rejectUnauthorized: false };
   const ca = [];

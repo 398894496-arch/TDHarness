@@ -11,6 +11,10 @@
 //      没有 TDH_ENTRY_CA（员工的包）→ 和以前一样不校验。
 //   3. 中转：有 TDH_ENTRY_CA 时认公司根证书和入口 CA，工作台页面能打开；没有它（员工）或证书来路不明 → 502。
 //   4. start.command：TDH_UPDATE_CHECK=0 不查更新，TDH_SHARE=0 工作台模式下不挂共享盘。
+//   5. company-employee-entry-v1（用户 2026-12-03：「改，走云入口」）：员工的包带了公司入口的 CA（vendor/entry-ca.crt）
+//      时，不设变量中转也认它（离开公司地址换成入口照样连得上），登录也校验证书（来路不明的不发密码）；Windows 的
+//      AppHost.cs 离开公司走入口（Host 头是站点名、证书按入口 CA 或公司根证书和站点名校验、中转 --connect 入口、
+//      只用服务器上的工作台、不装隧道不挂共享盘），发布脚本只把入口地址和 CA 证书放进包（不带私钥）。
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -208,6 +212,55 @@ const base = { HOME: path.join(tmp, "home"), TDH_RESOLVE_SITE: SITE, TDH_SITE_AD
   rl = await relay(good.port, { TDH_ENTRY_CA: file("missing.crt") });
   if (rl.port) { rl.child.kill(); fail("relay started without its entry CA"); }
   ok("relay with a missing entry CA does not start");
+
+  step = "employee entry";
+  fs.mkdirSync(path.join(pack, "vendor"), { recursive: true });
+  fs.copyFileSync(file("entryca.crt"), path.join(pack, "vendor", "entry-ca.crt"));
+  rl = await relay(good.port, {});
+  g = await get(rl.port, "/");
+  rl.child.kill();
+  if (g.status !== 200 || g.body !== "HUB-PAGE") fail("employee pack with vendor/entry-ca.crt, through the entry: " + g.status + " " + g.body);
+  rl = await relay(rogue.port, {});
+  g = await get(rl.port, "/");
+  rl.child.kill();
+  if (g.status !== 502) fail("employee relay accepted another CA: " + g.status);
+  ok("an employee's pack with the entry's CA: the relay trusts it (and still no other CA)");
+  const roguePw = rogue.seen.logins;
+  r = await login(rogue.port, {});
+  if (r.code !== 6 || rogue.seen.logins !== roguePw || !/HINT=入口的证书对不上/.test(r.out)) fail("employee sign-in sent to another CA: exit " + r.code + " " + r.out.trim());
+  r = await login(good.port, {});
+  if (r.code !== 0) fail("employee sign-in through the entry: exit " + r.code + " " + r.out.trim());
+  ok("an employee's pack with the entry's CA: the sign-in checks the certificate (another CA gets no password)");
+  fs.rmSync(path.join(pack, "vendor"), { recursive: true, force: true });
+
+  step = "windows";
+  const ah = fs.readFileSync(path.join(ROOT, "server", "AppHost.cs"), "utf8");
+  for (const [re, what] of [
+    [/internal static string EntryAddr\(\)[\s\S]{0,400}VendorPath\("company-entry\.txt"\)/, "EntryAddr reads vendor\\company-entry.txt"],
+    [/internal static bool ViaEntry\(\)[\s\S]{0,400}var via = !OnCompanyNet\(\);/, "ViaEntry: the entry only when the company's network is not reached"],
+    [/var req = SiteRequest\(Site\.LoginUrl \+ suffix\);/, "PostLoginJson through SiteRequest"],
+    [/private static LoginHit PostSignIn\(string url, string body, string user\)\s*\{\s*var req = SiteRequest\(url\);/, "PostSignIn through SiteRequest"],
+    [/b\.Host = EntryAddr\(\);[\s\S]{0,200}req\.Host = u\.IsDefaultPort \? u\.Host : u\.Host \+ ":" \+ u\.Port;[\s\S]{0,80}req\.ServerCertificateValidationCallback = EntryCertOk;/, "the entry's address, the site's name in Host, its own certificate check"],
+    [/private static bool EntryCertOk\(/, "EntryCertOk"],
+    [/hit\.ServerDesk \|\| env == "1" \|\| ViaEntry\(\)/, "the desk on the server through the entry"],
+    [/if \(ViaEntry\(\)\) args \+= " --connect \\"" \+ EntryAddr\(\) \+ "\\"";/, "the relay dials the entry"],
+    [/tunnel skip via-entry/, "no tunnel enrolment through the entry"],
+    [/server-desk share skip via-entry/, "no share through the entry"],
+    [/本地网络和公司入口都没连上/, "the words name the entry, not Tailscale"],
+  ]) if (!re.test(ah)) fail("AppHost.cs: " + what);
+  const cert = (ah.match(/private static bool EntryCertOk\([\s\S]*?\n    \}\n/) || [""])[0];
+  for (const s of ['VendorPath("entry-ca.crt")', 'Path.Combine(Root, "company-ca.crt")', "X509VerificationFlags.AllowUnknownCertificateAuthority", "ExtraStore.Add",
+    "string.Equals(r.Thumbprint, top.Thumbprint", "string.Equals(name, Site.Host", "return ok;"]) {
+    if (cert.indexOf(s) < 0) fail("AppHost.cs EntryCertOk: " + s);
+  }
+  ok("Windows (AppHost.cs): away from the office the sign-in and the relay go to the entry, checked; at the office as before");
+  const pub = fs.readFileSync(path.join(ROOT, "server", "publish-site-update.ps1"), "utf8");
+  const blk = (pub.match(/# 2e\. company-employee-entry-v1[\s\S]*?Write-Output 'ENTRY_SKIP=no-entry'/) || [""])[0];
+  if (!/Copy-Item -LiteralPath \$EntryTxt -Destination \(Join-Path \$es 'company-entry\.txt'\)/.test(blk) || !/Copy-Item -LiteralPath \$EntryCa -Destination \(Join-Path \$es 'entry-ca\.crt'\)/.test(blk)
+    || !/put-zip --src \$zip --file \$es --name 'CompanyDesk\/vendor\/'/.test(blk) || /entry-ca\.key|--file \$EntryDir|--file 'D:\\dsh\\runtime\\entry-ca'/.test(blk)) {
+    fail("publish: the entry's address and CA staged on their own into both packs' vendor/ (never the key)");
+  }
+  ok("publish: company-entry.txt and entry-ca.crt staged on their own into both packs (the key never)");
 
   step = "start.command";
   const sc = fs.readFileSync(path.join(MAC, "start.command"), "utf8");

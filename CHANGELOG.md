@@ -4,6 +4,17 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.03.7
+
+**员工版离开公司 Wi-Fi 也能连上：没有局域网、隧道、Tailscale 时自动走公司的云入口**
+- 用户（BIGDAY）：bobi 用员工版 Mac 包离开公司登录，报「连不上公司服务器……请先打开右上角的 Tailscale」；云入口的日志里没有这次登录，请求没出本机。原因：员工包找服务器只会 局域网（mDNS、/etc/hosts）→ 公司隧道 → Tailscale → vendor/company-tailnet.txt，BIGDAY 的服务器没装 Tailscale。用户拍板：「改，走云入口」（2026-12-03）。
+- 包里带入口（`company-employee-entry-v1`）：服务器上 `runtime\entry-ca\company-entry.txt`（`ip=<入口的公网 IPv4>`）和入口 CA 证书 `entry-ca.crt`，发布时（`publish-site-update.ps1` 2e）单独拷出这两个文件放进 Windows 和 Mac 包的 `vendor/`；同一目录里的 CA 私钥不会进包。没有 `company-entry.txt` 的公司什么都不变（`ENTRY_SKIP=no-entry`）。
+- Mac（`mac-resolve.js`）：局域网在 `LAN_WAIT_MS`（1.5 秒）内没答、没有公司隧道、Tailscale 没答、公司也没有 tailnet 地址时，站点名答入口地址，`how` 记 `entry`；在公司照旧走局域网，有 tailnet 地址的公司照旧用它。代理软件 TUN 模式（Clash 一类）给的 fake-ip（198.18.x）不算答复（本机实测：不这样，Tailscale 那一问被 Clash 答成 198.18.x，入口永远不会试）。`start.command` 开头问一次：走入口时照运营版的做法——登录和中转校验入口证书、用服务器上的工作台（入口只放行登录、工作台、聊天、助手；本地工作台会请求别的路径，被拒的次数会触发入口的扫描封禁）、不查更新、不装隧道、不挂共享盘。
+- 证书：员工包有 `vendor/entry-ca.crt` 时，登录不论走局域网还是入口都校验证书（公司根证书或入口 CA 签的、名字是站点名的才认；对不上就不发密码），中转也认它（笔记本离开公司地址换成入口照样连着）。用本机经真实入口实测：解析到入口、证书过、0.9 秒收到服务器的回答。
+- Windows（`AppHost.cs`）：离开公司（局域网 / 隧道的 8443 不通、也不在公司 tailnet）且包里有入口时，登录请求发到入口地址（Host 头是站点名，证书按入口 CA 或公司根证书和站点名校验，过去 Windows 登录是一律不校验的），中转 `--connect` 入口，用服务器上的工作台，不装隧道、不挂共享盘；一分钟内不重复判断。在服务器上用 csc 编译过。
+- 报错：有入口的公司不再提 Tailscale：「连不上公司服务器（本地网络和公司入口都没连上），请检查网络后再试；一直这样请找管理员。」（Mac 的 start.command、登录页，Windows 登录窗）。
+- 证明：`scripts/prove-mac-offlan-resolve.js`（有入口离开局域网走入口且在等待时间内、在局域网仍走局域网、有 tailnet 地址的公司照旧、没有入口的公司照旧找不到、fake-ip 不算、包里的 company-entry.txt、经入口登录校验证书且对不上不发密码、start.command 的开关和文案）；`scripts/prove-operator-entry.js`（员工包带入口 CA 时中转认它、仍不认别的 CA，登录校验证书；Windows AppHost 和发布脚本的检查：只拷两个文件、不带私钥）。
+
 ## 2026.12.03.6
 
 **案例：列表封面用横图，详情里横图横着、竖图竖着（不裁），点开是素材库的大图查看器**

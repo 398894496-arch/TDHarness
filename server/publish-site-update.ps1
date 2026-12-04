@@ -108,6 +108,32 @@ if ($tn -match 'TAILNET_SITE_OK=1') {
   }
 }
 
+# 2e. company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): the company's cloud entry, for desks away from
+#     the office when the server has no Tailscale: runtime\entry-ca\company-entry.txt (ip=<the entry's public IPv4>,
+#     put there with the entry) and the entry's CA certificate go into both packs' vendor\ (mac-resolve.js, AppHost.cs,
+#     desk-hub-relay.js, mac-company-login.js read them). The two files are staged on their own: the CA's key in the
+#     same folder never goes into a pack. Without company-entry.txt nothing changes (ENTRY_SKIP=no-entry).
+$EntryTxt = 'D:\dsh\runtime\entry-ca\company-entry.txt'
+$EntryCa = 'D:\dsh\runtime\entry-ca\entry-ca.crt'
+if ((Test-Path -LiteralPath $EntryTxt) -and (Test-Path -LiteralPath $EntryCa)) {
+  $et = [IO.File]::ReadAllText($EntryTxt)
+  if ($et -notmatch '(?m)^ip=\d{1,3}(\.\d{1,3}){3}\s*$') { throw 'entry-txt-bad (ip=<IPv4>)' }
+  $es = Join-Path $env:TEMP ('tdh-entry-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+  New-Item -ItemType Directory -Force -Path $es | Out-Null
+  Copy-Item -LiteralPath $EntryTxt -Destination (Join-Path $es 'company-entry.txt')
+  Copy-Item -LiteralPath $EntryCa -Destination (Join-Path $es 'entry-ca.crt')
+  foreach ($name in 'CompanyDesk-win.zip', 'CompanyDesk-mac.zip') {
+    $zip = Join-Path $Dist $name
+    if (-not (Test-Path -LiteralPath $zip)) { continue }
+    & $py $SitePy --site $SiteYml put-zip --src $zip --file $es --name 'CompanyDesk/vendor/'
+    if ($LASTEXITCODE -ne 0) { throw ('entry-put-failed-' + $name) }
+  }
+  Remove-Item -Recurse -Force -LiteralPath $es
+  Write-Output ('ENTRY_IN_PACKS=' + ([regex]::Match($et, '(?m)^ip=(\S+)').Groups[1].Value))
+} else {
+  Write-Output 'ENTRY_SKIP=no-entry'
+}
+
 # 2c. Desktop control (company-desktop-cua-v1): Cua Driver from the release archives that
 #     fetch-cua-driver.ps1 checked (vendor\cua-driver\current.txt names the version). The Windows
 #     pack gets the driver and its UI Automation helper; the Mac pack gets CuaDriver.app, which

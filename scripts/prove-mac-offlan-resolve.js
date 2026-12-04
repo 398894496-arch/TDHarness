@@ -6,6 +6,12 @@
 // answers in time (the office LAN); the tailnet address in vendor/company-tailnet.txt when Tailscale does not
 // answer; the login helper's exit code says why it failed (not reached 3, wrong password 4, too many tries 5,
 // anything else 6); start.command, tree-restore.sh and mac-mount-company.sh use it. Needs openssl (a test cert).
+// company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): with the company's cloud entry in the pack
+// (vendor/company-entry.txt), away from the office (the LAN silent, no tunnel, no tailnet) the site is the entry,
+// how "entry", within the LAN's wait; at the office the LAN still wins; a company with a tailnet address keeps it; a
+// company without the file finds nothing as before. Through the entry the sign-in checks the certificate against the
+// entry's CA (vendor/entry-ca.crt) and sends no password to anyone else; the relay trusts that CA beside the company
+// root; start.command goes as the operator's app does (no update check, tunnel or share; the desk on the server).
 // Ends with MAC_OFFLAN_RESOLVE_PROVE_OK=1.
 'use strict';
 // company-wg-desk-v1: this Mac's own company tunnel must not answer for the fake server here (mac-resolve.js asks the
@@ -169,12 +175,88 @@ function run(cmd, args, env, input) {
     assert.strictEqual(refused.rc, 3, 'no connection: 3: ' + refused.err);
     login.close();
 
+    // 4b. company-employee-entry-v1: which answer wins with the company's cloud entry in the pack (find, in a node of
+    // its own: TDH_TS_DNS and the entry are read when the module loads).
+    const findIn = (env, ms, addr) => run(process.execPath, ['-e', `
+      const R = require(${JSON.stringify(RESOLVE)});
+      const t = Date.now();
+      R.find((h, o, cb) => setTimeout(() => (${JSON.stringify(addr)} ? cb(null, ${JSON.stringify(addr)}, 4) : cb(Object.assign(new Error('nf'), { code: 'ENOTFOUND' }))), ${ms}),
+        (a, h) => { console.log(JSON.stringify([a, h, Date.now() - t])); process.exit(0); });`],
+      Object.assign({}, base, { NODE_OPTIONS: '', TDH_TS_DNS: closed, TDH_TS_IP: '' }, env));
+    const got = async (env, ms, addr) => JSON.parse((await findIn(env, ms, addr)).out.trim().split('\n').pop() || '[]');
+    const away = await got({ TDH_ENTRY_IP: '203.0.113.7' }, 8000, '');
+    assert.deepStrictEqual(away.slice(0, 2), ['203.0.113.7', 'entry'], 'away from the office, no tailnet: the cloud entry: ' + away);
+    assert.ok(Number(away[2]) < 2500, 'within the LAN wait, not after the system lookup gives up: ' + away[2] + 'ms');
+    assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '203.0.113.7' }, 50, '192.168.1.80')).slice(0, 2), ['192.168.1.80', 'lan'],
+      'at the office the LAN still wins over the entry');
+    assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '203.0.113.7', TDH_TS_IP: '100.64.0.9' }, 10, '')).slice(0, 2), ['100.64.0.9', 'vendor'],
+      'a company with a tailnet address of its own keeps it');
+    assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '' }, 400, '')).slice(0, 2), ['', ''],
+      'a company without an entry: nothing found, as before');
+    assert.deepStrictEqual((await got({ TDH_ENTRY_IP: '203.0.113.7' }, 30, '198.18.0.5')).slice(0, 2), ['203.0.113.7', 'entry'],
+      'a proxy in TUN mode answering with a fake-ip (198.18.x) is no answer: the entry');
+    // the pack's own file, through the CLI start.command asks
+    fs.writeFileSync(path.join(vdir, 'vendor', 'company-entry.txt'), 'ip=203.0.113.8\n');
+    fs.rmSync(path.join(vdir, 'vendor', 'company-tailnet.txt'));
+    const viaFile = await run(process.execPath, [path.join(vdir, 'mac-resolve.js'), '--how'],
+      Object.assign({}, base, { NODE_OPTIONS: '', TDH_TS_DNS: closed, TDH_TS_IP: '', TDH_RESOLVE_STATE: path.join(T, 'entry.json'), TDH_RESOLVE_SITE: 'tdh-proof-none-' + crypto.randomBytes(3).toString('hex') + '.local' }));
+    assert.strictEqual(viaFile.out.trim(), '203.0.113.8 entry', 'vendor/company-entry.txt read by --how: ' + viaFile.out + viaFile.err);
+
+    // 4c. Through the entry the sign-in checks the certificate: the entry's CA (a test CA here) and the site's name.
+    const caKey = path.join(T, 'ca.key');
+    const caCrt = path.join(T, 'ca.crt');
+    const lKey = path.join(T, 'l.key');
+    const lCsr = path.join(T, 'l.csr');
+    const lCrt = path.join(T, 'l.crt');
+    const ext = path.join(T, 'l.ext');
+    fs.writeFileSync(ext, 'subjectAltName=DNS:' + SITE + '\n');
+    for (const a of [['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', caKey, '-out', caCrt, '-days', '1', '-subj', '/CN=proof entry CA'],
+      ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', lKey, '-out', lCsr, '-subj', '/CN=' + SITE],
+      ['x509', '-req', '-in', lCsr, '-CA', caCrt, '-CAkey', caKey, '-CAcreateserial', '-out', lCrt, '-days', '1', '-extfile', ext]]) {
+      const o2 = spawnSync('openssl', a, { encoding: 'utf8' });
+      assert.strictEqual(o2.status, 0, 'openssl ' + a[0] + ': ' + o2.stderr);
+    }
+    let gotPassword = 0;
+    const entrySrv = https.createServer({ key: fs.readFileSync(lKey), cert: fs.readFileSync(lCrt) }, (q, r2) => {
+      let b = '';
+      q.on('data', (d) => { b += d; });
+      q.on('end', () => { gotPassword += /"password"/.test(b) ? 1 : 0; r2.writeHead(200, { 'content-type': 'application/json' }); r2.end(JSON.stringify({ ok: true, gw_token: 'tok-entry', login: 'ok' })); });
+    }).listen(0, '127.0.0.1');
+    await new Promise((r2) => entrySrv.on('listening', r2));
+    const EP = entrySrv.address().port;
+    const viaEntry = (extra) => run(process.execPath, [path.join(MAC, 'mac-company-login.js')], Object.assign({}, base, {
+      HOME: T, LOGIN_USER: 'ok', LOGIN_PASS: 'pw', LOGIN_URL: 'https://' + SITE + ':' + EP + '/company/login', TOKFILE: tok,
+      TDH_TS_DNS: closed, TDH_TS_IP: '', TDH_ENTRY_IP: '127.0.0.1', TDH_RESOLVE_STATE: path.join(T, 'entry2.json'),
+    }, extra));
+    const good = await viaEntry({ TDH_ENTRY_CA: caCrt });
+    assert.strictEqual(good.rc, 0, 'through the entry, its certificate checked against its CA: signed in: ' + good.out + good.err);
+    assert.strictEqual(fs.readFileSync(tok, 'utf8').trim(), 'tok-entry');
+    const before = gotPassword;
+    const wrong = await viaEntry({ TDH_ENTRY_CA: crt, TDH_RESOLVE_STATE: path.join(T, 'entry3.json') });
+    assert.ok(wrong.rc === 6 && /入口的证书对不上/.test(wrong.out) && gotPassword === before, 'a certificate not of that CA: no password sent, and it says so: ' + wrong.rc + ' ' + wrong.out);
+    entrySrv.close();
+    // the pack's own vendor/entry-ca.crt is the check without the variable (the login helper and the relay)
+    const lh = fs.readFileSync(path.join(MAC, 'mac-company-login.js'), 'utf8');
+    assert.ok(/path\.join\(__dirname, "vendor", "entry-ca\.crt"\)/.test(lh) && /process\.env\.TDH_ENTRY_CA \|\| ""\)\.trim\(\) \|\| \(fs\.existsSync\(VENDOR_ENTRY_CA\)/.test(lh),
+      'the login helper takes vendor/entry-ca.crt when the variable is not set');
+    const relay = fs.readFileSync(path.join(ROOT, 'desk', 'pack', 'common', 'desk-hub-relay.js'), 'utf8');
+    assert.ok(/VENDOR_ENTRY_CA = path\.join\(__dirname, "vendor", "entry-ca\.crt"\)/.test(relay) && /\[CA_FILE, ENTRY_CA, VENDOR_ENTRY_CA\]/.test(relay),
+      'the relay trusts the pack\'s entry CA beside the company root');
+
     // 5. The shell side.
     const sc = fs.readFileSync(path.join(MAC, 'start.command'), 'utf8');
     assert.ok(sc.indexOf('export NODE_OPTIONS="--require') > 0 && sc.indexOf('export NODE_OPTIONS="--require') < sc.indexOf('pack-update-check.js'), 'start.command preloads it before the update check');
     // company-login-sms-v1: login_why says it, for a password and a text code alike.
-    assert.ok(/3\) LOGIN_WHY="连不上公司服务器/.test(sc) && /login_why "账号或密码不对/.test(sc) && /5\) LOGIN_WHY="\$\{LOGIN_HINT:-登录失败次数太多/.test(sc), 'start.command says why');
+    assert.ok(/3\) LOGIN_WHY="\$UNREACHED_WHY"/.test(sc) && /UNREACHED_WHY="连不上公司服务器/.test(sc) && /login_why "账号或密码不对/.test(sc) && /5\) LOGIN_WHY="\$\{LOGIN_HINT:-登录失败次数太多/.test(sc), 'start.command says why');
     assert.ok(!/display dialog "账号或密码不对，再试一次。"/.test(sc), 'no more fixed "wrong password" after every failure');
+    // company-employee-entry-v1: start.command asks where the server is when the pack has an entry, and through it
+    // goes as the operator's app does; the words when it is not reached no longer point at Tailscale there.
+    assert.ok(/SITE_HOW="\$\(NODE_OPTIONS= "\$NODEBIN" "\$ROOT\/mac-resolve\.js" --how/.test(sc) && sc.indexOf('SITE_HOW=') < sc.indexOf('pack-update-check.js')
+      && /export TDH_UPDATE_CHECK=0 TDH_TUNNEL=0 TDH_SHARE=0 TDH_SERVER_DESK=1/.test(sc) && /export TDH_ENTRY_CA="\$ROOT\/vendor\/entry-ca\.crt"/.test(sc),
+      'start.command: SITE_HOW before the update check; through the entry: no update check, tunnel or share, the desk on the server, its CA');
+    assert.ok(/3\) LOGIN_WHY="\$UNREACHED_WHY"/.test(sc) && /本地网络和公司入口都没连上/.test(sc), 'start.command: no Tailscale in the words when the pack has an entry');
+    const lp = fs.readFileSync(path.join(MAC, 'mac-login-page.js'), 'utf8');
+    assert.ok(/company-entry\.txt"\)\)\s*\? "连不上公司服务器（本地网络和公司入口都没连上）/.test(lp), 'the login page says the same');
     const tr = fs.readFileSync(path.join(MAC, 'tree-restore.sh'), 'utf8');
     assert.ok(/curl --resolve "\{\{TDH_HOST\}\}:8443:\$SITE_ADDR"/.test(tr) && (tr.match(/mac-resolve\.js/g) || []).length >= 4, 'tree-restore.sh: curl gets the address, and the file is updated');
     const mm = fs.readFileSync(path.join(MAC, 'mac-mount-company.sh'), 'utf8');

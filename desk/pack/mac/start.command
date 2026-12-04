@@ -89,6 +89,24 @@ LOGIN_URL="https://{{TDH_HOST}}:8443/company/login"
 # company-login-screen-update-v1
 # Update ON the login path, BEFORE roster password. Do not wait for LOGIN_OK.
 NODEBIN="$ROOT/node/bin/node"
+# company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): a pack with the company's cloud entry
+# (vendor/company-entry.txt) asks once where the server is (mac-resolve.js: LAN, tunnel, tailnet, else the entry). Through
+# the entry it goes as the operator's app does: the sign-in and the relay check the entry's certificate (its CA in
+# vendor/entry-ca.crt, beside the company root), the desk on the server (the entry passes sign-in, the desk hub, chat and
+# the assistant only; a local desk would ask it for more and be refused), no update check, no tunnel enrolment, no share
+# (none of them pass the entry; its refusals count towards its scanner ban). At the office nothing changes.
+SITE_HOW=""
+if [ -z "${TDH_SITE_ADDR:-}" ] && [ -f "$ROOT/vendor/company-entry.txt" ] && [ -f "$ROOT/mac-resolve.js" ]; then
+  SITE_HOW="$(NODE_OPTIONS= "$NODEBIN" "$ROOT/mac-resolve.js" --how 2>/dev/null | awk '{print $2}' || true)"
+  echo "SITE_HOW=${SITE_HOW:-none}"
+  if [ "$SITE_HOW" = entry ]; then
+    export TDH_UPDATE_CHECK=0 TDH_TUNNEL=0 TDH_SHARE=0 TDH_SERVER_DESK=1
+    [ -f "$ROOT/vendor/entry-ca.crt" ] && export TDH_ENTRY_CA="$ROOT/vendor/entry-ca.crt"
+  fi
+fi
+# The words when the server is not reached: a company with an entry has no Tailscale to point at.
+UNREACHED_WHY="连不上公司服务器。在公司请连公司的 Wi-Fi；不在公司请先打开右上角的 Tailscale，确认已连上，再试一次。"
+[ -f "$ROOT/vendor/company-entry.txt" ] && UNREACHED_WHY="连不上公司服务器（本地网络和公司入口都没连上），请检查网络后再试；一直这样请找管理员。"
 # company-operator-entry-v1：运营版经网关入口连（TDH_UPDATE_CHECK=0）。入口不放行 /client/，查更新只会白白 404，
 # 还会被入口记成扫描；这时不查，要换新包由运营版重新导入。
 if [ "${TDH_UPDATE_CHECK:-1}" != 0 ] && [ -f "$ROOT/pack-update-check.js" ] && [ -f "$ROOT/BUILD.json" ]; then
@@ -171,7 +189,7 @@ if [ -z "${DEEPSEEK_API_KEY:-}" ] || [ "$DEEPSEEK_API_KEY" = "company-gateway" ]
   }
   login_why() {
     case "$LOGIN_RC" in
-      3) LOGIN_WHY="连不上公司服务器。在公司请连公司的 Wi-Fi；不在公司请先打开右上角的 Tailscale，确认已连上，再试一次。" ;;
+      3) LOGIN_WHY="$UNREACHED_WHY" ;;
       4) LOGIN_WHY="$1" ;;
       5) LOGIN_WHY="${LOGIN_HINT:-登录失败次数太多，请 15 分钟后再试，或找管理员。}" ;;
       7) LOGIN_WHY="公司还没开通手机验证码，请用账号和密码登录。" ;;
@@ -187,7 +205,7 @@ if [ -z "${DEEPSEEK_API_KEY:-}" ] || [ "$DEEPSEEK_API_KEY" = "company-gateway" ]
       LOGIN_OK=1
     elif [ "$LOGIN_RC" = 3 ]; then
       if [ "${TDH_SHELL_LOGIN_PAGE:-}" = 1 ]; then
-        export LOGIN_NOTE="连不上公司服务器。在公司请连公司的 Wi-Fi；不在公司请先打开右上角的 Tailscale，确认已连上，再试一次。"
+        export LOGIN_NOTE="$UNREACHED_WHY"
       else
         login_why ""
       fi

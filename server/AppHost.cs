@@ -3,9 +3,11 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -554,7 +556,7 @@ internal static class AppHost
         text = "";
         try
         {
-            var req = (HttpWebRequest)WebRequest.Create(Site.LoginUrl + suffix);
+            var req = SiteRequest(Site.LoginUrl + suffix);
             req.Method = "POST";
             req.ContentType = "application/json; charset=utf-8";
             req.Timeout = 15000;
@@ -658,7 +660,7 @@ internal static class AppHost
 
     private static LoginHit PostSignIn(string url, string body, string user)
     {
-        var req = (HttpWebRequest)WebRequest.Create(url);
+        var req = SiteRequest(url);
         req.Method = "POST";
         req.ContentType = "application/json; charset=utf-8";
         req.Timeout = 12000;
@@ -1261,7 +1263,9 @@ internal static class AppHost
     internal static bool ServerDeskFor(LoginHit hit)
     {
         var env = Environment.GetEnvironmentVariable("TDH_SERVER_DESK");
-        if (hit == null || !(hit.ServerDesk || env == "1")) return false;
+        // company-employee-entry-v1: through the company's cloud entry only the desk on the server works (the entry
+        // passes sign-in, the desk hub, chat and the assistant; a local desk would ask it for more and be refused).
+        if (hit == null || !(hit.ServerDesk || env == "1" || ViaEntry())) return false;
         if (env == "0") { Log("server-desk off env"); return false; }
         if (!File.Exists(Path.Combine(Root, "desk-hub-relay.js"))) { Log("server-desk off no-relay"); return false; }
         return true;
@@ -1286,6 +1290,9 @@ internal static class AppHost
             + " --token-file \"" + Path.Combine(Rc8Dir(), "gw.token") + "\"";
         var ca = Path.Combine(Root, "company-ca.crt");
         if (File.Exists(ca)) args += " --ca \"" + ca + "\"";
+        // company-employee-entry-v1: away from the office the relay dials the cloud entry (its CA, vendor\entry-ca.crt,
+        // is trusted by the relay itself beside the company root).
+        if (ViaEntry()) args += " --connect \"" + EntryAddr() + "\"";
         psi.Arguments = args;
         psi.WorkingDirectory = Root;
         psi.UseShellExecute = false;
@@ -1869,6 +1876,86 @@ internal static class AppHost
         if (OnOfficeLan()) return true;
         var ts = TailnetJoin.FindTailscale();
         return ts != null && TailnetJoin.OnCompany(ts, CompanyTailnet());
+    }
+
+    // company-employee-entry-v1 (the user, 2026-12-03: 「改，走云入口」): a company whose server has no Tailscale (BIGDAY)
+    // puts its cloud entry's address in the pack (vendor\company-entry.txt, ip=<IPv4>) with the entry's CA beside it
+    // (vendor\entry-ca.crt). Away from the office — the server not reached on the LAN or the company tunnel, this PC not
+    // on the company tailnet — the sign-in goes to the entry (the site's name in Host, its certificate checked against
+    // the entry's CA or the company root and the site's name: the password crosses the internet there), the relay dials
+    // it, and the desk is the one on the server. Asked again after a minute. At the office nothing changes; a company
+    // without the file is as before.
+    internal static string EntryAddr()
+    {
+        try
+        {
+            var p = VendorPath("company-entry.txt");
+            if (!File.Exists(p)) return "";
+            var m = Regex.Match(File.ReadAllText(p), @"(?m)^ip=(\d{1,3}(?:\.\d{1,3}){3})\s*$");
+            return m.Success ? m.Groups[1].Value : "";
+        }
+        catch { return ""; }
+    }
+
+    private static int _viaEntry = -1;
+    private static DateTime _viaEntryAt = DateTime.MinValue;
+
+    internal static bool ViaEntry()
+    {
+        if (IsCompanyServer() || EntryAddr().Length == 0) return false;
+        if (_viaEntry >= 0 && (DateTime.UtcNow - _viaEntryAt).TotalSeconds < 60) return _viaEntry == 1;
+        var via = !OnCompanyNet();
+        _viaEntry = via ? 1 : 0;
+        _viaEntryAt = DateTime.UtcNow;
+        Log("site-how " + (via ? "entry " + EntryAddr() : "company-net"));
+        return via;
+    }
+
+    // A request to the company site: as it is at the office; through the cloud entry away from it (see ViaEntry).
+    internal static HttpWebRequest SiteRequest(string url)
+    {
+        if (!ViaEntry()) return (HttpWebRequest)WebRequest.Create(url);
+        var u = new Uri(url);
+        var b = new UriBuilder(u);
+        b.Host = EntryAddr();
+        var req = (HttpWebRequest)WebRequest.Create(b.Uri);
+        req.Host = u.IsDefaultPort ? u.Host : u.Host + ":" + u.Port;
+        req.ServerCertificateValidationCallback = EntryCertOk;
+        return req;
+    }
+
+    // The entry's certificate: a chain that ends at the entry's CA or the company root (both in the pack), for the site's
+    // name. Anything else: no password is sent.
+    private static bool EntryCertOk(object sender, X509Certificate cert, X509Chain chain, SslPolicyErrors errors)
+    {
+        try
+        {
+            if (cert == null) return false;
+            var leaf = new X509Certificate2(cert);
+            var roots = new System.Collections.Generic.List<X509Certificate2>();
+            foreach (var f in new[] { VendorPath("entry-ca.crt"), Path.Combine(Root, "company-ca.crt") })
+                if (File.Exists(f)) roots.Add(new X509Certificate2(f));
+            if (roots.Count == 0) { Log("entry-cert no-ca"); return false; }
+            var ch = new X509Chain();
+            ch.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            ch.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+            foreach (var r in roots) ch.ChainPolicy.ExtraStore.Add(r);
+            if (!ch.Build(leaf)) { Log("entry-cert chain"); return false; }
+            var top = ch.ChainElements[ch.ChainElements.Count - 1].Certificate;
+            var ours = false;
+            foreach (var r in roots) if (string.Equals(r.Thumbprint, top.Thumbprint, StringComparison.OrdinalIgnoreCase)) ours = true;
+            var name = leaf.GetNameInfo(X509NameType.DnsName, false) ?? "";
+            var ok = ours && string.Equals(name, Site.Host, StringComparison.OrdinalIgnoreCase);
+            if (!ok) Log("entry-cert refused root=" + ours + " name=" + name);
+            return ok;
+        }
+        catch (Exception ex) { Log("entry-cert " + ex.Message); return false; }
+    }
+
+    // The words when the server is not reached: a company with an entry has two ways in, and neither answered.
+    internal static string NetDownText(string fallback)
+    {
+        return EntryAddr().Length > 0 ? "连不上公司服务器（本地网络和公司入口都没连上），请检查网络后再试；一直这样请找管理员" : fallback;
     }
 
     // Sessions live on the person's share ($personal/.dsh-desk). Do not POST
@@ -2460,7 +2547,7 @@ internal sealed class ShellForm : Form
         if (code == 0)
         {
             var netHint = AppHost.CompanyNetHint();
-            _err.Text = netHint.Length > 0 ? netHint : "连不上公司网，请稍后再试";
+            _err.Text = netHint.Length > 0 ? netHint : AppHost.NetDownText("连不上公司网，请稍后再试");
         }
         else _err.Text = hint.Length > 0 ? hint : "验证码没发出去（" + code + "），请稍后再试";
         if (error == "wait")
@@ -2507,7 +2594,7 @@ internal sealed class ShellForm : Form
                     return;
                 }
                 var netHint = AppHost.CompanyNetHint();
-                _err.Text = "自动登录没成功：" + (netHint.Length > 0 ? netHint : "连不上公司网") + "。稍后点「登录」再试。";
+                _err.Text = "自动登录没成功：" + (netHint.Length > 0 ? netHint : AppHost.NetDownText("连不上公司网")) + "。稍后点「登录」再试。";
                 return;
             }
             catch { hit = null; }
@@ -2599,7 +2686,7 @@ internal sealed class ShellForm : Form
                     return;
                 }
                 var netHint = AppHost.CompanyNetHint();
-                _err.Text = netHint.Length > 0 ? netHint : "连不上公司网，请稍后再试";
+                _err.Text = netHint.Length > 0 ? netHint : AppHost.NetDownText("连不上公司网，请稍后再试");
                 return;
             }
             catch { hit = null; }
@@ -2627,21 +2714,28 @@ internal sealed class ShellForm : Form
         {
             if (!string.IsNullOrEmpty(hit.RememberToken)) AppHost.SaveRemember(hit.RememberToken);
             else if (!remember) AppHost.ForgetRemember(true);
-            if (!AppHost.IsCompanyServer() && AppHost.WinFeatureOn("TDH_TUNNEL") && !AppHost.TunnelInstalledOk())
+            if (!AppHost.IsCompanyServer() && AppHost.WinFeatureOn("TDH_TUNNEL") && !AppHost.TunnelInstalledOk() && !AppHost.ViaEntry())
             {
                 _err.ForeColor = Color.FromArgb(90, 90, 90);
                 _err.Text = "正在安装公司专用网络（只需这一次）。Windows 问「是否允许此应用对你的设备进行更改」时请点「是」。";
                 Application.DoEvents();
             }
-            try { AppHost.Log("tunnel " + AppHost.EnsureTunnel(hit.GwToken)); }
-            catch (Exception tunEx) { AppHost.Log("tunnel " + tunEx.Message); }
+            // company-employee-entry-v1: through the cloud entry neither the tunnel's enrolment nor the share is reached.
+            var viaEntry = AppHost.ViaEntry();
+            if (viaEntry) AppHost.Log("tunnel skip via-entry");
+            else
+            {
+                try { AppHost.Log("tunnel " + AppHost.EnsureTunnel(hit.GwToken)); }
+                catch (Exception tunEx) { AppHost.Log("tunnel " + tunEx.Message); }
+            }
             _err.ForeColor = Color.FromArgb(217, 45, 32);
             _err.Text = "正在挂入公司盘…";
             Application.DoEvents();
             var serverDesk = AppHost.ServerDeskFor(hit);
             // company-desk-server-mode-v1: the desk on the server does not read the share from here; the share is still
             // mounted for Explorer, and its failing does not stop the desk.
-            if (serverDesk)
+            if (serverDesk && viaEntry) AppHost.Log("server-desk share skip via-entry");
+            else if (serverDesk)
             {
                 try { AppHost.EnsureShare(hit.SmbUser, hit.SmbPass); }
                 catch (Exception shareEx) { AppHost.Log("server-desk share " + shareEx.Message); }
