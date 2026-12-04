@@ -528,6 +528,86 @@ def prove(site: Site, root: Path, runtime: Path, company: Path, ledger: Path) ->
     for who_, body in ((vic, {"id": w10, "text": "x"}), (vic, {"id": w10, "note": n2, "text": "x"})):
         code, j = site.s(who_, "note", body)
         check(code == 404, "the visitor cannot write or change a note (%s)" % code)
+
+    # company-ext-chain-v1 (2026-12-04: the agent is shown 20000 characters of an answer): ask for less. A booking read
+    # whole with its tables is longer than that; in parts it is not, and one row of the day's plan is changed where it is.
+    code, whole = site.s(amy, "get", {"id": w10})
+    code, base = site.s(amy, "get", {"id": w10, "parts": []})
+    bb = base["booking"]
+    check(code == 200 and len(json.dumps(whole, ensure_ascii=False)) > 20000 and len(json.dumps(base, ensure_ascii=False)) < 8000,
+          "get whole is over the agent's 20000 characters; get with parts: [] is a fraction of it")
+    check(all(k not in bb for k in ("prep", "day_plan", "history", "assist_text")) and bb["notes"] and bb["steps"]
+          and bb["more"]["prep"]["total"] == whole["booking"]["prep"]["total"] and len(bb["more"]["day_plan"]["sections"]) == len(whole["booking"]["day_plan"]["sections"])
+          and bb["more"]["history"] == len(whole["booking"]["history"]), "parts: []: the booking, its notes and steps, and what the three large parts hold")
+    code, j = site.s(amy, "get", {"id": w10, "parts": ["prep"]})
+    check(code == 200 and j["booking"]["prep"] == whole["booking"]["prep"] and "day_plan" not in j["booking"], "parts: [prep]: the preparation table only")
+    code, j = site.s(amy, "get", {"id": w10, "parts": ["day_plan"], "section": 1})
+    dp = j["booking"]["day_plan"]
+    check(code == 200 and dp["sections"] == [whole["booking"]["day_plan"]["sections"][1]] and dp["section"] == 1 and dp["contacts"]
+          and len(json.dumps(j, ensure_ascii=False)) < 14000, "parts: [day_plan], section: 1: that section of the day's plan, with the contacts")
+    code, j = site.s(amy, "get", {"id": w10, "parts": "history"})
+    check(code == 200 and j["booking"]["history"] == whole["booking"]["history"], "parts: history")
+    for body in ({"id": w10, "parts": ["all"]}, {"id": w10, "parts": ["day_plan"], "section": 9}, {"id": w10, "parts": ["day_plan"], "section": "x"}):
+        code, j = site.s(amy, "get", body)
+        check(code == 400, "get: a part or a section that is not there is refused (%s)" % code)
+    sec0 = whole["booking"]["day_plan"]["sections"][0]
+    r1 = sec0["groups"][0]["rows"][1]
+    code, j = site.s(amy, "dayplan", {"id": w10, "rows": [{"section": 0, "group": 0, "row": 1, "item": r1["item"], "set": {"time": "6:30", "who": "新郎本人", "x": "y"}}]})
+    check(code == 200 and j["changed"] == [{"section": 0, "group": 0, "row": 1, "item": r1["item"], "from": {"time": r1["time"], "who": r1["who"]},
+                                           "to": {"time": "6:30", "who": "新郎本人"}}]
+          and j["day_plan"]["edited"] and j["day_plan"]["sections"] == [s["title"] for s in whole["booking"]["day_plan"]["sections"]]
+          and "contacts" not in j["day_plan"], "dayplan rows: one row changed, the answer says from what to what (and is short)")
+    code, after = site.s(amy, "get", {"id": w10})
+    s2 = after["booking"]["day_plan"]["sections"]
+    want = json.loads(json.dumps(whole["booking"]["day_plan"]["sections"]))
+    want[0]["groups"][0]["rows"][1].update(time="6:30", who="新郎本人")
+    check(s2 == want, "dayplan rows: every other row, group and section is as it was")
+    code, j = site.s(amy, "dayplan", {"id": w10, "rows": [{"section": 0, "group": 0, "row": 0, "item": "不是这一行", "set": {"time": "1:00"}}]})
+    check(code == 409 and "不是" in j["error"], "dayplan rows: a row that is not the one named is not changed (409)")
+    for body in ({"rows": [{"section": 0, "group": 0, "row": 999, "set": {"time": "1"}}]}, {"rows": [{"section": 7, "group": 0, "row": 0, "set": {"time": "1"}}]},
+                 {"rows": [{"section": 0, "group": 0, "row": 0, "set": {"x": "1"}}]}, {"rows": []}, {"add": [{"section": 0, "group": 0, "row": {"time": "1:00"}}]}):
+        code, j = site.s(amy, "dayplan", dict(body, id=w10))
+        check(code == 400, "dayplan rows: out of range, nothing to set, or a new row without its item is refused (%s %s)" % (code, body))
+    n_rows = len(s2[0]["groups"][0]["rows"])
+    code, j = site.s(amy, "dayplan", {"id": w10, "add": [{"section": 0, "group": 0, "after": 1, "row": {"time": "6:45", "item": "加的一行", "who": "策划"}}],
+                                      "rows": [{"section": 0, "group": 0, "row": 0, "delete": True}]})
+    code2, after = site.s(amy, "get", {"id": w10, "parts": ["day_plan"], "section": 0})
+    rows_ = after["booking"]["day_plan"]["sections"][0]["groups"][0]["rows"]
+    check(code == 200 and len(rows_) == n_rows and rows_[0]["time"] == "6:30" and rows_[1]["item"] == "加的一行" and rows_[1]["time"] == "6:45"
+          and rows_[2] == s2[0]["groups"][0]["rows"][2] and {"deleted", "added"} <= {k for c_ in j["changed"] for k in c_},
+          "dayplan: a row removed and a row added after the row named, both counted in the table as it was read")
+    code, j = site.s(vic, "dayplan", {"id": w10, "rows": [{"section": 0, "group": 0, "row": 0, "set": {"time": "1"}}]})
+    check(code == 404, "the visitor cannot change a row")
+    lab = next(c["label"] for c in whole["booking"]["day_plan"]["contacts"] if not c["auto"])
+    code, j = site.s(amy, "dayplan", {"id": w10, "contacts": {lab: "海滨路 8 号", "没有这一栏": "x"}, "rows": [{"section": 0, "group": 0, "row": 0, "set": {"note": "带伞"}}]})
+    check(code == 200 and j["contacts"] == {lab: "海滨路 8 号"} and j["changed"][0]["to"] == {"note": "带伞"}, "dayplan: a row and a contact line in one call, both answered")
+    site.s(amy, "dayplan", {"id": w10, "reset": True})
+    code, full = site.s(boss, "list", {})
+    code, bl = site.s(boss, "list", {"brief": True})
+    going = [v for v in full["bookings"] if not v["archived"] and not v["complete"]]
+    check(code == 200 and bl["total"] == len(full["bookings"]) and bl["going"] == len(going) == len(bl["bookings"])
+          and set(bl["bookings"][0]) == set(schedule_api.BRIEF_KEYS) | {"team"} and "steps" not in bl["bookings"][0]
+          and len(json.dumps(bl, ensure_ascii=False)) * 3 < len(json.dumps(full, ensure_ascii=False)), "list brief: the bookings under way, a short line each")
+    one = next(v for v in bl["bookings"] if v["id"] == w10)
+    check("阿美（设计）" in one["team"] and one["title"] == "测试申&测试酉", "list brief: the name and who is on it, in words")
+    code, j = site.s(boss, "list", {"brief": True, "all": True})
+    check(len(j["bookings"]) == bl["total"], "list brief, all: the finished and archived ones too")
+    code, j = site.s(boss, "list", {"brief": True, "from": day(119), "to": day(121)})
+    check([v["id"] for v in j["bookings"]] == [w10], "list brief: from and to")
+    code, j = site.s(vic, "list", {"brief": True})
+    check(code == 200 and j["bookings"] == [] and j["total"] == 0, "list brief: the visitor sees none")
+    code, j = site.s(amy, "find", {"q": "测试申", "brief": True})
+    check(code == 200 and [v["id"] for v in j["bookings"]] == [w10] and "steps" not in j["bookings"][0], "find brief")
+    code, sh = site.s(boss, "sheet", {})
+    code, j = site.s(boss, "sheet", {"q": "测试申"})
+    check(code == 200 and [r["id"] for r in j["rows"]] == [w10] and len(sh["rows"]) > 1, "sheet: q")
+    code, j = site.s(boss, "sheet", {"from": day(119), "to": day(121)})
+    check([r["id"] for r in j["rows"]] == [w10], "sheet: from and to")
+    code, pl = site.s(boss, "plan", {})
+    code, j = site.s(boss, "plan", {"brief": True})
+    check(code == 200 and len(j["people"]) == len(pl["people"]) and set(j["people"][0]) == {"login", "name", "count", "late", "today"}, "plan brief: each person's numbers")
+    code, j = site.s(boss, "plan", {"who": "阿美"})
+    check(code == 200 and [x["login"] for x in j["people"]] == ["amy"] and j["people"][0]["bookings"], "plan who: one person, by name or login")
     code, j = site.s(amy, "note", {"id": w10, "text": "长" * 501})
     check(code == 400, "500 characters at most")
     lines = [json.loads(x) for x in (runtime / "schedule-audit.jsonl").read_text(encoding="utf-8").splitlines()]

@@ -518,6 +518,28 @@ def prove_crm(rt: Path, company: Path, people: dict, src: Path) -> None:
     want = len(leads) - len(made) + len(opps)
     check(st == 200 and al["total"] == al["counts"]["all"] == len(al["rows"]) == want,
           "客户跟进: every customer once (%s = enquiries not made opportunities + opportunities %s)" % (al.get("total"), want))
+    # company-ext-chain-v1 (the agent is shown 20000 characters of an answer): brief, a customer a short line, in pages
+    st, br = call(rt, company, people, "boss", "crm_list", {"view": "all", "brief": True, "size": 15})
+    check(st == 200 and br["total"] == want and br["pages"] == (want + 14) // 15 and len(br["rows"]) == min(15, want)
+          and [r["name"] for r in br["rows"]] == [r["name"] for r in al["rows"][:15]] and all("phone" not in r and "can_edit" not in r for r in br["rows"])
+          and all(v not in ("", None, False) for r in br["rows"] for k, v in r.items() if k != "last_note")
+          and "people" not in br and br["counts"] == al["counts"], "客户跟进 brief: the same customers in the same order, a short line each, no empty fields, pages")
+    st, tb = call(rt, company, people, "boss", "team", {"brief": True})
+    st2, tf = call(rt, company, people, "boss", "team", {})
+    check(st == 200 and tb["brief"] and [(x["login"], x["customers_n"], x["orders_n"]) for x in tb["people"]] == [(x["login"], x["customers_n"], x["orders_n"]) for x in tf["people"]]
+          and all("customers" not in x and "orders" not in x and "updated" not in x for x in tb["people"]) and tb["totals"] == tf["totals"]
+          and tb["unassigned_n"] == tf["unassigned_n"], "按人统计 brief: every person's numbers, none of the lists")
+    one = next(x for x in tf["people"] if x["customers_n"] and not x["off_roster"])
+    st, tw = call(rt, company, people, "boss", "team", {"who": one["login"]})
+    check(st == 200 and len(tw["people"]) == 1 and tw["people"][0]["customers"] == one["customers"] and tw["people"][0]["orders"] == one["orders"],
+          "按人统计 who: one person, every customer and order")
+    st, tw = call(rt, company, people, "amy", "team", {"who": "boss"})
+    check(st == 200 and [x["login"] for x in tw["people"]] in ([], ["amy"]) and all(x["login"] != "boss" for x in tw["people"]), "按人统计 who: an employee never gets another person")
+    st, ob = call(rt, company, people, "boss", "order_list", {"brief": True})
+    st2, of = call(rt, company, people, "boss", "order_list", {})
+    check(st == 200 and ob["total"] == of["total"] and ob["pages"] >= 1 and [r["id"] for r in ob["rows"]] == [r["id"] for r in of["rows"]]
+          and all("steps" not in r and "fields" not in r and set(r["ext"]) <= {"budget", "kind", "slot", "hall", "tables", "source"} for r in ob["rows"]),
+          "订单 brief: the same orders, a short line each")
     check(made and not any(x["kind"] == "lead" and x["name"] in made for x in al["rows"]), "an enquiry made an opportunity is its opportunity's row, not two")
     stages = {k for k, _n in wa.CRM_STAGES} | {"lost", "review"}
     cn = al["counts"]

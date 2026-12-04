@@ -50,5 +50,16 @@ r = await m.companyExtCall({ pack: "broken", route: "/x" });
 check(!r.ok && /not JSON/.test(r.error), "non-JSON answer " + JSON.stringify(r));
 r = await m.companyExtCall({ pack: "mfg", route: "/denied" });
 check(!r.ok && r.status === 403 && r.value.error === "profit-forbidden", "pack refusal passes through " + JSON.stringify(r));
+// company-ext-chain-v1: what the agent is shown. Compact JSON; an answer that does not fit says so in its last line.
+check(m.extText({ ok: true, value: { ok: true, rows: [1, 2] } }) === '{"ok":true,"rows":[1,2]}', "a short answer: the JSON, compact, nothing added");
+check(m.extText({ ok: false, value: { ok: false, error: "只有管理员能看。" } }) === 'company_ext: {"ok":false,"error":"只有管理员能看。"}', "a refusal starts with company_ext:");
+check(m.extText({ ok: false, error: "ext x answered 404 (not JSON; is the pack installed?)" }).includes("is the pack installed"), "no pack: the error's own words");
+const big = { ok: true, rows: Array.from({ length: 4000 }, (_, i) => ({ id: "b-" + i, title: "场次" + i })) };
+const cut = m.extText({ ok: true, value: big });
+const whole = JSON.stringify(big);
+check(cut.length <= 20000 && whole.length > 20000 && whole.startsWith(cut.slice(0, 19000)), "a long answer is cut to 20000 characters");
+check(/不完整/.test(cut.slice(-200)) && cut.includes("全长 " + whole.length + " 字") && /brief、parts、q/.test(cut.slice(-200)) && /缩小范围再取一次/.test(cut),
+	"and its last line says it is not all, how long the whole is, and to ask for less");
+check(m.extText({ ok: true, value: big }, 1e6) === whole, "within the limit nothing is added");
 server.close();
 console.log("COMPANY_EXT_PROVE_OK=1");

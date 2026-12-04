@@ -34,14 +34,14 @@ POST /company/ext/workbench/<route> with the person's desk token:
   opp_lose / lead_lose {name, reason, back?}        lost (anyone else: to review first; an admin confirms)
   opp_convert {name}                                an order: a booking made from it (schedule_api create)
   lead_convert {name}                               an opportunity with this enquiry as its party
-  order_list {stage?, service?, q?, tag?, page?, size?, sort?}    the bookings I see, as orders; counts per step
+  order_list {stage?, service?, q?, tag?, page?, size?, sort?, brief?}    the bookings I see, as orders; counts per step (brief: a short line each)
   order_get {id}  order_advance {id, to?, back?, jump?}  order_save {id, ext}   (jump: 改到某一步, 档期's own)
   calendar {month: YYYY-MM, layers?: [orders, opps]}
   item_list {path?, group?, q?, sort?, page?, size?}  item_get {name}  item_save {name?, fields} (admin)
   case_list {kind?, tag?, color?, q?, page?, size?}   case_get {name}  case_save {name?, fields} (admin)
   task_list {}  customer_list {}  stats {days?}
-  crm_list {view?: open|won|lost|all, stage?, who?, q?, source?, page?, size?, all?}   客资和机会合成一张表，一行一台客
-  team {}                                           按人：每个同事在跟的客户和在手的订单（全部，不截断）；员工只有自己
+  crm_list {view?: open|won|lost|all, stage?, who?, q?, source?, page?, size?, all?, brief?}   客资和机会合成一张表，一行一台客（brief：助手用的短行）
+  team {days?, brief?, who?}                        按人：每个同事在跟的客户和在手的订单（全部，不截断）；员工只有自己（brief：只有数字；who：一个人）
   item_photo {name, file, thumb?, filename?}        物品的照片（管理员；base64，JPG / PNG / WebP / GIF，12 MB 以内）
   hotel_list {q?, area?, coop?, tables?}  hotel_get {name}  hotel_save {name?, fields, halls} (admin)
   hotel_photo {name, hall?, file, thumb?, width?, height?, caption?}  hotel_photo_del {name, idx}  hotel_cover {name, idx}
@@ -1109,7 +1109,13 @@ def r_crm_list(ctx, p):
         gone = sum(1 for c in all_rows if not c["followers"] and c["followers_text"] and c["stage"] in CRM_OPEN)
         if gone:
             people.append({"login": "~", "name": "不在花名册（前同事）", "open": gone, "off_roster": True})
-    return {"ok": True, "total": len(out), "page": page, "size": size, "rows": out[(page - 1) * size: page * size],
+    page_rows = out[(page - 1) * size: page * size]
+    if p.get("brief"):                      # company-ext-chain-v1: a customer a short line (the agent's tool shows 20000 characters)
+        keys = ("kind", "name", "customer", "stage_name", "followers_names", "event_date", "venue", "group_name", "next_contact", "overdue",
+                "last_contact", "last_by_name", "lost_at", "lost_reason", "lost_result", "booking")
+        page_rows = [dict({k: c[k] for k in keys if c.get(k) not in ("", None, False)}, last_note=str(c.get("last_note") or "")[:80]) for c in page_rows]
+        return {"ok": True, "total": len(out), "page": page, "size": size, "pages": (len(out) + size - 1) // size, "rows": page_rows, "counts": counts}
+    return {"ok": True, "total": len(out), "page": page, "size": size, "rows": page_rows,
             "counts": counts, "stages": [{"id": k, "name": names[k]} for k, _n in CRM_STAGES] + [{"id": "lost", "name": names["lost"]}],
             "people": people, "admin": _admin(row)}
 
@@ -1194,6 +1200,17 @@ def r_team(ctx, p):
     nobody = [{k: c[k] for k in ("kind", "name", "customer", "stage_name", "added_at", "source")} for c in crm if c["stage"] == "new"] if admin else []
     for x in out:
         x["updated_n"] = len(x["updated"])
+    # company-ext-chain-v1: the agent's tool shows 20000 characters of an answer; with every customer and order of every
+    # person this is far more. brief: the numbers of each person; who: one person, everything.
+    who = str(p.get("who") or "").strip()
+    if who:
+        out = [x for x in out if x["login"] == who or x["name"] == who]
+    if p.get("brief"):
+        out = [{k: x[k] for k in ("login", "name", "off_roster", "customers_n", "orders_n", "overdue_n", "updated_n", "by_stage", "won_month", "lost_month")} for x in out]
+        nobody_n, nobody = len(nobody), nobody[:20]
+        return {"ok": True, "admin": admin, "days": days, "brief": True, "people": out, "unassigned": nobody, "unassigned_n": nobody_n,
+                "totals": {"customers": sum(1 for c in crm if c["stage"] in CRM_OPEN), "orders": len(bookings),
+                           "overdue": sum(1 for c in crm if c["overdue"])}}
     return {"ok": True, "admin": admin, "days": days, "people": out, "unassigned": nobody, "unassigned_n": len(nobody),
             "totals": {"customers": sum(1 for c in crm if c["stage"] in CRM_OPEN), "orders": len(bookings),
                        "overdue": sum(1 for c in crm if c["overdue"])}}
@@ -1256,7 +1273,11 @@ def r_order_list(ctx, p):
     page = max(1, int(p.get("page") or 1))
     if p.get("all"):
         page, size = 1, max(1, min(len(views), 2000))
-    return {"ok": True, "total": len(views), "page": page, "size": size, "rows": views[(page - 1) * size: page * size],
+    page_rows = views[(page - 1) * size: page * size]
+    if p.get("brief"):                      # company-ext-chain-v1: an order a short line
+        page_rows = [dict({k: v[k] for k in ("id", "date", "title", "where", "stage_name", "owner_names", "exec", "status", "archived", "days_left")},
+                          ext={k: v["ext"][k] for k in ("budget", "kind", "slot", "hall", "tables", "source") if v["ext"].get(k)}) for v in page_rows]
+    return {"ok": True, "total": len(views), "page": page, "size": size, "pages": (len(views) + size - 1) // size, "rows": page_rows,
             "stages": stages, "counts": counts}
 
 

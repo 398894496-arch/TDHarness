@@ -57,8 +57,10 @@ proof's: scripts/fixtures/schedule/):
 POST /company/ext/schedule/<route> with the person's desk token:
   config   {}                                   steps, fields, roles, the words; who I am; the people (admins)
   list     {rev?}                               the bookings I see (+ unassigned for admins); {same: true} if rev is current
+           {brief: true, from?, to?, all?}      the agent's: the bookings under way, a short line each (company-ext-chain-v1)
   get      {id}                                 one booking with its history
-  find     {q, date?}                           bookings whose name has q (the agent: "把甲乙推进到出稿")
+           {id, parts: [prep|day_plan|history], section?}   the agent's: only the large parts named (section: one of the day's plan)
+  find     {q, date?, brief?}                   bookings whose name has q (the agent: "把甲乙推进到出稿")
   today    {}                                   my due steps (overdue and today first)
   create   {date, fields, status?, signed?, stage?, at?, team?, text?} team: admins only (anyone else is put on it as
                                                 lead); text: a first special note
@@ -73,8 +75,9 @@ POST /company/ext/schedule/<route> with the person's desk token:
   note     {id, text} | {id, note, text} | {id, note, delete: true}   special notes (who wrote, who changed)
   prep     {id, item, on?}                      tick an item of the preparation table (plans.prep, counted back)
   dayplan  {id, contacts?, sections?, reset?}   the day's plan on this booking (plans.day; reset: the template)
-  sheet    {}                                   the meeting sheet: a row per booking under way that I see (sheet.columns)
-  plan     {days?}                              admins: each person's bookings in hand and steps due
+           {id, rows?: [{section, group, row, item?, set? | delete?}], add?: [{section, group, after?, row}]}   rows changed where they are
+  sheet    {q?, from?, to?}                     the meeting sheet: a row per booking under way that I see (sheet.columns)
+  plan     {days?, who?, brief?}                admins: each person's bookings in hand and steps due (who: one person; brief: the numbers)
   audit    {days?}                              admins only: every change of the last days
   import   {csv, dry?, year?, status?}          admins only: a table exported as CSV (a header row the config maps;
                                                 a column named as a role lists the people in it, by login or name)
@@ -709,6 +712,20 @@ def r_config(ctx, p):
     return out
 
 
+# company-ext-chain-v1 (BIGDAY, 2026-12-04: 「一定一定特别注意链路的健康」): the agent's tool shows it 20000 characters of an
+# answer, and a booking's whole view is some 3000 (with the preparation table and the day's plan, 30000 and more): a
+# list of ten bookings, or one booking read whole, reached the agent cut in the middle. So the agent asks for less:
+# brief (list, find, plan): a booking as one short line; parts (get): only the parts named; rows (dayplan): one row
+# changed, not the whole table sent back. The pages ask as before and get everything.
+BRIEF_KEYS = ("id", "title", "date", "days_left", "status", "stage_name", "where", "rush", "archived", "complete", "mine")
+
+
+def brief(v: dict) -> dict:
+    out = {k: v.get(k) for k in BRIEF_KEYS}
+    out["team"] = "、".join("%s（%s）" % (m["name"], m["role_name"]) if m.get("role_name") else m["name"] for m in v.get("team") or [])
+    return out
+
+
 def r_list(ctx, p):
     cfg, row, today = ctx["cfg"], ctx["row"], _today(ctx)
     with _MU:
@@ -718,6 +735,16 @@ def r_list(ctx, p):
     mine = [b for b in data["bookings"] if sees(row, b)]
     views = [view(cfg, b, row, ctx["people"], today, ctx["company"]) for b in mine]
     views.sort(key=lambda v: (v["date"] or "", v["title"]))
+    if p.get("brief"):
+        live = [v for v in views if not v["archived"] and not v["complete"]]
+        shown = views if p.get("all") else live
+        if p.get("from"):
+            shown = [v for v in shown if (v["date"] or "") >= str(p["from"])]
+        if p.get("to"):
+            shown = [v for v in shown if (v["date"] or "9999") <= str(p["to"])]
+        return {"ok": True, "day": today.isoformat(), "total": len(views), "going": len(live), "bookings": [brief(v) for v in shown],
+                "due": [{k: x.get(k) for k in ("booking", "title", "date", "step_name", "label", "due", "late", "late_days", "today", "rush")}
+                        for x in due_items(cfg, mine, ctx["people"], today)], "admin": _admin(row)}
     out = {"ok": True, "rev": data["rev"], "day": today.isoformat(), "bookings": views,
            "due": _with_assist(cfg, due_items(cfg, mine, ctx["people"], today), mine, ctx["company"]), "admin": _admin(row)}
     if _admin(row):
@@ -739,6 +766,29 @@ def r_get(ctx, p):
     lines = history(ctx["runtime"], b["id"])[-HISTORY_MAX:]
     v["history"] = [{"at": h.get("at"), "who": _names(ctx["people"], h.get("who") or ""), "do": h.get("do"), "what": h.get("what"),
                      "changes": h.get("changes") or []} for h in reversed(lines)]
+    if "parts" in p:
+        # company-ext-chain-v1: only the large parts named (prep, day_plan, history); what was left out is said in "more".
+        want = p.get("parts")
+        want = set(want if isinstance(want, list) else [want]) if want else set()
+        bad = want - {"prep", "day_plan", "history"}
+        if bad:
+            raise Refused("parts 只能是 prep、day_plan、history。")
+        prep, dp = v["prep"], v["day_plan"]
+        v["more"] = {"prep": {"done": prep["done"], "total": prep["total"]} if prep else None,
+                     "day_plan": {"sections": [s.get("title") or "" for s in dp["sections"]], "edited": dp["edited"]} if dp else None,
+                     "history": len(v["history"])}
+        for k in ("prep", "day_plan", "history"):
+            if k not in want:
+                v.pop(k)
+        v.pop("assist_text", None)
+        if "day_plan" in want and dp and p.get("section") is not None:
+            try:
+                i = int(p.get("section"))
+            except (TypeError, ValueError):
+                raise Refused("section 要写第几段的序号（从 0 起）。") from None
+            if not 0 <= i < len(dp["sections"]):
+                raise Refused("当日流程表只有 %d 段（section 从 0 起）。" % len(dp["sections"]))
+            v["day_plan"] = dict(dp, sections=[dp["sections"][i]], section=i)
     # files: the folder company-relative, so the desk's company_ext adds the path this computer opens (desk_files).
     return {"ok": True, "booking": v, "files": [cfg["folder_root"] + "/" + b["folder"]] if b.get("folder") else []}
 
@@ -751,7 +801,8 @@ def r_find(ctx, p):
     hits = [b for b in data["bookings"] if sees(row, b) and (not q or q in title_of(cfg, b) or q == b["id"])
             and (not p.get("date") or b.get("date") == p.get("date"))]
     hits.sort(key=lambda b: b.get("date") or "")
-    return {"ok": True, "bookings": [view(cfg, b, row, ctx["people"], _today(ctx), ctx["company"]) for b in hits[:30]]}
+    views = [view(cfg, b, row, ctx["people"], _today(ctx), ctx["company"]) for b in hits[:30]]
+    return {"ok": True, "bookings": [brief(v) for v in views] if p.get("brief") else views}
 
 
 def r_today(ctx, p):
@@ -1432,6 +1483,7 @@ def r_dayplan(ctx, p):
     with _MU:
         data = load(ctx["runtime"])
         b = _find(cfg, data, row, p.get("id") or p.get("q"), str(p.get("date") or ""))
+        changed = []
         if p.get("reset"):
             b.pop("day_plan", None)
             what = "当日流程表恢复成模板"
@@ -1445,13 +1497,93 @@ def r_dayplan(ctx, p):
                 if not secs:
                     raise Refused("sections 要写成 [{title, groups: [{title, rows: [{time, item, …}]}]}]。")
                 mine["sections"] = secs
+            if p.get("rows") is not None or p.get("add") is not None:
+                # company-ext-chain-v1: one row changed where it is (the agent never sends the whole table back)
+                secs = _clean_day(mine.get("sections") or tpl["sections"])
+                changed = _day_rows(secs, p.get("rows"), p.get("add"))
+                mine["sections"] = secs
             mine.update({"by": row["login"], "at": datetime.now().isoformat(timespec="seconds")})
             b["day_plan"] = mine
             what = "改了当日流程表"
         _touch(b, row["login"])
         save(ctx["runtime"], data)
         audit(ctx["runtime"], row["login"], b["id"], "dayplan", what)
-    return {"ok": True, "day_plan": day_view(cfg, b, people)}
+    dv = day_view(cfg, b, people)
+    if not p.get("reset") and (p.get("rows") is not None or p.get("add") is not None):
+        out = {"ok": True, "changed": changed, "day_plan": dict({k: v for k, v in dv.items() if k not in ("sections", "contacts")},
+                                                                 sections=[s.get("title") or "" for s in dv["sections"]])}
+        if isinstance(p.get("contacts"), dict):         # the contact lines written in the same call, as they are now
+            out["contacts"] = {c["label"]: c["value"] for c in dv["contacts"] if c["label"] in p["contacts"]}
+        return out
+    return {"ok": True, "day_plan": dv}
+
+
+def _day_rows(secs: list, rows, add) -> list:
+    """Change rows of the day's plan in place. rows: [{section, group, row, item?, set?: {time, dur, item, detail, who,
+    note}, delete?}] (item: the row's own 事项 as read, so a row that moved is not changed by mistake); add: [{section,
+    group, after?, row: {…}}] (after: the row it comes after, -1: before the first; none: at the end). Every index is a
+    row of the table as it was read, whatever else the same call removes or adds. Returns what was changed."""
+    def at(x, what):
+        try:
+            return int(x)
+        except (TypeError, ValueError):
+            raise Refused("%s 要写序号（从 0 起）。" % what) from None
+
+    def group_of(e):
+        if not isinstance(e, dict):
+            raise Refused("rows / add 里每一项要写成 {section, group, …}。")
+        si, gi = at(e.get("section"), "section"), at(e.get("group"), "group")
+        if not 0 <= si < len(secs) or not 0 <= gi < len(secs[si]["groups"]):
+            raise Refused("流程表里没有第 %d 段的第 %d 组（都从 0 起）。" % (si, gi))
+        return si, gi, secs[si]["groups"][gi]
+    out, gone, added = [], set(), {}
+    for e in (rows if isinstance(rows, list) else [])[:100]:
+        si, gi, g = group_of(e)
+        ri = at(e.get("row"), "row")
+        if not 0 <= ri < len(g["rows"]):
+            raise Refused("「%s」这一组只有 %d 行（row 从 0 起）。" % (g["title"], len(g["rows"])))
+        r = g["rows"][ri]
+        if e.get("item") is not None and str(e["item"]).strip() != str(r.get("item") or "").strip():
+            raise Refused("这一行不是「%s」，是「%s」：先重新读一次流程表。" % (str(e["item"])[:30], str(r.get("item") or "")[:30]), 409)
+        if e.get("delete"):
+            gone.add((si, gi, ri))
+            out.append({"section": si, "group": gi, "row": ri, "deleted": r.get("item") or ""})
+            continue
+        st = e.get("set") if isinstance(e.get("set"), dict) else {}
+        keys = [k for k in st if k in DAY_KEYS]
+        if not keys:
+            raise Refused("set 里写要改的栏：time、dur、item、detail、who、note。")
+        before = {k: r.get(k) or "" for k in keys}
+        for k in keys:
+            r[k] = _plain(st[k], 400 if k in ("detail", "note") else 80)
+        out.append({"section": si, "group": gi, "row": ri, "item": r.get("item") or "", "from": before, "to": {k: r[k] for k in keys}})
+    for e in (add if isinstance(add, list) else [])[:50]:
+        si, gi, g = group_of(e)
+        raw = e.get("row") if isinstance(e.get("row"), dict) else {}
+        new = {k: _plain(raw.get(k), 400 if k in ("detail", "note") else 80) for k in DAY_KEYS}
+        if not new["item"]:
+            raise Refused("新加的一行要写 item（做什么）。")
+        n = len(g["rows"])
+        after = n - 1 if e.get("after") is None else max(-1, min(n - 1, at(e.get("after"), "after")))
+        added.setdefault((si, gi), {}).setdefault(after, []).append(new)
+        out.append({"section": si, "group": gi, "after": after, "added": new["item"]})
+    # every index above is a row as it was read: the rows taken out and the rows put in are placed in one pass
+    for si, sec in enumerate(secs):
+        for gi, g in enumerate(sec["groups"]):
+            ins = added.get((si, gi), {})
+            if not ins and not any(k[:2] == (si, gi) for k in gone):
+                continue
+            rows_ = list(ins.get(-1, []))
+            for ri, r in enumerate(g["rows"]):
+                if (si, gi, ri) not in gone:
+                    rows_.append(r)
+                rows_.extend(ins.get(ri, []))
+            if len(rows_) > 100:
+                raise Refused("一组最多 100 行。")
+            g["rows"] = rows_
+    if not out:
+        raise Refused("rows 或 add 里没有要改的。")
+    return out
 
 
 def r_sheet(ctx, p):
@@ -1463,6 +1595,13 @@ def r_sheet(ctx, p):
     last = len(cfg["stages"]) - 1
     mine = sorted((b for b in data["bookings"] if sees(row, b) and not b.get("archived") and _idx(cfg, b.get("stage")) < last),
                   key=lambda b: (b.get("date") or "", title_of(cfg, b)))
+    if p.get("from"):
+        mine = [b for b in mine if (b.get("date") or "") >= str(p["from"])]
+    if p.get("to"):
+        mine = [b for b in mine if (b.get("date") or "9999") <= str(p["to"])]
+    q = str(p.get("q") or "").strip()
+    if q:
+        mine = [b for b in mine if q in title_of(cfg, b) or q in str((b.get("fields") or {}).get(str(cfg.get("where") or "")) or "")]
     cols = cfg["sheet"]["columns"]
     rows = []
     for b in mine:
@@ -1508,8 +1647,11 @@ def r_plan(ctx, p):
     live = [b for b in data["bookings"] if not b.get("archived")]
     roles = {r["id"]: r["name"] for r in cfg["roles"]}
     out = []
+    who = str(p.get("who") or "").strip()
+    if who and who not in people:
+        who = next((k for k, v in people.items() if str(v.get("name") or "") == who), who)
     for login, pr in people.items():
-        if (pr.get("status") or "active") != "active":
+        if (pr.get("status") or "active") != "active" or (who and login != who):
             continue
         on = [b for b in live if any(m.get("login") == login for m in b.get("team") or [])]
         open_ = sorted((b for b in on if _idx(cfg, b.get("stage")) < last), key=lambda b: (b.get("date") or "", title_of(cfg, b)))
@@ -1521,6 +1663,8 @@ def r_plan(ctx, p):
                                   "stage": cfg["stages"][_idx(cfg, b.get("stage"))]["name"] if _idx(cfg, b.get("stage")) >= 0 else "",
                                   "roles": [roles.get(m.get("role"), m.get("role")) for m in b.get("team") or [] if m.get("login") == login]} for b in open_]})
     out.sort(key=lambda x: (-x["count"], x["name"].lower()))
+    if p.get("brief"):
+        out = [{k: x[k] for k in ("login", "name", "count", "late", "today")} for x in out]
     return {"ok": True, "day": today.isoformat(), "people": out}
 
 ROUTES = {
