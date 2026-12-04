@@ -4641,7 +4641,7 @@ window.__ModuleLoader__.load({
 			".cs-sk-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 16px; display: flex; flex-direction: column; gap: 10px; }",
 			".cs-sk-card { flex: none; background: var(--look-card); border-radius: 16px; padding: 14px 16px; box-shadow: var(--look-shadow); }",
 			".cs-sk-name { font-size: 18px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }",
-			".cs-sk-link { border: 0; background: transparent; padding: 0; color: var(--look-accent); font: 500 12.5px " + FONT + "; cursor: pointer; } .cs-sk-name .cs-sk-link { font-size: 12px; }",
+			".cs-sk-link { border: 0; background: transparent; padding: 0; color: var(--look-accent); font: 500 12.5px " + FONT + "; cursor: pointer; white-space: nowrap; flex: none; } .cs-sk-name .cs-sk-link { font-size: 12px; }",
 			".cs-sk-meta { margin-top: 4px; font-size: 13px; color: var(--look-ink2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }",
 			".cs-sk-pill { font: 500 11.5px " + FONT + "; padding: 1px 8px; border-radius: 999px; border: 0; background: var(--look-soft); color: var(--look-ink2); }",
 			".cs-sk-pill.is-signed { color: var(--look-green); background: color-mix(in srgb, var(--look-green) 14%, transparent); }",
@@ -4679,6 +4679,7 @@ window.__ModuleLoader__.load({
 			".cs-sk-check { display: flex; align-items: center; gap: 6px; margin: -2px 0 4px 26px; font-size: 12.5px; color: var(--look-ink2); font-weight: 400; }",
 			".cs-sk-check input, .cs-sk-arow input { accent-color: var(--look-accent); }",
 			".cs-sk-kv { display: grid; grid-template-columns: 64px 1fr; gap: 6px 10px; font-size: 13px; margin-top: 8px; } .cs-sk-kv > span:nth-child(odd) { color: var(--look-ink3); }",
+			"body[data-ds-dark-theme] .cs-sk-card input[type=checkbox], body[data-ds-dark-theme] .cs-today input[type=checkbox] { color-scheme: dark; }",
 			".cs-sk-empty { margin-top: 10px; font-size: 12.5px; color: var(--look-ink2); display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--look-soft); border-radius: 10px; padding: 8px 10px; }",
 			".cs-sk-logh { display: flex; justify-content: space-between; width: 100%; border: 0; background: transparent; padding: 0; color: var(--look-ink2); font: 12.5px " + FONT + "; cursor: pointer; }",
 			".cs-sk-log .cs-sc-hist { margin-top: 8px; }",
@@ -5482,7 +5483,7 @@ window.__ModuleLoader__.load({
 				if (c.from === "date") {
 					const d = schedDate(v);
 					return [React.createElement("b", { key: "d" }, d ? d.getFullYear() + "/" + (d.getMonth() + 1) + "/" + d.getDate() : v),
-						React.createElement("small", { key: "w" }, d ? " 周" + SCHED_WEEK.charAt(d.getDay()) : ""),
+						React.createElement("small", { key: "w" }, d ? "周" + SCHED_WEEK.charAt(d.getDay()) : ""),
 						r.days_left != null ? React.createElement("small", { key: "l", className: "cs-st-left" }, r.days_left === 0 ? "就是今天" : r.days_left > 0 ? "还有 " + r.days_left + " 天" : (-r.days_left) + " 天前") : null];
 				}
 				return v;
@@ -12407,11 +12408,11 @@ window.__ModuleLoader__.load({
 			}));
 			return h("div", { className: "wb-cmain" },
 				h("div", { className: "wb-ctool" },
-					h("span", { className: "wb-search" }, wbI("search", 14), h("input", { value: qIn, placeholder: "酒店 / 区域 / 厅名", "aria-label": "搜索酒店", onChange: function (e) { setQIn(e.target.value); } })),
+					h("span", { className: "wb-search" }, wbI("search", 14), h("input", { value: qIn, placeholder: "搜酒店、厅名", "aria-label": "搜索酒店", onChange: function (e) { setQIn(e.target.value); } })),
 					h("select", { className: "wb-sel", value: area, "aria-label": "区域", onChange: function (e) { setArea(e.target.value); } }, [h("option", { key: "", value: "" }, "全部区域")].concat(((j && j.areas) || []).map(function (a) { return h("option", { key: a, value: a }, a); }))),
 					h("select", { className: "wb-sel", value: coop, "aria-label": "合作情况", onChange: function (e) { setCoop(e.target.value); } }, [h("option", { key: "", value: "" }, "合作情况")].concat(((j && j.coops) || []).map(function (a) { return h("option", { key: a, value: a }, a); }))),
 					h("span", { className: "wb-search", style: { flex: "0 0 112px" } }, h("input", { value: tables, inputMode: "numeric", placeholder: "能坐几桌以上", "aria-label": "能坐几桌以上", onChange: function (e) { setTables(e.target.value.replace(/[^0-9]/g, "")); } })),
-					h("span", { className: "cnt" }, "共 ", h("b", { className: "wb-num" }, String((j && j.total) || 0)), " 家"),
+					h("span", { className: "cnt" }, h("span", null, "共 ", h("b", { className: "wb-num" }, String((j && j.total) || 0)), " 家")),
 					admin ? h("button", { type: "button", className: "wb-btn", title: "很多家酒店一起录：下载录入表，填好再传上来", onClick: function () { setBulk(true); } }, "Excel 导入") : null,
 					admin ? h("button", { type: "button", className: "wb-btn main", onClick: function () { setForm({}); } }, wbI("plus", 13), "新增酒店") : null),
 				h("div", { className: "wb-scroll" }, grid),
@@ -13824,7 +13825,7 @@ window.__ModuleLoader__.load({
 				meet.phase = "review";
 				meet.err = meet.queue.length ? "有 " + meet.queue.length + " 段录音没传上去，复盘先用已传的" : "";
 				meetEmit();
-				wbCall("meet_review", { id: meet.id, events: meet.marks.splice(0), ended: meet.ended || 0 }).then(function (j) {
+				wbCall("meet_review", { id: meet.id, events: meet.marks.splice(0), ended: meet.ended || 0, guest: meet.guest || "", lead: meet.lead || "" }).then(function (j) {
 					if (!j.ok) { meet.phase = "failed"; meet.err = j.error; meetEmit(); return; }
 					meet.view = j.meet;
 					meetFollow();
@@ -13837,14 +13838,19 @@ window.__ModuleLoader__.load({
 			meetReset();
 			if (id) wbCall("meet_drop", { id: id });
 		}
+		// company-meet-css-v1 (2026-12-04, found looking at the real page): the stylesheet was only put in when a meeting
+		// had started, so the first 「见客」 dialog and 「分享给客人」 came up unstyled at the end of the page, out of sight.
+		// Every dialog that uses it asks for it first.
+		function meetCss() {
+			if (!document.head || document.getElementById("cs-meet-css")) return;
+			const st = document.createElement("style");
+			st.id = "cs-meet-css";
+			st.textContent = MEET_CSS;
+			document.head.appendChild(st);
+		}
 		function meetMount() {
 			if (meet.root || !document.body) return;
-			if (!document.getElementById("cs-meet-css")) {
-				const st = document.createElement("style");
-				st.id = "cs-meet-css";
-				st.textContent = MEET_CSS;
-				document.head.appendChild(st);
-			}
+			meetCss();
 			const el = document.createElement("div");
 			el.setAttribute("data-cs-meet-host", "1");
 			document.body.appendChild(el);
@@ -13866,6 +13872,7 @@ window.__ModuleLoader__.load({
 			".cs-meet-card { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 60px); overflow: auto; border-radius: 24px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px;",
 			"  background: var(--look-glass, rgba(255,255,255,.62)); border: 1px solid var(--look-glass-line, rgba(255,255,255,.78)); color: var(--look-ink, #1c1c1e);",
 			"  backdrop-filter: blur(28px) saturate(1.6); -webkit-backdrop-filter: blur(28px) saturate(1.6); box-shadow: 0 18px 60px rgba(0,0,0,.2); font-size: 13.5px; }",
+			".cs-meet-card.small { width: min(420px, calc(100vw - 32px)); }",
 			".cs-meet-card h3 { margin: 0; font-size: 17px; } .cs-meet-card .sub { color: var(--look-ink2, #6e6e73); font-size: 12.5px; }",
 			".cs-meet-card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .cs-meet-card .end { justify-content: flex-end; }",
 			".cs-meet-card input, .cs-meet-card select { height: 34px; border-radius: 12px; border: 1px solid var(--look-glass-line, rgba(0,0,0,.1)); background: var(--look-soft, rgba(120,120,128,.1));",
@@ -13894,6 +13901,7 @@ window.__ModuleLoader__.load({
 			const [, sec] = React.useState(0);
 			React.useEffect(function () { const t = setInterval(function () { sec(function (n) { return n + 1; }); }, 1000); return function () { clearInterval(t); }; }, []);
 			const [sure, setSure] = React.useState(false);
+			const [end, setEnd] = React.useState(false);
 			if (!m.on) return null;
 			const likes = (m.view && m.view.live && m.view.live.length ? m.view.live : m.live) || [];
 			if (m.phase === "done" || m.phase === "failed") return ReactDOM.createPortal(h(MeetResult, { m: m }), document.body);
@@ -13909,7 +13917,8 @@ window.__ModuleLoader__.load({
 				working ? h("span", { className: "who", style: { maxWidth: 260 } }, working) : null,
 				m.err ? h("span", { className: "er", title: m.err }, m.err) : null,
 				m.phase === "rec" && m.queue.length > 1 ? h("span", { className: "er" }, m.queue.length + " 段待上传") : null,
-				m.phase === "rec" ? h("button", { type: "button", className: "cs-meet-btn main", onClick: meetReview }, "复盘") : null,
+				m.phase === "rec" ? h("button", { type: "button", className: "cs-meet-btn main", onClick: function () { setEnd(true); } }, "复盘") : null,
+				m.phase === "rec" && end ? h(MeetEnd, { close: function () { setEnd(false); } }) : null,
 				m.phase === "rec" ? (sure ? h("button", { type: "button", className: "cs-meet-btn rec", onClick: meetDrop, onMouseLeave: function () { setSure(false); } }, "确认放弃录音")
 					: h("button", { type: "button", className: "cs-meet-btn", onClick: function () { setSure(true); } }, "放弃")) : null);
 		}
@@ -13945,14 +13954,41 @@ window.__ModuleLoader__.load({
 							r.cases.map(function (c) { return c.title + " " + meetClock(c.ms); }).join(" · "))) : null,
 						r.unheard && r.unheard.length ? h("div", { className: "sub" }, "有 " + r.unheard.length + " 分钟没转写出来（录音照样存了）。") : null) : null));
 		}
+		// company-meet-confirm-v1 (the user, 2026-12-04: 「见客就确定一下就直接开始 结束复盘再填该填的」「也别直接 要确认一下」):
+		// 见客 asks once and starts; who the guests are and which enquiry it is are asked at 复盘 (MeetEnd), when the
+		// planner has the time. Nothing to type with the guests at the door.
 		function MeetStart(props) {
 			const h = React.createElement;
-			const [guest, setGuest] = React.useState("");
+			meetCss();
+			const [busy, setBusy] = React.useState(false);
+			const [err, setErr] = React.useState("");
+			const go = function () {
+				setBusy(true);
+				setErr("");
+				meetStart({ lead: "", guest: "", open: props.open }).then(function (j) {
+					setBusy(false);
+					if (!j.ok) setErr(j.error || "没开始");
+					else props.close();
+				});
+			};
+			return ReactDOM.createPortal(h("div", { className: "cs-meet-mask", onMouseDown: function (e) { if (e.target === e.currentTarget) props.close(); } },
+				h("div", { className: "cs-meet-card small", role: "dialog", "aria-label": "开始见客" },
+					h("h3", null, "现在开始见客？"),
+					h("div", { className: "sub" }, "会录下这次面谈，并记下你翻了哪些案例、放大了哪张图。客人怎么称呼、是哪条客资，结束点「复盘」时再填。"),
+					err ? h("div", { className: "sub", style: { color: "var(--look-orange)" } }, err) : null,
+					h("div", { className: "row end" },
+						h("button", { type: "button", className: "cs-meet-btn", onClick: props.close }, "取消"),
+						h("button", { type: "button", className: "cs-meet-btn rec", disabled: busy, onClick: go }, busy ? "正在打开麦克风…" : "开始见客")))), document.body);
+		}
+		// 复盘's own card: the guests' name and the enquiry (both may stay empty: the name is then taken from the recording
+		// and a new enquiry made). The recording goes on until 开始复盘.
+		function MeetEnd(props) {
+			const h = React.createElement;
+			meetCss();
+			const [guest, setGuest] = React.useState(meet.guest || "");
 			const [q, setQ] = React.useState("");
 			const [rows, setRows] = React.useState([]);
 			const [lead, setLead] = React.useState(null);
-			const [busy, setBusy] = React.useState(false);
-			const [err, setErr] = React.useState("");
 			React.useEffect(function () {
 				if (!q.trim()) { setRows([]); return undefined; }
 				let live = true;
@@ -13960,29 +13996,25 @@ window.__ModuleLoader__.load({
 				return function () { live = false; clearTimeout(t); };
 			}, [q]);
 			const go = function () {
-				setBusy(true);
-				setErr("");
-				meetStart({ lead: lead ? lead.name : "", guest: guest.trim() || (lead ? lead.customer : ""), open: props.open }).then(function (j) {
-					setBusy(false);
-					if (!j.ok) setErr(j.error || "没开始");
-					else props.close();
-				});
+				meet.guest = guest.trim() || (lead ? (lead.customer || "") : "");
+				meet.lead = lead ? lead.name : "";
+				props.close();
+				meetReview();
 			};
 			return ReactDOM.createPortal(h("div", { className: "cs-meet-mask", onMouseDown: function (e) { if (e.target === e.currentTarget) props.close(); } },
-				h("div", { className: "cs-meet-card", role: "dialog", "aria-label": "开始见客" },
-					h("h3", null, "见客"),
-					h("div", { className: "sub" }, "开始后录下这次面谈，同时记下你翻了哪些案例、放大了哪张图。客人说喜欢哪个案例，复盘时会自动标出来。录音存进这台客自己的文件夹，只有管理员和这台客的负责人能看。"),
-					h("div", { className: "row" }, h("input", { value: guest, placeholder: "客人怎么称呼（可以不填，复盘时从录音里认）", "aria-label": "客人称呼", onChange: function (e) { setGuest(e.target.value); } })),
+				h("div", { className: "cs-meet-card", role: "dialog", "aria-label": "结束见客" },
+					h("h3", null, "结束见客，开始复盘"),
+					h("div", { className: "sub" }, "下面两项都可以不填：不填称呼就从录音里认，不选客资就新建一条。录音、转写和复盘存进这台客自己的文件夹，只有管理员和这台客的负责人能看。"),
+					h("div", { className: "row" }, h("input", { value: guest, autoFocus: true, placeholder: "客人怎么称呼（如 王小姐&李先生）", "aria-label": "客人称呼", onChange: function (e) { setGuest(e.target.value); } })),
 					h("div", { className: "row" }, h("input", { value: q, placeholder: "已经是客资？搜名字或电话，选上就写进这条客资", "aria-label": "搜客资", onChange: function (e) { setQ(e.target.value); } })),
 					rows.length ? h("div", { className: "cs-meet-pick" }, rows.map(function (r) {
 						return h("button", { key: r.name, type: "button", className: lead && lead.name === r.name ? "on" : "", onClick: function () { setLead(lead && lead.name === r.name ? null : r); } },
 							r.customer || r.name, h("small", null, [r.source, r.state].filter(Boolean).join(" · ")));
 					})) : null,
-					lead ? h("div", { className: "sub" }, "复盘会写进客资「" + (lead.customer || lead.name) + "」的跟进记录。") : h("div", { className: "sub" }, "不选客资：复盘时新建一条。"),
-					err ? h("div", { className: "sub", style: { color: "var(--look-orange)" } }, err) : null,
+					lead ? h("div", { className: "sub" }, "复盘会写进客资「" + (lead.customer || lead.name) + "」的跟进记录。") : null,
 					h("div", { className: "row end" },
-						h("button", { type: "button", className: "cs-meet-btn", onClick: props.close }, "取消"),
-						h("button", { type: "button", className: "cs-meet-btn rec", disabled: busy, onClick: go }, busy ? "正在打开麦克风…" : "开始见客")))), document.body);
+						h("button", { type: "button", className: "cs-meet-btn", onClick: props.close }, "继续见客"),
+						h("button", { type: "button", className: "cs-meet-btn main", onClick: go }, "开始复盘")))), document.body);
 		}
 
 		// ---- company-meet-v1: 案例分享给客人 (the site, 2026-12-04: 「最好是一个在线链接；做不到的话，至少能把一个案例生成一张拼图」) ----
@@ -14063,6 +14095,7 @@ window.__ModuleLoader__.load({
 		}
 		function WbShare(props) {
 			const h = React.createElement;
+			meetCss();
 			const r = props.rec;
 			const [tab, setTab] = React.useState("pic");
 			const [shot, setShot] = React.useState(null); // { url, jpg, png } or { err }

@@ -93,6 +93,8 @@ def read(data: bytes) -> list:
             rows: list = []
             for row in ET.fromstring(z.read(path)).iter(M + "row"):
                 at = int(row.get("r") or (len(rows) + 1)) - 1
+                if at < 0 or at >= 20000:      # a row number far out (or made up) is not padded up to
+                    continue
                 cells: list = []
                 nxt = 0
                 for c in row.iter(M + "c"):
@@ -116,14 +118,14 @@ def read(data: bytes) -> list:
                         val = (v.text or "") if v is not None else ""
                         if t == "n" and val:
                             val = _num(val)
+                    if ci >= 200:              # nor a column far out
+                        continue
                     while len(cells) < ci:
                         cells.append("")
-                    if ci < 200:
-                        cells.append(val.strip() if isinstance(val, str) else str(val))
+                    cells.append(val.strip() if isinstance(val, str) else str(val))
                 while len(rows) < at:
                     rows.append([])
-                if at < 20000:
-                    rows.append(cells)
+                rows.append(cells)
             out.append((sh.get("name") or "Sheet%d" % (n + 1), rows))
         return out
     except XlsxError:

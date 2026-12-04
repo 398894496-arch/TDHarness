@@ -221,6 +221,34 @@ def _grant(ctx, folder: str, logins: list) -> None:
     ctx["folders_changed"] = True
 
 
+def name_folder(rt: Path, company: Path, mid: str, name: str) -> str:
+    """company-meet-confirm-v1: a meeting starts without the guests' name (asked at 复盘), so its folder is 新客人_<id>
+    until the name is known; then it is <name>_<id>. The folder keeps its own permissions when renamed, and
+    runtime/meet-folders.json names it anew in the same step, so the next secure-folders run finds the same people on
+    it. A folder someone has open (the rename refused) keeps its first name."""
+    name = safe_name(name, 24) if str(name or "").strip() else ""
+    with _MU:
+        m = _meta(rt, mid)
+        old = str(m.get("folder") or "")
+        if not name or not old.startswith("新客人_"):
+            return old
+        new = name + "_" + old.split("_", 1)[1]
+        root = Path(company) / load_conf(rt)["root"]
+        if new == old or (root / new).exists() or not (root / old).is_dir():
+            return old
+        try:
+            os.rename(root / old, root / new)
+        except OSError:
+            return old
+        d = folders_map(rt)
+        if old in d["folders"]:
+            d["folders"][new] = d["folders"].pop(old)
+            _save(rt / FOLDERS_NAME, d)
+        m["folder"] = new
+        _put_meta(rt, mid, m)
+        return new
+
+
 # ---------- events: what was on the screen when ----------
 
 def clean_events(raw) -> list:
@@ -751,9 +779,12 @@ def review(rt: Path, mid: str, company: Path, row: dict, people: dict, erp) -> d
     m.update(step="lead")
     _put_meta(rt, mid, m)
     result["lead"] = write_lead(rt, company, row, people, erp, m, got, likes, tl, lines)
-    # the files
+    # the files, in a folder under the guests' name now that it is known (typed at 复盘, the enquiry's, or heard)
+    m = _meta(rt, mid)
     m.update(step="files")
     _put_meta(rt, mid, m)
+    known = result["lead"] or {}
+    m["folder"] = name_folder(rt, company, mid, m.get("guest") or got.get("customer") or ("" if known.get("made") else known.get("customer")) or "")
     result["files"] = keep_files(rt, mid, company, m, got, likes, tl, lines, result)
     with _MU:
         m = _meta(rt, mid)
@@ -795,7 +826,8 @@ def write_lead(rt: Path, company: Path, row: dict, people: dict, erp, m: dict, g
         if fill:
             call("lead_save", {"name": m["lead"], "fields": fill})
         return {"ok": True, "name": m["lead"], "made": False, "customer": cur.get("customer") or m.get("guest") or ""}
-    customer = got.get("customer") or m.get("guest") or ("见客 " + str(m.get("started") or "")[5:16].replace("T", " "))
+    # what the planner typed at 复盘 first, then what the recording says
+    customer = m.get("guest") or got.get("customer") or ("见客 " + str(m.get("started") or "")[5:16].replace("T", " "))
     fields = {"customer": customer[:60], "note": note[:500], "kind": "见客"}
     for k in ("phone", "budget", "tables"):
         if got.get(k):
@@ -866,7 +898,7 @@ def r_meet_start(ctx, p):
         guest = guest or str(r.get("customer") or "")
     mid = uuid.uuid4().hex[:12]
     now = wa._now(ctx)
-    folder = "%s_%s" % (safe_name(guest or "新客人", 24), lead or mid)
+    folder = "%s_%s" % (safe_name(guest or "新客人", 24), safe_name(lead, 60) if lead else mid)   # a record's name is never a path
     root = _company(ctx) / load_conf(rt)["root"]
     (root / folder).mkdir(parents=True, exist_ok=True)
     m = {"id": mid, "by": row["login"], "lead": lead, "guest": guest, "owners": owners, "folder": folder, "state": "recording",

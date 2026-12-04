@@ -4,7 +4,7 @@
 // records), as scripts/prove-workbench-desk.mjs does. Proved:
 //   the recording's pieces: 48 kHz float to 16 kHz 16-bit, a WAV the server takes (RIFF, PCM, mono, 16 kHz);
 //   the collage's layout: up to 12 pictures in rows inside 1080, nothing outside, in order;
-//   案例: a 「见客」 button; it opens the start card (the guest's name, an enquiry to pick, 开始见客);
+//   案例: a 「见客」 button; it asks once (开始见客); 复盘 asks the guest's name and the enquiry;
 //   while a meeting is on: opening a case notes it (case_open with its title), a picture opened large notes it
 //   (pic_open, its number), closing them notes that; with no meeting nothing is noted;
 //   the picture large is full screen: html[data-cs-view-full] while open (the desk's columns hidden), no side column,
@@ -96,7 +96,10 @@ try {
 	const go = all("button.wb-meet-go")[0];
 	assert.ok(go && go.textContent.includes("见客"), "a 见客 button on the cases' bar");
 	go.click();
-	await until(() => text().includes("开始见客") && all("input[aria-label=客人称呼]").length === 1 && all("input[aria-label=搜客资]").length === 1, "the start card");
+	// company-meet-confirm-v1: 见客 asks once (nothing to type with the guests at the door); company-meet-css-v1: its
+	// stylesheet is there before the first meeting, or the card sits unstyled at the end of the page
+	await until(() => text().includes("开始见客") && text().includes("现在开始见客？") && !all(".cs-meet-card input").length, "the start card: a question, nothing to fill in");
+	assert.ok(w.document.getElementById("cs-meet-css") && w.document.getElementById("cs-meet-css").textContent.includes(".cs-meet-mask { position: fixed"), "the card's stylesheet is in before any meeting");
 	all(".cs-meet-card button").find((b) => b.textContent === "取消").click();
 	await until(() => !text().includes("开始见客"), "the start card closes");
 	console.log("ok   见客: the button and its start card");
@@ -157,12 +160,9 @@ try {
 		close() { return Promise.resolve(); }
 	};
 	all("button.wb-meet-go")[0].click();
-	await until(() => all("input[aria-label=客人称呼]").length === 1, "the start card again");
-	const name = all("input[aria-label=客人称呼]")[0];
-	Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(name, "示例客人");
-	name.dispatchEvent(new w.Event("input", { bubbles: true }));
+	await until(() => all(".cs-meet-card button").some((b) => b.textContent === "开始见客"), "the start card again");
 	all(".cs-meet-card button").find((b) => b.textContent === "开始见客").click();
-	await until(() => st.on && st.id && all(".cs-meet-bar").length === 1 && text().includes("见客中") && text().includes("示例客人"), "recording: the bar at the top, the meeting made");
+	await until(() => st.on && st.id && all(".cs-meet-bar").length === 1 && text().includes("见客中"), "recording: the bar at the top, the meeting made");
 	assert.ok(!all("button.wb-meet-go").length, "no second 见客 while one is on");
 	const tone = new Float32Array(4096).map((_, i) => Math.sin(i / 8) * 0.3);
 	for (let i = 0; i < 40; i++) node.onaudioprocess({ inputBuffer: { getChannelData: () => tone } });
@@ -170,7 +170,18 @@ try {
 	all(".wb-jpic")[0].click();
 	await until(() => all("[data-wb-viewer=full]").length === 1, "a picture large during the meeting");
 	all("[data-wb-viewer] .wb-fv-bar button").find((b) => b.getAttribute("aria-label") === "关闭").click();
+	// 复盘 asks who the guests were and which enquiry (both may stay empty); 继续见客 goes back to the recording
 	all(".cs-meet-bar button").find((b) => b.textContent === "复盘").click();
+	await until(() => all("input[aria-label=客人称呼]").length === 1 && all("input[aria-label=搜客资]").length === 1 && st.phase === "rec", "复盘's card: the name, the enquiry; still recording");
+	all(".cs-meet-card button").find((b) => b.textContent === "继续见客").click();
+	await until(() => !all("input[aria-label=客人称呼]").length && st.phase === "rec", "继续见客: back to the recording");
+	all(".cs-meet-bar button").find((b) => b.textContent === "复盘").click();
+	await until(() => all("input[aria-label=客人称呼]").length === 1, "复盘's card again");
+	const name = all("input[aria-label=客人称呼]")[0];
+	Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set.call(name, "示例客人");
+	name.dispatchEvent(new w.Event("input", { bubbles: true }));
+	await until(() => all("input[aria-label=客人称呼]")[0].value === "示例客人", "the name typed");
+	all(".cs-meet-card button").find((b) => b.textContent === "开始复盘").click();
 	await until(() => st.phase === "done" && text().includes("见客复盘"), "复盘 done", 20000);
 	const card = all(".cs-meet-card").map((e) => e.textContent).join(" ");
 	assert.ok(/已新建客资：示例客人/.test(card) && /公司盘 _meet\/示例客人_/.test(card) && card.includes("花园仪式") && card.includes("服务器还没有转写密钥"),

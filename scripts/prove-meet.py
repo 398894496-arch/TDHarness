@@ -344,6 +344,28 @@ def prove_meet(rt: Path, company: Path, people: dict, groq_port: int) -> None:
     check(not s3["hear"] and s3["key_name"] == "dashscope.key" and m3.get("state") == "done" and not r3.get("key") and r3.get("key_name") == "dashscope.key"
           and r3["files"]["ok"] and r3["lead"]["ok"] and r3["lead"]["customer"] == "李先生",
           "no runtime/dashscope.key: the meeting kept, its folder written, the enquiry made with the name given; the desk is told which key")
+    # company-meet-confirm-v1: a meeting started without a name (见客 only asks to confirm); the name and the enquiry
+    # come with 复盘, and the folder takes the name then, its people with it
+    st, s5, _ = call(rt, company, people, "cat", "meet_start", {})
+    f5 = s5["folder"].split("/", 1)[1]
+    check(st == 200 and f5 == "新客人_" + s5["id"] and (company / "_meet" / f5).is_dir() and ma.folders_map(rt)["folders"][f5] == ["cat"],
+          "started without a name: the folder is 新客人_<id>, the recorder's")
+    call(rt, company, people, "cat", "meet_chunk", {"id": s5["id"], "seq": 0, "at": 0, "data": piece(0)})
+    call(rt, company, people, "cat", "meet_review", {"id": s5["id"], "guest": "赵小姐"})
+    m5 = wait_done(rt, company, people, "cat", s5["id"])
+    r5 = m5.get("result") or {}
+    fm5 = ma.folders_map(rt)["folders"]
+    n5 = "赵小姐_" + s5["id"]
+    check(m5.get("state") == "done" and m5["folder"] == n5 and r5["files"]["ok"] and r5["files"]["dir"].startswith("_meet/" + n5 + "/")
+          and (company / "_meet" / n5).is_dir() and not (company / "_meet" / f5).exists() and fm5.get(n5) == ["cat"] and f5 not in fm5
+          and r5["lead"]["ok"] and r5["lead"]["customer"] == "赵小姐" and m5.get("lead") == r5["lead"]["name"],
+          "the name given at 复盘: the enquiry made with it, the folder renamed to it, the same people on it, the enquiry kept on the meeting")
+    st, s6, _ = call(rt, company, people, "cat", "meet_start", {})
+    call(rt, company, people, "cat", "meet_chunk", {"id": s6["id"], "seq": 0, "at": 0, "data": piece(0)})
+    call(rt, company, people, "cat", "meet_review", {"id": s6["id"]})
+    m6 = wait_done(rt, company, people, "cat", s6["id"])
+    check(m6.get("state") == "done" and m6["folder"] == "新客人_" + s6["id"] and (m6.get("result") or {})["files"]["ok"],
+          "no name at all (none typed, none heard): the folder keeps its first name")
     # dropped
     st, s4, _ = call(rt, company, people, "cat", "meet_start", {})
     call(rt, company, people, "cat", "meet_chunk", {"id": s4["id"], "seq": 0, "at": 0, "data": piece(0)})
