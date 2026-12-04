@@ -1150,21 +1150,45 @@ struct SwipeRow<Content: View>: View {
     }
 
     private func block(_ a: SwipeAction, close: @escaping () -> Void) -> some View {
-        Button {
+        SwipeTile(action: a, w: w, h: h, radius: radius) {
             close()
             a.act()
-        } label: {
-            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            Text(a.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                .shadow(color: a.ends.1.opacity(0.35), radius: 2, y: 1)
-                .lineLimit(1).fixedSize()
-                .frame(width: w, height: h)
-                .background(LinearGradient(colors: [a.ends.0, a.ends.1], startPoint: .leading, endPoint: .trailing), in: shape)
-                .overlay(LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0)], startPoint: .top, endPoint: .center).clipShape(shape))
-                .overlay(shape.strokeBorder(.white.opacity(0.35), lineWidth: 0.5))
-                .contentShape(shape)
         }
-        .buttonStyle(.plain)
+    }
+}
+
+/// One action's tile. company-phone-swipe-press-v1 (the user, 2026-12-04: 「过往历史对话左滑归档按不了」): it was a Button
+/// inside the row's sideways scroll, and a finger that moved two or three points while pressing (a real finger always
+/// does) was taken for the start of a scroll: the press was dropped, nothing happened. The tile reads the touch itself:
+/// down anywhere on it, up within a finger's width of where it went down, is a press.
+private struct SwipeTile: View {
+    let action: SwipeAction
+    let w: CGFloat
+    let h: CGFloat
+    let radius: CGFloat
+    let fire: () -> Void
+    @GestureState private var down = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Text(action.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+            .shadow(color: action.ends.1.opacity(0.35), radius: 2, y: 1)
+            .lineLimit(1).fixedSize()
+            .frame(width: w, height: h)
+            .background(LinearGradient(colors: [action.ends.0, action.ends.1], startPoint: .leading, endPoint: .trailing), in: shape)
+            .overlay(LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0)], startPoint: .top, endPoint: .center).clipShape(shape))
+            .overlay(shape.strokeBorder(.white.opacity(0.35), lineWidth: 0.5))
+            .contentShape(shape)
+            .opacity(down ? 0.6 : 1)
+            .scaleEffect(down ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.12), value: down)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($down) { _, s, _ in s = true }
+                    .onEnded { v in
+                        if abs(v.translation.width) < 18 && abs(v.translation.height) < 18 { fire() }
+                    }
+            )
     }
 }
 
@@ -1181,7 +1205,9 @@ extension View {
     @ViewBuilder func closesSwipe(_ open: Binding<String?>) -> some View {
         if #available(iOS 18.0, *) {
             onScrollPhaseChange { _, p in
-                if p != .idle && open.wrappedValue != nil { withAnimation(SwipeRow<EmptyView>.spring) { open.wrappedValue = nil } }
+                // only a scroll the finger is really making: a touch that has not moved yet (.tracking) is often a press
+                // on a tile, and closing the row under it took the tile away
+                if p == .interacting && open.wrappedValue != nil { withAnimation(SwipeRow<EmptyView>.spring) { open.wrappedValue = nil } }
             }
         } else {
             self
