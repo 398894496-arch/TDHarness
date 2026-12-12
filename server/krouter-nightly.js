@@ -45,7 +45,7 @@ const PY = arg('python', process.env.TDH_PYTHON || (EXTRAS ? EXTRAS.python : (pr
 const TARGET = arg('target', lib.previousShanghaiDay());
 const LOCAL = has('local');
 const DRY = has('dry-run');
-const MODEL = process.env.TDH_KROUTER_MODEL || 'gpt-6.2-sol';
+const MODEL = process.env.TDH_KROUTER_MODEL || 'site-default'; // gateway.env DEFAULT_MODEL / DEFAULT_EFFORT (company-site-default-v1)
 const CARDS = path.join('02-methods', '经验卡'); // zones: 02 经验与方法/经验卡
 
 function serviceKey() {

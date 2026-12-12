@@ -56,6 +56,8 @@ ChatGPT Plus/Pro and Claude Pro/Max are personal plans and are not relayed to a 
 
 Every desk lists exactly the models this server can reach (fetched from `/v1/company-models` at login), so the picker never offers one the gateway would refuse. New sessions start on `DEFAULT_MODEL` / `DEFAULT_EFFORT` from `gateway.env`; without it, on the first available model (subscription first). People can still switch per session.
 
+**Changing the model is that one line.** The site default is always on offer (first), even when the admin's list in Settings > 模型 leaves it out. The server's own jobs (deep search, chat assistant and voice gist, daily report, nightly brain) ask the gateway for `site-default`, which it turns into `DEFAULT_MODEL`, adding `DEFAULT_EFFORT` when the job sets no effort; a call with OpenAI's `web_search` tool stays on a GPT model if the default is another vendor's. Each model's context window comes from the vendor (for the GPT subscription, Codex's own catalogue), so nothing else is set by hand. `gateway.env` is read per request: no restart. Desks pick the new default up at their next sign-in; a running session keeps its model. A job that must stay on one model still can: its own setting (`model` in `chat-assist.json` / `daily-report.json`, `TDH_SEARCH_GPT_MODEL`, `TDH_KROUTER_MODEL`) wins over `site-default`. (`company-site-default-v1`)
+
 ### Who the gateway answers
 
 Desks reach the gateway over TLS: Caddy on the login port forwards `https://<this-pc>:8443/gw/...` to the gateway on `127.0.0.1:8450`, and desks trust this server's own Caddy root, which they carry in their signed pack (`company-ca.crt`). The gateway checks every request itself and trusts no address:

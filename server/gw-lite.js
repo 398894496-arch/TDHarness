@@ -702,6 +702,55 @@ function withFastTier(body) {
   return Buffer.from(JSON.stringify(j), 'utf8');
 }
 
+// company-site-default-v1: one place to change the model. A caller that names the model
+// `site-default` (this server's own jobs: deep search, the nightly brain job, the chat assistant
+// and its voice gist, the daily report) gets the site default,
+// DEFAULT_MODEL / DEFAULT_EFFORT in gateway.env as the model list resolves it (reachable, an
+// effort the model has). The effort goes along only when the caller set none. gateway.env is
+// read per request, so a new model is one line there, no restart and no job to edit.
+const SITE_DEFAULT = 'site-default';
+
+// gptOnly: the call uses OpenAI's own web_search tool (deep search), which only a GPT model runs, so a site
+// whose default is another vendor's model answers it with its first GPT model.
+async function siteDefaultPick(env, gptOnly) {
+  try {
+    const all = await companyModels(env);
+    const d = all.default;
+    if (d && d.model) {
+      const row = (all.models || []).find((m) => m.id === d.model);
+      if (!gptOnly || !row || row.vendor === 'gpt') return d;
+      const gpt = (all.models || []).find((m) => m.vendor === 'gpt');
+      if (gpt) {
+        const want = String(env.DEFAULT_EFFORT || 'high').trim();
+        return { model: gpt.id, effort: gpt.efforts.indexOf(want) >= 0 ? want : (gpt.efforts.indexOf('high') >= 0 ? 'high' : '') };
+      }
+      return d;
+    }
+  } catch (e) { /* the list failed: take gateway.env as written */ }
+  const model = String(env.DEFAULT_MODEL || '').trim();
+  return model ? { model: model, effort: String(env.DEFAULT_EFFORT || '').trim() } : null;
+}
+
+async function withSiteDefault(body, url, env) {
+  if (!body || !body.length || body.indexOf('"' + SITE_DEFAULT + '"') < 0) return body;
+  let j = null;
+  try { j = JSON.parse(body.toString('utf8')); } catch (e) { return body; }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || j.model !== SITE_DEFAULT) return body;
+  const gptOnly = Array.isArray(j.tools) && j.tools.some((t) => t && t.type === 'web_search');
+  const pick = await siteDefaultPick(env, gptOnly);
+  if (!pick) return body; // no default here: routed as named and refused with the usual hint
+  j.model = pick.model;
+  if (pick.effort) {
+    if (/\/responses$/.test(url)) {
+      if (!j.reasoning || typeof j.reasoning !== 'object') j.reasoning = {};
+      if (!j.reasoning.effort) j.reasoning.effort = pick.effort;
+    } else if (!j.reasoning_effort) {
+      j.reasoning_effort = pick.effort;
+    }
+  }
+  return Buffer.from(JSON.stringify(j), 'utf8');
+}
+
 // Context windows as the vendor itself stated them when it refused an
 // oversized prompt ("... > 500000 tokens"), measured 2026-10-04. Its model
 // listing does not carry this number. grok-4.3 accepted an 858k-token prompt,
@@ -1042,7 +1091,9 @@ function seesImages(id, env) {
 }
 
 async function companyModels(env) {
-  if (companyModelsCache.val && Date.now() - companyModelsCache.at < 10 * 60 * 1000) return companyModelsCache.val;
+  // A changed DEFAULT_MODEL / DEFAULT_EFFORT counts at once, not when the 10 minutes are up.
+  const siteKey = String(env.DEFAULT_MODEL || '').trim() + '|' + String(env.DEFAULT_EFFORT || '').trim();
+  if (companyModelsCache.val && companyModelsCache.key === siteKey && Date.now() - companyModelsCache.at < 10 * 60 * 1000) return companyModelsCache.val;
   const out = [];
   const seen = new Set();
   const add = (rows, vendor) => {
@@ -1083,6 +1134,11 @@ async function companyModels(env) {
           return { id: known.id, efforts: efforts, image: known.image };
         }).filter(Boolean)
         : cat.rows.map((r) => ({ id: r.id, efforts: r.efforts, image: r.image }));
+      // The site default is always on offer (first), so switching models is gateway.env alone,
+      // not also ticking it in Settings > 模型 (company-site-default-v1).
+      const siteModel = String(env.DEFAULT_MODEL || '').trim();
+      const siteRow = siteModel && !rows.some((r) => r.id === siteModel) ? cat.rows.find((r) => r.id === siteModel) : null;
+      if (siteRow) rows.unshift({ id: siteRow.id, efforts: siteRow.efforts, image: siteRow.image });
       add(rows, 'gpt');
       continue;
     }
@@ -1108,7 +1164,7 @@ async function companyModels(env) {
     models: out,
     default: pick ? { model: pick.id, effort: pick.efforts.indexOf(want) >= 0 ? want : (pick.efforts.indexOf('high') >= 0 ? 'high' : '') } : null
   };
-  companyModelsCache = { at: Date.now(), val: val };
+  companyModelsCache = { at: Date.now(), val: val, key: siteKey };
   return val;
 }
 
@@ -1478,7 +1534,8 @@ const server = http.createServer(async (req, res) => {
     send(res, 200, { ok: true, enabled: false, grokBound: xaiBound(), usedPercent: null, remainingPercent: null, plan: '', kind: xaiBound() ? 'oauth' : 'key' });
     return;
   }
-  const body = (req.method === 'POST' || req.method === 'PUT') ? await readBody(req) : Buffer.alloc(0);
+  let body = (req.method === 'POST' || req.method === 'PUT') ? await readBody(req) : Buffer.alloc(0);
+  if (req.method === 'POST') body = await withSiteDefault(body, url, env);
   // The desk's web_search and web_fetch tools come here (company-web-search),
   // and are answered by the search route (gw-search.js). Only deep search uses a model.
   if (req.method === 'POST' && (url === '/search' || url === '/fetch')) {

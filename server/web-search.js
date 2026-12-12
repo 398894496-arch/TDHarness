@@ -177,7 +177,7 @@ async function sogou(query, limit) {
 function deep(query, limit, port, ms) {
   return new Promise((resolve, reject) => {
     const raw = Buffer.from(JSON.stringify({
-      model: process.env.TDH_SEARCH_GPT_MODEL || 'gpt-6.2-sol',
+      model: process.env.TDH_SEARCH_GPT_MODEL || 'site-default', // gateway.env DEFAULT_MODEL (company-site-default-v1)
       input: '联网检索并用简体中文回答。最多搜索 2 次，找到权威来源就停。先用两三句话给结论，再列出最权威的 3 个来源（标题、机构、年份、网址）。只引用你实际打开核对过的页面，不要编造网址。\n\n问题：' + query,
       tools: [{ type: 'web_search' }],
       reasoning: { effort: process.env.TDH_SEARCH_GPT_EFFORT || 'low' },

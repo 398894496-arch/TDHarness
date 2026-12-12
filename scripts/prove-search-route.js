@@ -61,7 +61,9 @@ const fail = (w) => { console.error('SEARCH_ROUTE_PROVE_FAIL ' + w); process.exi
   let out = await gw.runSearch(ctx(true), '深搜 聚氨酯筛板标准', 5);
   if (!out.engines.length || out.engines[0].id !== 'gpt-deep') fail('深搜 did not go to deep search: ' + JSON.stringify(out.engines));
   const call = asked.pop();
-  if (!call || call.path !== '/v1/responses' || !/^gpt-/.test(call.body.model)) fail('deep search did not ask a GPT model at the model door');
+  // The model door turns site-default into the site's GPT model (prove-gw-site-default.js: web_search goes to GPT
+  // even where the site default is another vendor's).
+  if (!call || call.path !== '/v1/responses' || call.body.model !== 'site-default') fail('deep search did not ask the site default at the model door');
   if (!call.body.tools || call.body.tools[0].type !== 'web_search' || call.body.reasoning.effort !== 'low') fail('deep search request shape');
   if (/深搜/.test(call.body.input.split('问题：')[1])) fail('prefix not stripped from the question');
   if (out.sources[0].url.indexOf('openstd.samr.gov.cn') < 0) fail('deep search sources lost');

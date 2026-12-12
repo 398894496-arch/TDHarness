@@ -4,6 +4,23 @@
 
 The version is the release date. Every merge to `main` bumps `VERSION`, adds a section at the top of this file and updates the version line in `README.md` and `README.en.md`; CI enforces it and publishes a tagged release.
 
+## 2026.12.12.1
+
+**换模型只改一处：`gateway.env` 的 `DEFAULT_MODEL` / `DEFAULT_EFFORT`**（`company-site-default-v1`）
+- 起因：OpenAI 出新模型时，原来要动好几个地方：`gateway.env`、后台「模型」里的勾选、聊天助理和日报的配置，还有深搜、夜间整理、语音要点代码里写死的 gpt-6.2-sol。漏掉一处，那个功能就还停在旧模型上。
+- **网关**：服务器自己的后台功能调用时，模型写 `site-default`，网关换成站点默认模型；调用方没指定档位时，补上站点默认档位（chat/completions 补 `reasoning_effort`，responses 补 `reasoning.effort`）。带 OpenAI 自带 `web_search` 工具的调用（深搜）只有 GPT 能跑，所以站点默认是别家模型时，深搜改用这台服务器上第一个 GPT 模型。
+- **默认模型自动可选**：后台「模型」里管理员只勾了别的模型时，站点默认模型也会排在列表第一个，不用再去勾一次。
+- **改了马上生效**：`gateway.env` 每次请求都会重新读。模型列表原来缓存 10 分钟，现在默认模型或档位一改，缓存就作废，不用重启。员工下次登录时，新会话用新默认；已经开着的会话不受影响。
+- **后台功能**：深搜、夜间整理、聊天助理和语音要点、日报，模型默认都改成 `site-default`；聊天助理的档位默认改成「跟站点」。各功能自己的设置仍然优先（`chat-assist.json` / `daily-report.json` 的 `model`、`TDH_SEARCH_GPT_MODEL`、`TDH_KROUTER_MODEL`）。深搜仍然自己用 low 档，因为要快。
+- **上下文**：每个模型的窗口仍然从厂商来（GPT 订阅用的是 Codex 官方目录），不用手填。
+- 新增 `scripts/prove-gw-site-default.js`，覆盖这些情况：
+  - 管理员只勾了旧模型，默认模型仍排第一；
+  - `site-default` 到厂商那里是默认模型加默认档位，调用方自己的档位保留；
+  - 改 `gateway.env` 后，下一次调用立即跟上；
+  - 写明了具体模型的调用不受影响；
+  - 站点默认是 DeepSeek 时，深搜仍然走 GPT。
+  用改动前的网关跑这个证明会失败。
+
 ## 2026.12.02.3
 
 **把烟台服务器上一直没进仓库的改动合回来（和烟台在用的版本对齐）**

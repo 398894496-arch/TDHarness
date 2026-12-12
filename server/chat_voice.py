@@ -155,7 +155,7 @@ def ask_model(cfg: dict, token: str, system: str, user: str, timeout: float = 12
     """One answer from the company's model gateway (OpenAI-compatible, on this machine), "" when there is none."""
     if not token:
         return ""
-    body = {"model": str(cfg.get("model") or "gpt-6.2-sol"), "temperature": 0,
+    body = {"model": str(cfg.get("model") or "site-default"), "temperature": 0,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if cfg.get("effort"):
         body["reasoning_effort"] = cfg["effort"]
