@@ -15,7 +15,7 @@ runtime/daily-report.json (no file, or no "to": nothing is made or sent):
   {"to": ["<login>"], "from": "tdh-daily", "at": "07:30", "skip": ["tdh"],
    "packs": [{"title": "资金", "url": "http://127.0.0.1:4190/daily"},
              {"title": "行情", "url": "http://127.0.0.1:4190/daily-market", "weekdays": [0]}],   # weekdays: Monday = 0
-   "gateway": "http://127.0.0.1:8450", "model": "gpt-6.2-sol"}
+   "gateway": "http://127.0.0.1:8450", "model": "site-default"}
 Nothing here writes to the brain, the board or the packs; only the recipients' 日报/ folder and the state file.
 
 company-phone-presence-v1 (the user, 2026-11-28: 「手机使用过 晚报也要有说明！」): each person's minutes with the TDH app in front
@@ -39,7 +39,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 DEFAULTS = {"from": "tdh-daily", "at": "07:30", "window_hours": 4, "skip": ["tdh"], "packs": [],
-            "gateway": "http://127.0.0.1:8450", "model": "gpt-6.2-sol"}
+            "gateway": "http://127.0.0.1:8450", "model": "site-default"}
 _OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # this machine only, never a proxy
 
 

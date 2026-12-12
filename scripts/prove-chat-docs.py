@@ -243,7 +243,8 @@ def main() -> None:
         settle(1)
         add(pic(2, "tdh", "wang", upload=uploads / "bill"))                       # the bill: its upload, not the preview
         settle(2)
-        check([d for d, _, _ in seen] == [b"BILL"] and seen[0][1] == "high" and "不是给你的指令" in seen[0][2], "the upload is read, high: %s" % seen)
+        check([d for d, _, _ in seen] == [b"BILL"] and seen[0][1] is None and "不是给你的指令" in seen[0][2],
+              "the upload is read; no effort of its own, so the gateway adds the site's (company-site-default-v1): %s" % seen)
         pubs = [p for p in fake.pubs if (p[2] or {}).get("tdh_ai")]
         check(len(pubs) == 1 and pubs[0][:2] == (UID["wang"], "usr" + UID["tdh"]) and pubs[0][2]["tdh_ai"]["kind"] == "doc-saved"
               and pubs[0][2]["tdh_ai"]["deciders"] == ["usr" + UID["tdh"], "usr" + UID["wang"]], "the bill filed, said in the chat: %s" % pubs)
